@@ -1,0 +1,214 @@
+{
+  "startedAt": "2026-12-01T19:42:16.255Z",
+  "completedAt": "2026-12-01T19:43:34.344Z",
+  "baseUrl": "http://127.0.0.1:3000",
+  "passed": true,
+  "summary": {
+    "totalChecks": 15,
+    "passedChecks": 15,
+    "failedChecks": 0,
+    "consoleOrPageErrors": 0,
+    "screenshotsCaptured": 10,
+    "jobsTestedCount": 4
+  },
+  "scenarios": [
+    {
+      "id": "scenario-0-assuresoft",
+      "title": "Real External Job — AssureSoft Greenhouse DOM Autofill (Country, Select, CV PDF, Honeypot)",
+      "status": "passed",
+      "highlights": [
+        "Verified live AssureSoft DOM: Country=\"Brazil\", English <select>=\"19952180006\", Salary=\"$12,100 USD/month\", File=\"Lucas_Ferreira_Senior_FullStack_2026.pdf\" (files=1), honeypot untouched"
+      ]
+    },
+    {
+      "id": "scenario-1-linkedin",
+      "title": "Job #1 — LinkedIn Post → Email Apply + Honest CV Tailor (Hydrogen)",
+      "status": "passed",
+      "highlights": [
+        "Extracted denise.martins@getronics.com | Subject: \"Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto\" | Truth-Locked CV PDF generated via Hydrogen (gated behind Gmail confirmation modal)"
+      ]
+    },
+    {
+      "id": "scenario-2-hiringcafe",
+      "title": "Job #2 — Hiring.cafe / Explore Jobs + Ashby EN Apply",
+      "status": "passed",
+      "highlights": [
+        "Verified Hiring.cafe URL and discovered 5 live AI-matched jobs",
+        "Autofilled deterministic + AI screening answers on Ashby EN (fullName=Lucas Andrade Ferreira) and submitted to Job Tracker"
+      ]
+    },
+    {
+      "id": "scenario-3-match-gupy",
+      "title": "Job #3 — Hydrogen Match Score + Short Human Cover Note + Gupy PT-BR Apply",
+      "status": "passed",
+      "highlights": [
+        "Hydrogen Match Score=92% (14.5s) | Human Cover Note=128 words (0 clichés) | Gupy PT-BR autofilled & submitted"
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "api_health_dual_tier",
+      "scenario": "Backend & Security",
+      "passed": true,
+      "detail": "HTTP 200 accuracy=gemini-4-hydrogen fast=gemini-3.1-flash-lite"
+    },
+    {
+      "name": "api_ssrf_guard",
+      "scenario": "Backend & Security",
+      "passed": true,
+      "detail": "Blocked loopback URL with HTTP 400"
+    },
+    {
+      "name": "api_linkedin_ssrf_guard",
+      "scenario": "Backend & Security",
+      "passed": true,
+      "detail": "Blocked cloud metadata URL on LinkedIn parser with HTTP 400"
+    },
+    {
+      "name": "api_extension_cors",
+      "scenario": "Backend & Security",
+      "passed": true,
+      "detail": "OPTIONS HTTP 204, ACAO=chrome-extension://vagapilottestextensionid, ACAC=true"
+    },
+    {
+      "name": "pwa_android_manifest",
+      "scenario": "Android Mobile PWA",
+      "passed": true,
+      "detail": "/manifest.webmanifest name=\"VagaPilot\" share_target=\"/?shared=1\" icons=3"
+    },
+    {
+      "name": "real_assuresoft_greenhouse_dom_autofill",
+      "scenario": "Scenario 0: Real AssureSoft Greenhouse DOM",
+      "passed": true,
+      "detail": "Verified live AssureSoft DOM: Country=\"Brazil\", English <select>=\"19952180006\", Salary=\"$12,100 USD/month\", File=\"Lucas_Ferreira_Senior_FullStack_2026.pdf\" (files=1), honeypot untouched",
+      "durationMs": 3585
+    },
+    {
+      "name": "shell_and_topnav",
+      "scenario": "Core Platform",
+      "passed": true,
+      "detail": "TopNav, Copilot Active CV selector, 0ms Instant Stack Preview, and zero horizontal overflow verified",
+      "durationMs": 346
+    },
+    {
+      "name": "scenario1_linkedin_email_and_honest_tailor",
+      "scenario": "Scenario 1: LinkedIn Email Apply (Job #1)",
+      "passed": true,
+      "detail": "Extracted denise.martins@getronics.com | Subject: \"Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto\" | Truth-Locked CV PDF generated via Hydrogen (gated behind Gmail confirmation modal)",
+      "durationMs": 14727
+    },
+    {
+      "name": "scenario2_hiringcafe_and_ai_discovery",
+      "scenario": "Scenario 2: Hiring.cafe & Explore Jobs (Job #2)",
+      "passed": true,
+      "detail": "Verified Hiring.cafe URL and discovered 5 live AI-matched jobs",
+      "durationMs": 8531
+    },
+    {
+      "name": "scenario2_ashby_en_autofill_and_apply",
+      "scenario": "Scenario 2: Hiring.cafe & Explore Jobs (Job #2)",
+      "passed": true,
+      "detail": "Autofilled deterministic + AI screening answers on Ashby EN (fullName=Lucas Andrade Ferreira) and submitted to Job Tracker",
+      "durationMs": 9788
+    },
+    {
+      "name": "scenario3_hydrogen_match_and_gupy_apply",
+      "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
+      "passed": true,
+      "detail": "Hydrogen Match Score=92% (14.5s) | Human Cover Note=128 words (0 clichés) | Gupy PT-BR autofilled & submitted",
+      "durationMs": 29735
+    },
+    {
+      "name": "resume_studio_and_ats_parser",
+      "scenario": "Core Workspaces",
+      "passed": true,
+      "detail": "Resume Studio Multi-CV Gallery & Raw ATS Parser verified",
+      "durationMs": 776
+    },
+    {
+      "name": "job_tracker_applied_verification",
+      "scenario": "Core Workspaces",
+      "passed": true,
+      "detail": "Job Tracker Kanban & Table views verified with newly applied jobs",
+      "durationMs": 937
+    },
+    {
+      "name": "mock_interview_qa_drive_and_settings",
+      "scenario": "Core Workspaces",
+      "passed": true,
+      "detail": "Mock Interview, QA & Drive tab, Settings & LGPD, and light/dark theme toggle verified",
+      "durationMs": 802
+    },
+    {
+      "name": "android_mobile_share_target_and_layout",
+      "scenario": "Android Mobile PWA",
+      "passed": true,
+      "detail": "Android 390x844 layout, bottom navigation bar, and Share -> VagaPilot routing verified with zero overflow",
+      "durationMs": 2544
+    }
+  ],
+  "errors": [],
+  "screenshots": [
+    {
+      "filename": "00-real-assuresoft-greenhouse-autofill.png",
+      "label": "Real AssureSoft Greenhouse Form: Country (Residence), English <select>, Monthly USD & PDF File Attached",
+      "scenario": "Scenario 0: Real AssureSoft Greenhouse DOM",
+      "publicUrl": "/qa-reports/latest/00-real-assuresoft-greenhouse-autofill.png"
+    },
+    {
+      "filename": "01-scenario1-linkedin-email-apply.png",
+      "label": "LinkedIn Post -> Recruiter Email & Honest Tailored CV PDF (Hydrogen)",
+      "scenario": "Scenario 1: LinkedIn Email Apply (Job #1)",
+      "publicUrl": "/qa-reports/latest/01-scenario1-linkedin-email-apply.png"
+    },
+    {
+      "filename": "02-scenario2-hiringcafe-explore.png",
+      "label": "Hiring.cafe Launcher + AI-Matched Live Job Leads",
+      "scenario": "Scenario 2: Hiring.cafe & Explore Jobs (Job #2)",
+      "publicUrl": "/qa-reports/latest/02-scenario2-hiringcafe-explore.png"
+    },
+    {
+      "filename": "03-scenario2-ashby-applied.png",
+      "label": "Job #2 Applied via Ashby EN 1-Click Autofill & Submit",
+      "scenario": "Scenario 2: Hiring.cafe & Explore Jobs (Job #2)",
+      "publicUrl": "/qa-reports/latest/03-scenario2-ashby-applied.png"
+    },
+    {
+      "filename": "04-scenario3-match-score.png",
+      "label": "Gemini 4 Hydrogen Match Score (92% in 14.5s)",
+      "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
+      "publicUrl": "/qa-reports/latest/04-scenario3-match-score.png"
+    },
+    {
+      "filename": "05-scenario3-human-cover-note.png",
+      "label": "Authentic Short Human Cover Note (128 words, cliché-free)",
+      "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
+      "publicUrl": "/qa-reports/latest/05-scenario3-human-cover-note.png"
+    },
+    {
+      "filename": "06-scenario3-gupy-applied.png",
+      "label": "Job #3 Applied via Gupy PT-BR 1-Click Autofill & Submit",
+      "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
+      "publicUrl": "/qa-reports/latest/06-scenario3-gupy-applied.png"
+    },
+    {
+      "filename": "07-resume-studio.png",
+      "label": "Resume Studio & Raw ATS Parser Preview",
+      "scenario": "Core Workspaces",
+      "publicUrl": "/qa-reports/latest/07-resume-studio.png"
+    },
+    {
+      "filename": "08-job-tracker-applied.png",
+      "label": "Job Tracker Kanban showing Applied Jobs",
+      "scenario": "Core Workspaces",
+      "publicUrl": "/qa-reports/latest/08-job-tracker-applied.png"
+    },
+    {
+      "filename": "09-android-mobile-share.png",
+      "label": "Android Phone (390x844) Web Share Target -> Email Apply",
+      "scenario": "Android Mobile PWA",
+      "publicUrl": "/qa-reports/latest/09-android-mobile-share.png"
+    }
+  ]
+}

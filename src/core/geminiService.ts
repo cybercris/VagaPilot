@@ -8,12 +8,14 @@ import type {
   ExploreJobsResult,
   FollowUpChannel,
   FollowUpMessageResult,
+  HonestTailoredResumeResult,
   InterviewAnswer,
   InterviewQuestion,
   InterviewReport,
   InterviewType,
   JobLanguage,
   JobPosting,
+  LinkedInEmailApplicationDraft,
   MatchEvidence,
   ResumeProfile,
   SimulatorFormField,
@@ -65,13 +67,13 @@ export async function analyzeJobMatch(
   resume: ResumeProfile,
   job: JobPosting,
   options: GeminiClientOptions,
-  forceRefresh = false
+  forceRefresh = false,
+  mode: 'fast' | 'deep' = 'fast'
 ): Promise<MatchEvidence> {
-  return postAi<MatchEvidence, { resume: ResumeProfile; job: JobPosting; forceRefresh?: boolean }>(
-    'match',
-    { resume, job, forceRefresh },
-    options
-  );
+  return postAi<
+    MatchEvidence,
+    { resume: ResumeProfile; job: JobPosting; forceRefresh?: boolean; mode?: 'fast' | 'deep' }
+  >('match', { resume, job, forceRefresh, mode }, options);
 }
 
 export async function extractJobDetails(
@@ -251,4 +253,32 @@ export async function exploreJobsWithAi(
 ): Promise<ExploreJobsResult> {
   return postAi('explore-jobs', { resume, query, market, workMode }, options);
 }
+
+export async function analyzeLinkedInPostForEmail(
+  params: {
+    postUrl?: string;
+    postText?: string;
+    resume: ResumeProfile;
+    settings: UserSettings;
+    languageOverride?: 'auto' | 'pt-BR' | 'en';
+    includeSalary?: boolean;
+  },
+  options: GeminiClientOptions
+): Promise<LinkedInEmailApplicationDraft> {
+  return postAi('linkedin-email-draft', params, options);
+}
+
+export async function generateHonestTailoredResume(
+  params: {
+    resume: ResumeProfile;
+    jobTitle: string;
+    company: string;
+    jobDescription: string;
+    language: JobLanguage;
+  },
+  options: GeminiClientOptions
+): Promise<HonestTailoredResumeResult> {
+  return postAi('tailor-resume-honest', params, options);
+}
+
 

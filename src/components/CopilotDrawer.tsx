@@ -31,7 +31,7 @@ import type {
   SimulatorFormField,
   UserSettings,
 } from '../core/types';
-import { computeMatchScore } from '../core/scoring';
+import { computeInstantLocalPreScan, computeMatchScore } from '../core/scoring';
 import { runHeuristicAutofill } from '../core/autofillEngine';
 import {
   analyzeJobMatch,
@@ -108,6 +108,7 @@ export function CopilotDrawer({
   const [analyzingMatch, setAnalyzingMatch] = useState(false);
   const [scanElapsedSec, setScanElapsedSec] = useState(0);
   const [matchError, setMatchError] = useState<string | null>(null);
+  const [deepAuditing, setDeepAuditing] = useState(false);
   const [selectedSkillEvidence, setSelectedSkillEvidence] = useState<{
     name: string;
     matched: boolean;
@@ -144,6 +145,14 @@ export function CopilotDrawer({
     () => (currentEvidence ? computeMatchScore(currentEvidence) : null),
     [currentEvidence]
   );
+  const instantPreScan = useMemo(() => {
+    const expBlob = activeResume.experiences.flatMap((e) => [e.role, ...e.bullets]).join(' ');
+    return computeInstantLocalPreScan(
+      activeResume.skills,
+      `${activeResume.summary} ${expBlob}`,
+      activeJob.description
+    );
+  }, [activeResume, activeJob.description]);
 
   // Recompute Stage 1 zero-token heuristic autofill whenever job, resume, or settings change
   useEffect(() => {
@@ -186,22 +195,36 @@ export function CopilotDrawer({
 
   if (!open) return null;
 
-  const handleAnalyzeMatch = async () => {
+  const handleAnalyzeMatch = async (mode: 'fast' | 'deep' = 'fast') => {
     setMatchError(null);
-    setAnalyzingMatch(true);
+    if (mode === 'deep') {
+      setDeepAuditing(true);
+    } else {
+      setAnalyzingMatch(true);
+    }
     try {
-      const forceRefresh = Boolean(currentEvidence);
-      const evidence = await analyzeJobMatch(activeResume, activeJob, geminiOptions, forceRefresh);
+      const forceRefresh = mode === 'deep' || Boolean(currentEvidence);
+      const evidence = await analyzeJobMatch(
+        activeResume,
+        activeJob,
+        geminiOptions,
+        forceRefresh,
+        mode
+      );
       onSaveMatchEvidence(matchCacheKey, evidence);
     } catch (err) {
       setMatchError(err instanceof Error ? err.message : 'Match analysis failed.');
     } finally {
-      setAnalyzingMatch(false);
+      if (mode === 'deep') {
+        setDeepAuditing(false);
+      } else {
+        setAnalyzingMatch(false);
+      }
     }
   };
 
-  const handleResolveAiQuestions = async () => {
-    if (unresolvedFields.length === 0) return;
+  const handleResolveAiQuestions = async (): Promise<AutofillMapping[]> => {
+    if (unresolvedFields.length === 0) return [];
     setAutofillError(null);
     setResolvingAi(true);
     try {
@@ -216,8 +239,10 @@ export function CopilotDrawer({
         const filtered = prev.filter((m) => m.source !== 'ai');
         return [...filtered, ...aiMappings];
       });
+      return aiMappings;
     } catch (err) {
       setAutofillError(err instanceof Error ? err.message : 'Failed to resolve AI screening fields.');
+      return [];
     } finally {
       setResolvingAi(false);
     }
@@ -251,13 +276,17 @@ export function CopilotDrawer({
   const handlePrimaryStickyCta = async () => {
     setTab('autofill');
     if (unresolvedFields.length > 0 && !autofillMappings.some((m) => m.source === 'ai')) {
-      // Fill heuristics immediately so the user sees instant response, then draft AI answers if possible
+      // Fill heuristics immediately so the user sees instant response, then draft & inject AI answers
+      const baseDeterministic = autofillMappings.filter((m) => m.source !== 'ai');
       if (activeJob.isSimulator) {
-        onApplyAutofillToSimulator(autofillMappings);
+        onApplyAutofillToSimulator(baseDeterministic);
         onSaveJobToTracker('Bookmarked', scoreBreakdown?.overallScore, currentEvidence || undefined);
         setFilledSuccess(true);
       }
-      await handleResolveAiQuestions();
+      const aiMappings = await handleResolveAiQuestions();
+      if (aiMappings.length > 0 && activeJob.isSimulator) {
+        onApplyAutofillToSimulator([...baseDeterministic, ...aiMappings]);
+      }
     } else {
       await handleFillFormNow();
     }
@@ -339,11 +368,11 @@ export function CopilotDrawer({
   return (
     <aside
       aria-label="VagaPilot Copilot Extension Sidebar"
-      className={`no-print w-[370px] shrink-0 flex flex-col bg-white dark:bg-zinc-900 ${
+      className={`no-print fixed inset-0 z-40 w-full h-[100dvh] lg:static lg:z-auto lg:w-[370px] shrink-0 flex flex-col bg-white dark:bg-zinc-900 ${
         side === 'right'
-          ? 'border-l border-zinc-200 dark:border-zinc-800'
-          : 'border-r border-zinc-200 dark:border-zinc-800'
-      } h-[calc(100vh-3.5rem)] sticky top-14`}
+          ? 'lg:border-l border-zinc-200 dark:border-zinc-800'
+          : 'lg:border-r border-zinc-200 dark:border-zinc-800'
+      } lg:h-[calc(100vh-3.5rem)] lg:sticky lg:top-14`}
     >
       {/* Drawer Header */}
       <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
@@ -419,7 +448,7 @@ export function CopilotDrawer({
               </div>
               <button
                 type="button"
-                onClick={handleAnalyzeMatch}
+                onClick={() => handleAnalyzeMatch('fast')}
                 disabled={analyzingMatch}
                 className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
               >
@@ -449,14 +478,49 @@ export function CopilotDrawer({
             )}
 
             {!currentEvidence || !scoreBreakdown ? (
-              <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-5 text-center space-y-2.5">
-                <Target className="w-6 h-6 text-emerald-500 mx-auto" />
-                <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                  Score {activeResume.label} against {activeJob.company}
-                </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                  Computes exact weighted fit: 35% Skills, 45% Requirements (critical 2x), and 20% Responsibilities.
-                </p>
+              <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-4 space-y-3">
+                <div className="text-center space-y-1.5">
+                  <Target className="w-5 h-5 text-emerald-500 mx-auto" />
+                  <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                    {analyzingMatch
+                      ? `Deep Hydrogen Audit Running (${scanElapsedSec}s)...`
+                      : `Score ${activeResume.label} against ${activeJob.company}`}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                    35% Skills · 45% Requirements (critical 2x) · 20% Responsibilities
+                  </p>
+                </div>
+
+                {instantPreScan.matchedSkills.length + instantPreScan.missingSkills.length > 0 && (
+                  <div className="pt-2.5 border-t border-zinc-200 dark:border-zinc-800 space-y-2 text-left">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-zinc-700 dark:text-zinc-300">
+                        Instant Stack Preview (0ms)
+                      </span>
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                        ~{instantPreScan.estimatedSkillsPercent}% stack
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {instantPreScan.matchedSkills.map((s) => (
+                        <span
+                          key={s}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        >
+                          ✓ {s}
+                        </span>
+                      ))}
+                      {instantPreScan.missingSkills.map((s) => (
+                        <span
+                          key={s}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                        >
+                          ✕ {s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -464,9 +528,26 @@ export function CopilotDrawer({
                 <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-4 space-y-3">
                   <div className="flex items-end justify-between gap-2">
                     <div>
-                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 block">
-                        Overall Match
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          Overall Match
+                        </span>
+                        {currentEvidence?.tier === 'deep' ? (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                            Hydrogen Deep
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={deepAuditing}
+                            onClick={() => handleAnalyzeMatch('deep')}
+                            className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-60"
+                            title="Run deeper verification with Gemini 4 Hydrogen (cached 24h)"
+                          >
+                            {deepAuditing ? 'Refining (Hydrogen)...' : 'Deep Audit (Hydrogen)'}
+                          </button>
+                        )}
+                      </div>
                       <span
                         className={`font-mono text-4xl font-bold tabular-nums tracking-tight ${
                           scoreBreakdown.verdictTone === 'emerald'
@@ -916,7 +997,7 @@ export function CopilotDrawer({
               ) : (
                 <FileEdit className="w-3.5 h-3.5" />
               )}
-              <span>{generatingCover ? 'Writing 180–240 words...' : 'Generate Cliché-Free Letter'}</span>
+              <span>{generatingCover ? 'Writing short note (95–135w)...' : 'Generate Short Human Note'}</span>
             </button>
 
             {coverError && (
@@ -931,15 +1012,15 @@ export function CopilotDrawer({
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                <label htmlFor="cover-letter-editor">Editable Cover Letter</label>
+                <label htmlFor="cover-letter-editor">Editable Cover Note (Target: 95–135w)</label>
                 <span className="font-mono tabular-nums">{coverWordCount} words</span>
               </div>
               <textarea
                 id="cover-letter-editor"
-                rows={11}
+                rows={9}
                 value={coverLetter}
                 onChange={(e) => setCoverLetter(e.target.value)}
-                placeholder="Click Generate to draft a concise, achievement-driven cover letter grounded in your active CV..."
+                placeholder="Click Generate to draft a short, authentic 2-paragraph note grounded in 1–2 real projects from your CV..."
                 className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 text-xs leading-relaxed text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>

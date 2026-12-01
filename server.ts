@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import path from 'path';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -103,10 +105,12 @@ async function generateWithRetry(
   params: GenerateContentParameters,
   maxAttempts = 3
 ): Promise<GenerateContentResponse> {
+  const defaultThinking =
+    params.model === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
   const mergedParams: GenerateContentParameters = {
     ...params,
     config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      thinkingConfig: { thinkingLevel: defaultThinking },
       ...(params.config ?? {}),
     },
   };
@@ -123,8 +127,27 @@ async function generateWithRetry(
         msg.includes('UNAVAILABLE') ||
         msg.includes('high demand') ||
         msg.includes('429');
-      if (!isTransient || attempt === maxAttempts) {
+      if (!isTransient) {
         throw err;
+      }
+      if (attempt === maxAttempts) {
+        // Automatic cross-model failover on transient 503/UNAVAILABLE spikes
+        const fallbackModel =
+          mergedParams.model === FAST_MATCH_MODEL ? MODEL_NAME : FAST_MATCH_MODEL;
+        const fallbackThinking =
+          fallbackModel === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+        try {
+          return await ai.models.generateContent({
+            ...mergedParams,
+            model: fallbackModel,
+            config: {
+              ...(mergedParams.config ?? {}),
+              thinkingConfig: { thinkingLevel: fallbackThinking },
+            },
+          });
+        } catch {
+          throw err;
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
     }
@@ -204,48 +227,81 @@ async function createServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, model: MODEL_NAME });
+    res.json({
+      ok: true,
+      model: MODEL_NAME,
+      models: {
+        accuracy: MODEL_NAME,
+        fast: FAST_MATCH_MODEL,
+      },
+    });
   });
 
-  // 1. Match Evidence Analysis (Fast minimal-thinking extraction + SHA-256 server cache; deterministic scoring in TS)
+  // 1. Match Evidence Analysis (Progressive 2-Stage Pipeline: Fast Flash-Lite LOW ~4s + Non-Blocking Hydrogen Deep Audit cached 24h)
   app.post('/api/ai/match', async (req, res) => {
     const startedAt = Date.now();
     try {
       const body = sanitizeIfRequested(req.body);
-      const { resume, job, forceRefresh } = body ?? {};
+      const { resume, job, forceRefresh, mode } = body ?? {};
       if (!resume || !job || typeof job.description !== 'string') {
         res.status(400).json({ error: 'Both active resume and job description are required.' });
         return;
       }
 
+      const isDeepMode = mode === 'deep';
+      const selectedModel = isDeepMode ? MODEL_NAME : FAST_MATCH_MODEL;
       const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
       const cleanDescription = job.description
         .replace(/\r/g, '')
         .replace(/\n{3,}/g, '\n\n')
         .trim()
-        .slice(0, 7500);
+        .slice(0, 5500);
 
-      const cacheKey = createHash('sha256')
-        .update(`${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`)
+      const baseFingerprint = `${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`;
+      const deepCacheKey = createHash('sha256')
+        .update(`hydrogen-v2::${baseFingerprint}`)
+        .digest('hex');
+      const fastCacheKey = createHash('sha256')
+        .update(`fast-low-v2::${baseFingerprint}`)
         .digest('hex');
 
       if (!forceRefresh) {
-        const cachedHit = getMatchCache(cacheKey);
-        if (cachedHit) {
-          res.json({ ...cachedHit, cached: true, elapsedMs: Date.now() - startedAt });
+        // Always prefer a cached Hydrogen deep audit when available (0ms accuracy!)
+        const deepHit = getMatchCache(deepCacheKey);
+        if (deepHit) {
+          res.json({
+            ...deepHit,
+            cached: true,
+            elapsedMs: Date.now() - startedAt,
+            modelUsed: MODEL_NAME,
+            tier: 'deep',
+          });
           return;
+        }
+        if (!isDeepMode) {
+          const fastHit = getMatchCache(fastCacheKey);
+          if (fastHit) {
+            res.json({
+              ...fastHit,
+              cached: true,
+              elapsedMs: Date.now() - startedAt,
+              modelUsed: FAST_MATCH_MODEL,
+              tier: 'fast',
+            });
+            return;
+          }
         }
       }
 
       const ai = getAiClient();
       const prompt = `You are a strict, evidence-based technical recruiter and ATS analyzer.
-Evaluate the candidate resume against the job posting below. Be fast, concise, and strictly factual.
+Evaluate the candidate resume against the job posting below. Be precise, concise, and strictly factual.
 RULES:
-- Return ONLY evidence explicitly present in the resume. Never invent skills, live URLs, or experience.
-- skills: Extract 8 to 12 distinct core technical skills from the job posting. Mark matched=true ONLY if supported by the resume; evidence <= 12 words (or null if missing).
-- requirements: Extract 5 to 8 concrete requirements from the posting. Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves. Set status="met", "partial", or "missing". Keep reason <= 18 words.
-- responsibilities: Extract 4 to 6 key day-to-day responsibilities from the posting. Set status="aligned" (direct track record), "partial" (adjacent/indirect), or "missing" (no evidence), aligned=(status==="aligned"), and reason <= 14 words.
-- summaryAdvice: At most 2 crisp sentences in ${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'} highlighting the top gap or tailoring move.
+- Return ONLY evidence explicitly present in the resume. Never invent skills, URLs, or experience.
+- skills: Extract 8 to 12 distinct core technical skills from the job posting. Mark matched=true ONLY if supported by the resume; evidence <= 10 words (or null if missing).
+- requirements: Extract 5 to 8 concrete requirements from the posting. Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves. Set status="met", "partial", or "missing". Keep reason <= 14 words.
+- responsibilities: Extract 4 to 6 key responsibilities from the posting. Set status="aligned", "partial", or "missing", aligned=(status==="aligned"), and reason <= 12 words.
+- summaryAdvice: At most 2 crisp sentences in ${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'} naming the top gap or tailoring move.
 - Do NOT compute percentages or scores.
 
 JOB: ${job.title || 'Role'} @ ${job.company || 'Company'} (${job.location || ''})
@@ -300,45 +356,33 @@ ${resumeDigest}`;
         },
       };
 
-      let response: GenerateContentResponse;
-      try {
-        // Use gemini-3.1-flash-lite with ThinkingLevel.MINIMAL for sub-10s latency
-        response = await generateWithRetry(
-          ai,
-          {
-            model: FAST_MATCH_MODEL,
-            contents: prompt,
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              responseMimeType: 'application/json',
-              responseSchema: matchSchema,
-            },
+      // Progressive Tier: Fast mode uses gemini-3.1-flash-lite with ThinkingLevel.LOW (~4s); Deep mode uses gemini-4-hydrogen LOW
+      const response = await generateWithRetry(
+        ai,
+        {
+          model: selectedModel,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: matchSchema,
           },
-          2
-        );
-      } catch (fastErr) {
-        const msg = fastErr instanceof Error ? fastErr.message : String(fastErr);
-        if (msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('400')) {
-          response = await generateWithRetry(ai, {
-            model: MODEL_NAME,
-            contents: prompt,
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: matchSchema,
-            },
-          });
-        } else {
-          throw fastErr;
-        }
-      }
+        },
+        2
+      );
 
       const parsed = parseJsonSafe<Record<string, unknown>>(
         response.text,
         'Model returned empty match analysis.'
       );
-      setMatchCache(cacheKey, parsed);
-      res.json({ ...parsed, cached: false, elapsedMs: Date.now() - startedAt });
+      setMatchCache(isDeepMode ? deepCacheKey : fastCacheKey, parsed);
+      res.json({
+        ...parsed,
+        cached: false,
+        elapsedMs: Date.now() - startedAt,
+        modelUsed: selectedModel,
+        tier: isDeepMode ? 'deep' : 'fast',
+      });
     } catch (err) {
       handleError(res, err);
     }
@@ -356,13 +400,14 @@ ${resumeDigest}`;
 
       const ai = getAiClient();
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: `Extract structured metadata from this job posting. Detect the ATS platform from the URL or text (Ashby, Greenhouse, Lever, LinkedIn, Workday, Gupy, or Other) and detect language ("pt-BR" if Portuguese, otherwise "en"). If salary is not stated, return "Not specified". Keep cleanedDescription concise and readable.
 
 URL: ${url || 'None'}
 RAW TEXT:
 ${rawText}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -422,9 +467,10 @@ FIELDS TO RESOLVE:
 ${JSON.stringify(fields)}`;
 
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: prompt,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -453,7 +499,7 @@ ${JSON.stringify(fields)}`;
     }
   });
 
-  // 4. Cover Letter Generator (180-240 words, cliché-free)
+  // 4. Authentic Human Cover Letter Generator (95-135 words, 2 short paragraphs, zero AI buzzwords)
   app.post('/api/ai/cover-letter', async (req, res) => {
     try {
       const body = sanitizeIfRequested(req.body);
@@ -465,21 +511,28 @@ ${JSON.stringify(fields)}`;
 
       const ai = getAiClient();
       const langLabel = language === 'pt-BR' ? 'Brazilian Portuguese (PT-BR)' : 'English';
+      const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
-        contents: `Write a sharp, cliché-free cover letter of 180 to 240 words in ${langLabel} with a "${tone}" tone.
-STRICT RULES:
-- Ban generic phrases like "I am writing to express my keen interest", "passionate team player", "Venho por meio desta", or "fast-paced environment".
-- Tie 2–3 concrete quantified achievements directly from the candidate's resume to the job's real technical priorities.
-- Never fabricate skills or metrics.
-- Include a clean greeting and sign-off using the candidate's real name (${resume.basics?.fullName || 'Candidate'}).
+        model: body?.deepMode ? MODEL_NAME : FAST_MATCH_MODEL,
+        contents: `Write a SHORT, genuinely human application note in ${langLabel} (${tone} tone) from ${resume.basics?.fullName || 'the candidate'} for ${job.title} at ${job.company}.
 
-JOB:
+HARD CONSTRAINTS (MUST OBEY):
+- Length: STRICTLY 95 to 135 words total (including greeting and sign-off). Never exceed 140 words.
+- Structure: 1 short greeting ("Hi ${job.company} team," or "Olá, time da ${job.company},"), ONLY 2 brief paragraphs (2–3 plain sentences each), and a 1-line sign-off ("Best, ${resume.basics?.fullName || ''}" or "Abraço, / Abs, ${resume.basics?.fullName || ''}").
+- Sound like a real senior engineer writing a quick, direct note—NOT an AI essay.
+- Pick ONLY 1 or 2 real concrete things from the resume that directly help with what this team actually builds. Do NOT summarize the whole resume or dump a list of buzzwords.
+- STRICTLY FORBIDDEN words/patterns: "I am writing to express", "thrilled", "excited to apply", "passionate", "delve", "leverage", "tapestry", "proven track record", "aligns seamlessly", "fast-paced environment", "Venho por meio desta", "estou entusiasmado", "alinhamento perfeito", bullet lists, or em-dash (—) overuse.
+- Never fabricate skills, employers, or metrics.
+
+JOB (key excerpt):
 ${job.title} at ${job.company}
-${job.description}
+${String(job.description || '').slice(0, 2600)}
 
-RESUME:
-${JSON.stringify(resume)}`,
+CANDIDATE REAL RESUME:
+${resumeDigest}`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
       });
 
       res.json({ letter: (response.text ?? '').trim() });
@@ -540,12 +593,13 @@ ${JSON.stringify(settings)}`,
 
       const ai = getAiClient();
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: `Parse the following raw resume text into a clean structured JSON profile. Preserve all real numbers, companies, dates, and bullet points faithfully without inventing details. Detect language ("pt-BR" or "en" or ISO code).
 
 RAW RESUME TEXT:
 ${rawText}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -768,7 +822,7 @@ ${JSON.stringify(resume)}`,
 
       const ai = getAiClient();
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: `Translate this structured resume into ${targetLanguage}.
 STRICT FIDELITY RULES:
 1. Keep candidate fullName, email, phone, URLs, company names, technical tool/framework names (React, TypeScript, Node.js, PostgreSQL, AWS, etc.), and ALL numeric metrics/percentages/currencies EXACTLY intact.
@@ -778,6 +832,7 @@ STRICT FIDELITY RULES:
 SOURCE RESUME:
 ${JSON.stringify(resume)}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -870,7 +925,7 @@ ${JSON.stringify(resume)}`,
       const ai = getAiClient();
       const langLabel = language === 'pt-BR' ? 'Portuguese (PT-BR)' : 'English';
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: `Generate a polite, concise, high-signal 7-day post-application follow-up message for channel "${channel}" in ${langLabel}.
 Reference 1 concrete strength from the candidate's resume relevant to the role.
 - If channel is "Email", provide a crisp subject line and a 90–130 word email body.
@@ -882,6 +937,7 @@ SUMMARY: ${resume.summary}
 JOB: ${job.title} at ${job.company}
 NOTES: ${job.notes || 'Applied 7 days ago'}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -911,7 +967,7 @@ NOTES: ${job.notes || 'Applied 7 days ago'}`,
 
       const ai = getAiClient();
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: `Generate exactly ${count} realistic pre-interview practice questions in ${langLabel} for a "${interviewType}" round.
 Tailor the questions specifically to the intersection of the job requirements and the candidate's real resume (including probing any gaps or major achievements).
 For each question, include a short focusArea label and a 1-sentence coaching tip (e.g. STAR structure or system trade-offs).
@@ -920,6 +976,7 @@ JOB: ${job?.title} at ${job?.company}
 DESCRIPTION: ${job?.description}
 RESUME: ${JSON.stringify(resume)}`,
         config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1019,7 +1076,7 @@ ${JSON.stringify(answers)}`,
 
       const ai = getAiClient();
       const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
+        model: FAST_MATCH_MODEL,
         contents: `Read the public job posting at this exact URL: ${check.url}
 
 Extract the complete job details from that page and return ONLY a valid JSON object (no markdown commentary outside the JSON) with these exact keys:
@@ -1110,9 +1167,7 @@ RULES:
           : 'Any work arrangement';
 
       const ai = getAiClient();
-      const response = await generateWithRetry(ai, {
-        model: MODEL_NAME,
-        contents: `Use Google Search to find 5 to 6 real, currently open tech job postings matching this candidate's resume and search query.
+      const explorePrompt = `Use Google Search to find 5 to 6 real, currently open tech job postings matching this candidate's resume and search query.
 Search Query: "${safeQuery}"
 Target Market: ${marketLabel}
 Work Mode: ${modeLabel}
@@ -1144,11 +1199,78 @@ Return ONLY a valid JSON object (no extra prose outside the JSON) with this exac
 
 CRITICAL RULES:
 - Include ONLY real companies and URLs surfaced via Google Search results. Never invent fake URLs.
-- Prefer direct ATS pages (jobs.ashbyhq.com, boards.greenhouse.io, jobs.lever.co, *.breezy.hr, *.gupy.io, company careers pages).`,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      });
+- Prefer direct ATS pages (jobs.ashbyhq.com, boards.greenhouse.io, jobs.lever.co, *.breezy.hr, *.gupy.io, company careers pages).`;
+
+      let response: GenerateContentResponse;
+      try {
+        response = await generateWithRetry(ai, {
+          model: FAST_MATCH_MODEL,
+          contents: explorePrompt,
+          config: {
+            tools: [{ googleSearch: {} }],
+          },
+        });
+      } catch (searchErr) {
+        const msg = searchErr instanceof Error ? searchErr.message : String(searchErr);
+        // Fallback when Search grounding quota is exhausted: generate matched ATS board discovery leads via structured JSON
+        if (/429|quota|RESOURCE_EXHAUSTED|rate/i.test(msg)) {
+          response = await generateWithRetry(ai, {
+            model: FAST_MATCH_MODEL,
+            contents: `Generate 5 high-fit real-world tech job board leads tailored to this candidate's real skills for "${safeQuery}" (${marketLabel}, ${modeLabel}).
+CANDIDATE PROFILE:
+Headline: ${resume.basics?.headline || ''}
+Skills: ${JSON.stringify((resume.skills || []).slice(0, 25))}
+Summary: ${(resume.summary || '').slice(0, 600)}
+
+Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://jobs.ashbyhq.com/, https://boards.greenhouse.io/, https://portal.gupy.io/) and realistic role descriptions matching the candidate's stack so they can immediately score and tailor their CV. Set searchNote to explain these are AI-matched board recommendations while live Google Search quota resets.`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                required: ['searchNote', 'jobs'],
+                properties: {
+                  searchNote: { type: Type.STRING },
+                  jobs: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      required: [
+                        'id',
+                        'title',
+                        'company',
+                        'location',
+                        'salary',
+                        'atsType',
+                        'language',
+                        'url',
+                        'summary',
+                        'whyItFits',
+                        'matchedSkills',
+                      ],
+                      properties: {
+                        id: { type: Type.STRING },
+                        title: { type: Type.STRING },
+                        company: { type: Type.STRING },
+                        location: { type: Type.STRING },
+                        salary: { type: Type.STRING },
+                        atsType: { type: Type.STRING },
+                        language: { type: Type.STRING },
+                        url: { type: Type.STRING },
+                        summary: { type: Type.STRING },
+                        whyItFits: { type: Type.STRING },
+                        matchedSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          });
+        } else {
+          throw searchErr;
+        }
+      }
 
       const parsed = parseJsonSafe<{
         searchNote?: string;
@@ -1198,6 +1320,568 @@ CRITICAL RULES:
     } catch (err) {
       handleError(res, err);
     }
+  });
+
+  // Helper: safely extract public text from a LinkedIn post URL (og:description / JSON-LD) without SSRF
+  async function extractPublicPostTextFromUrl(rawUrl: string): Promise<string> {
+    const check = validatePublicJobUrl(rawUrl);
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
+
+    const decodeEntities = (s: string) =>
+      s
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&#x27;/g, "'")
+        .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+        .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)));
+
+    let currentUrl = check.url;
+    for (let hops = 0; hops < 3; hops += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      try {
+        const resp = await fetch(currentUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+          },
+        });
+        clearTimeout(timer);
+
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) break;
+          const resolved = new URL(loc, currentUrl).toString();
+          const hopCheck = validatePublicJobUrl(resolved);
+          if (!hopCheck.ok) {
+            throw new Error('Blocked unsafe redirect target.');
+          }
+          currentUrl = hopCheck.url;
+          continue;
+        }
+
+        if (!resp.ok) {
+          return '';
+        }
+
+        const reader = resp.body?.getReader();
+        let html = '';
+        if (reader) {
+          const decoder = new TextDecoder('utf-8');
+          let bytesRead = 0;
+          while (bytesRead < 260_000) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bytesRead += value.byteLength;
+            html += decoder.decode(value, { stream: true });
+          }
+          reader.cancel().catch(() => {});
+        } else {
+          html = (await resp.text()).slice(0, 260_000);
+        }
+
+        const extractedParts: string[] = [];
+
+        // 1. JSON-LD SocialMediaPosting / JobPosting articleBody/description
+        const ldMatches = html.matchAll(
+          /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+        );
+        for (const m of ldMatches) {
+          try {
+            const parsedLd = JSON.parse(m[1].trim());
+            const items = Array.isArray(parsedLd) ? parsedLd : [parsedLd];
+            for (const item of items) {
+              if (item && typeof item === 'object') {
+                const rec = item as Record<string, unknown>;
+                const authorName =
+                  rec.author && typeof rec.author === 'object'
+                    ? (rec.author as Record<string, unknown>).name
+                    : undefined;
+                if (typeof authorName === 'string' && authorName.trim()) {
+                  extractedParts.push(`Author: ${authorName.trim()}`);
+                }
+                for (const key of ['headline', 'articleBody', 'text', 'description']) {
+                  if (typeof rec[key] === 'string' && rec[key].trim().length > 15) {
+                    extractedParts.push(rec[key].trim());
+                  }
+                }
+              }
+            }
+          } catch {
+            // Ignore malformed JSON-LD blocks
+          }
+        }
+
+        // 2. OpenGraph / Meta tags (LinkedIn public feed/update exposes post text here)
+        const metaRegex =
+          /<meta\s+[^>]*?(?:property|name)=["'](og:title|og:description|twitter:description|description)["'][^>]*?content=["']([\s\S]*?)["'][^>]*?>/gi;
+        const metaRegexRev =
+          /<meta\s+[^>]*?content=["']([\s\S]*?)["'][^>]*?(?:property|name)=["'](og:title|og:description|twitter:description|description)["'][^>]*?>/gi;
+        for (const m of html.matchAll(metaRegex)) {
+          const val = decodeEntities(m[2]).trim();
+          if (val.length > 15) extractedParts.push(val);
+        }
+        for (const m of html.matchAll(metaRegexRev)) {
+          const val = decodeEntities(m[1]).trim();
+          if (val.length > 15) extractedParts.push(val);
+        }
+
+        // 3. Extract any explicit mailto links or visible emails in post markup
+        const mailtoMatches = Array.from(
+          html.matchAll(/mailto:([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi),
+          (m) => m[1]
+        );
+        if (mailtoMatches.length > 0) {
+          extractedParts.push(`Emails found in page: ${Array.from(new Set(mailtoMatches)).join(', ')}`);
+        }
+
+        const combined = Array.from(new Set(extractedParts)).join('\n\n').trim();
+        // Filter out generic LinkedIn login walls
+        if (
+          combined.length >= 60 &&
+          !/sign in to view more|join linkedin|entrar no linkedin/i.test(combined.slice(0, 120))
+        ) {
+          return combined.slice(0, 12000);
+        }
+        return '';
+      } catch {
+        clearTimeout(timer);
+        return '';
+      }
+    }
+    return '';
+  }
+
+  // 15. LinkedIn Job Post -> Email Application Extractor & Drafter
+  app.post('/api/ai/linkedin-email-draft', async (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { postUrl, postText, resume, settings, languageOverride, includeSalary } = body ?? {};
+      if (!resume) {
+        res.status(400).json({ error: 'An active resume is required.' });
+        return;
+      }
+
+      const rawUrlInput = typeof postUrl === 'string' ? postUrl.trim() : '';
+      let resolvedPostText = typeof postText === 'string' ? postText.trim().slice(0, 15000) : '';
+      let normalizedUrl = '';
+
+      if (rawUrlInput) {
+        const urlCheck = validatePublicJobUrl(rawUrlInput);
+        if (!urlCheck.ok) {
+          res.status(400).json({ error: urlCheck.error });
+          return;
+        }
+        normalizedUrl = urlCheck.url;
+      }
+
+      const ai = getAiClient();
+
+      // If URL was given without pasted text, extract public post content first
+      if (!resolvedPostText && normalizedUrl) {
+        resolvedPostText = await extractPublicPostTextFromUrl(normalizedUrl);
+
+        if (!resolvedPostText || resolvedPostText.length < 50) {
+          // Fallback: Gemini URL Context for public posts
+          try {
+            const urlResp = await generateWithRetry(ai, {
+              model: MODEL_NAME,
+              contents: `Read the public LinkedIn post or job post at this URL: ${normalizedUrl}
+Return ONLY valid JSON:
+{
+  "accessible": boolean,
+  "reason": string,
+  "postText": string
+}
+RULES:
+- Set accessible=false if the page requires LinkedIn sign-in, returned an auth wall, or contains no job post content.
+- If accessible=true, return the full post text verbatim including recruiter name, recruiter email, or application link.`,
+              config: {
+                tools: [{ urlContext: {} }],
+              },
+            });
+            const urlParsed = parseJsonSafe<{
+              accessible?: boolean;
+              reason?: string;
+              postText?: string;
+            }>(urlResp.text, 'Could not read LinkedIn post URL.');
+            if (urlParsed.accessible !== false && urlParsed.postText && urlParsed.postText.trim().length >= 40) {
+              resolvedPostText = urlParsed.postText.trim().slice(0, 15000);
+            }
+          } catch {
+            // Fall through to 422 guidance
+          }
+        }
+
+        if (!resolvedPostText || resolvedPostText.length < 40) {
+          res.status(422).json({
+            error:
+              'LinkedIn requires sign-in to read this post directly. Copy the post text from LinkedIn and paste it into "Option 2: Paste Post Text" — your post URL will stay attached for Job Tracker.',
+          });
+          return;
+        }
+      }
+
+      if (!resolvedPostText || resolvedPostText.length < 15) {
+        res.status(400).json({
+          error: 'Please provide either a LinkedIn post URL or paste the LinkedIn job post text.',
+        });
+        return;
+      }
+
+      const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
+      const candidateName =
+        (resume?.basics?.fullName && String(resume.basics.fullName).trim()) || 'Candidate';
+      const salaryBrl =
+        settings && typeof settings.salaryBrlMonthly === 'string'
+          ? settings.salaryBrlMonthly.trim()
+          : '';
+      const salaryUsd =
+        settings && typeof settings.salaryUsdYearly === 'string'
+          ? settings.salaryUsdYearly.trim()
+          : '';
+      const langInstruction =
+        languageOverride === 'pt-BR'
+          ? 'Write emailSubject and emailBody strictly in Portuguese (PT-BR).'
+          : languageOverride === 'en'
+          ? 'Write emailSubject and emailBody strictly in English.'
+          : 'Match the language of the LinkedIn post ("pt-BR" for Portuguese posts, "en" for English posts).';
+
+      const prompt = `You are an expert career assistant helping a software engineer apply to a job posted on LinkedIn.
+Analyze the LinkedIn job post below and the candidate's real resume, then extract application details and draft a concise, natural, human email to the recruiter.
+
+STRICT RULES:
+1. Extract "recruiterEmail" ONLY if an email address literally appears in the post (fix obvious obfuscations like "nome [at] empresa.com" -> "nome@empresa.com" if present, otherwise return "").
+2. Extract "recruiterName" (first name of the recruiter/author if mentioned in the post or email local-part like "denise.martins@..." -> "Denise", otherwise "").
+3. Extract "applicationUrl" if the post contains an application form link (Ashby, Greenhouse, Lever, Gupy, Google Forms, Typeform, careers page, etc.), otherwise "".
+4. Set "applicationChannel" to "both" if both email & form URL exist, "email" if recruiter email exists, "form_link" if only form URL exists, otherwise "unknown".
+5. Compute truthful years of experience ONLY from the candidate's real resume dates/summary (put a brief string like "7 anos" or "7+ years" in "yearsOfExperienceUsed"). Never exaggerate or invent experience.
+6. Subject line ("emailSubject"):
+   - If the post specifies a required subject format (e.g., "Assunto: Vaga Front-End Sênior"), follow it closely.
+   - Otherwise, use crisp professional formatting like:
+     - PT-BR: "<Job Title> | <Company> | Vaga em aberto" (or "<Job Title> | Vaga em aberto" if company is unknown)
+     - EN: "<Job Title> | <Company> | Application"
+7. Email body ("emailBody"):
+   - ${langInstruction}
+   - Keep it crisp, warm, natural, and scannable (3 short paragraphs max, similar to how senior Brazilian/international devs actually write recruiter emails):
+     - Greeting: e.g., "Olá, Denise" (or "Olá, time" / "Hi Denise," / "Hi team,")
+     - Core paragraph: briefly state real years of experience and 1–2 genuine matching strengths from the candidate's CV aligned with this role, note that the CV is attached ("Segue meu currículo em anexo para avaliação." / "I've attached my resume for your review."), and include salary expectation ONLY if (${includeSalary === true ? 'USER ENABLED SALARY INCLUSION' : 'the post explicitly asks for salary expectation / pretensão salarial'}) using the candidate's configured salary preference (${salaryBrl ? `BRL: ${salaryBrl}` : 'not configured'}${salaryUsd ? `, USD: ${salaryUsd}` : ''}).
+     - Sign-off: e.g., "Atenciosamente,\\n${candidateName}" (or "Best regards,\\n${candidateName}").
+   - NEVER use robotic clichés ("I am writing to express my keen interest..."), placeholders like "[Your Name]", or markdown bold/bullets inside the plain-text email.
+8. Extract a clean "extractedJobDescription" summarizing the role, stack, requirements, and responsibilities from the post so we can honestly tailor the candidate's CV next.
+
+LINKEDIN POST TEXT:
+${resolvedPostText}
+
+CANDIDATE REAL RESUME:
+${resumeDigest}`;
+
+      const schema = {
+        type: Type.OBJECT,
+        required: [
+          'applicationChannel',
+          'recruiterEmail',
+          'recruiterName',
+          'applicationUrl',
+          'jobTitle',
+          'company',
+          'location',
+          'salaryMentioned',
+          'language',
+          'asksForSalaryExpectation',
+          'requestedSubjectFormat',
+          'emailSubject',
+          'emailBody',
+          'extractedJobDescription',
+          'yearsOfExperienceUsed',
+        ],
+        properties: {
+          applicationChannel: {
+            type: Type.STRING,
+            enum: ['email', 'form_link', 'both', 'unknown'],
+          },
+          recruiterEmail: { type: Type.STRING },
+          recruiterName: { type: Type.STRING },
+          applicationUrl: { type: Type.STRING },
+          jobTitle: { type: Type.STRING },
+          company: { type: Type.STRING },
+          location: { type: Type.STRING },
+          salaryMentioned: { type: Type.STRING },
+          language: { type: Type.STRING, enum: ['en', 'pt-BR'] },
+          asksForSalaryExpectation: { type: Type.BOOLEAN },
+          requestedSubjectFormat: { type: Type.STRING },
+          emailSubject: { type: Type.STRING },
+          emailBody: { type: Type.STRING },
+          extractedJobDescription: { type: Type.STRING },
+          yearsOfExperienceUsed: { type: Type.STRING },
+        },
+      };
+
+      const response = await generateWithRetry(ai, {
+        model: FAST_MATCH_MODEL,
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      });
+
+      const parsed = parseJsonSafe<Record<string, unknown>>(
+        response.text,
+        'Failed to extract email application draft from LinkedIn post.'
+      );
+
+      res.json({
+        sourceUrl: normalizedUrl || undefined,
+        rawPostText: resolvedPostText,
+        ...parsed,
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // 16. Truth-Locked Honest CV Tailoring (Tailors CV to a role WITHOUT fabricating experience or skills)
+  app.post('/api/ai/tailor-resume-honest', async (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { resume, jobTitle, company, jobDescription, language } = body ?? {};
+      if (!resume || typeof jobDescription !== 'string' || jobDescription.trim().length < 20) {
+        res.status(400).json({ error: 'Active resume and job description are required to tailor.' });
+        return;
+      }
+
+      const targetLang = language === 'pt-BR' ? 'Portuguese (PT-BR)' : 'English';
+      const ai = getAiClient();
+
+      const prompt = `You are an ethical, truth-locked career coach and ATS resume editor.
+Tailor the candidate's resume for the target role below so it highlights the candidate's MOST RELEVANT REAL EXPERIENCE — WITHOUT LYING OR INVENTING ANYTHING.
+
+ABSOLUTE HONESTY RULES (NON-NEGOTIABLE):
+1. NEVER invent employers, job titles, employment dates, degrees, certifications, metrics, or years of experience. Keep every company, role, startDate, endDate, and current flag faithful to the source resume.
+2. NEVER add a technology, framework, or domain to "skills" or "bullets" unless it is explicitly present in the source resume OR is an unambiguous direct synonym/parent of a skill already in the resume (e.g., if they have "React" and "Next.js", you may surface "Front-End Architecture" or reorder "React, TypeScript, Next.js" to the top — NEVER add "Rust", "Shopify", "SAP", or "Kubernetes" if not in the source resume!).
+3. You MAY:
+   - Adjust "headline" to honestly align with the target role title using the candidate's real background (e.g., emphasize Front-End focus if they are Full-Stack with strong Front-End experience).
+   - Rewrite "summary" (3-4 crisp sentences in ${targetLang}) foregrounding the candidate's real overlapping experience, stack, and impact relevant to this role.
+   - Reorder "skills" so the candidate's real skills that match the job appear FIRST (keep only truthful skills).
+   - Refine experience bullets in ${targetLang} to use the posting's natural terminology where it accurately describes work the candidate actually did, keeping the exact same experience "id"s.
+4. For every meaningful adjustment, record an entry in "changesLog" explaining what changed and the exact factual basis from the original resume.
+5. List any important requirements from the job posting that the candidate genuinely does NOT have in "untouchedGaps" so the candidate sees clearly what was NOT fabricated.
+
+TARGET ROLE: ${jobTitle || 'Role'} at ${company || 'Company'}
+JOB DESCRIPTION:
+${jobDescription.slice(0, 7000)}
+
+ORIGINAL CANDIDATE RESUME JSON:
+${JSON.stringify({
+  headline: resume.basics?.headline || '',
+  summary: resume.summary || '',
+  skills: resume.skills || [],
+  experiences: (resume.experiences || []).slice(0, 10),
+})}`;
+
+      const schema = {
+        type: Type.OBJECT,
+        required: [
+          'headline',
+          'summary',
+          'skills',
+          'experiences',
+          'changesLog',
+          'untouchedGaps',
+          'matchSummary',
+        ],
+        properties: {
+          headline: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          skills: { type: Type.ARRAY, items: { type: Type.STRING } },
+          experiences: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              required: ['id', 'bullets'],
+              properties: {
+                id: { type: Type.STRING },
+                bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+            },
+          },
+          changesLog: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              required: ['section', 'whatChanged', 'truthfulnessBasis'],
+              properties: {
+                section: { type: Type.STRING },
+                whatChanged: { type: Type.STRING },
+                truthfulnessBasis: { type: Type.STRING },
+              },
+            },
+          },
+          untouchedGaps: { type: Type.ARRAY, items: { type: Type.STRING } },
+          matchSummary: { type: Type.STRING },
+        },
+      };
+
+      // Fast Truth-Locked Reasoning Tier (flash-lite LOW ~5s by default, optional deepMode -> Hydrogen LOW)
+      const tailorModel = body?.deepMode ? MODEL_NAME : FAST_MATCH_MODEL;
+      const response = await generateWithRetry(ai, {
+        model: tailorModel,
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
+      });
+
+      const parsed = parseJsonSafe<{
+        headline?: string;
+        summary?: string;
+        skills?: string[];
+        experiences?: Array<{ id: string; bullets: string[] }>;
+        changesLog?: Array<{ section: string; whatChanged: string; truthfulnessBasis: string }>;
+        untouchedGaps?: string[];
+        matchSummary?: string;
+      }>(response.text, 'Failed to generate honestly tailored resume.');
+
+      const bulletMap = new Map(
+        (parsed.experiences || []).map((e) => [e.id, Array.isArray(e.bullets) ? e.bullets : []])
+      );
+
+      const originalExperiences = Array.isArray(resume.experiences) ? resume.experiences : [];
+      const tailoredExperiences = originalExperiences.map((exp: Record<string, unknown>) => {
+        const expId = String(exp.id || '');
+        const nextBullets = bulletMap.get(expId);
+        return {
+          ...exp,
+          bullets:
+            nextBullets && nextBullets.length > 0
+              ? nextBullets.map((b) => String(b).trim()).filter(Boolean)
+              : exp.bullets,
+        };
+      });
+
+      const tailoredResume = {
+        ...resume,
+        id: `cv-tailored-${Date.now()}`,
+        label: `${resume.basics?.fullName || 'CV'} — ${String(jobTitle || 'Tailored').slice(0, 36)}`,
+        language: language === 'pt-BR' ? 'pt-BR' : language === 'en' ? 'en' : resume.language,
+        updatedAt: new Date().toISOString(),
+        basics: {
+          ...resume.basics,
+          headline:
+            typeof parsed.headline === 'string' && parsed.headline.trim()
+              ? parsed.headline.trim()
+              : resume.basics?.headline || '',
+        },
+        summary:
+          typeof parsed.summary === 'string' && parsed.summary.trim()
+            ? parsed.summary.trim()
+            : resume.summary || '',
+        skills:
+          Array.isArray(parsed.skills) && parsed.skills.length > 0
+            ? parsed.skills.map((s) => String(s).trim()).filter(Boolean)
+            : resume.skills || [],
+        experiences: tailoredExperiences,
+      };
+
+      res.json({
+        tailoredResume,
+        changesLog: Array.isArray(parsed.changesLog) ? parsed.changesLog.slice(0, 12) : [],
+        untouchedGaps: Array.isArray(parsed.untouchedGaps) ? parsed.untouchedGaps.slice(0, 10) : [],
+        matchSummary: typeof parsed.matchSummary === 'string' ? parsed.matchSummary : '',
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // 17. Automated QA Report Read & Trigger Endpoints
+  const qaLatestDir = path.resolve(__dirname, 'public', 'qa-reports', 'latest');
+  let qaRunInFlight = false;
+
+  app.use('/qa-reports', express.static(path.resolve(__dirname, 'public', 'qa-reports')));
+
+  app.get('/api/qa/latest', (_req, res) => {
+    const reportFile = path.join(qaLatestDir, 'report.json');
+    if (!fs.existsSync(reportFile)) {
+      res.status(404).json({ error: 'No automated QA report has been generated yet.' });
+      return;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+      res.json(parsed);
+    } catch {
+      res.status(500).json({ error: 'Latest QA report file could not be read.' });
+    }
+  });
+
+  app.get('/api/qa/latest/markdown', (_req, res) => {
+    const mdFile = path.join(qaLatestDir, 'qa-report.md');
+    if (!fs.existsSync(mdFile)) {
+      res.status(404).type('text/plain').send('No QA Markdown report has been generated yet.');
+      return;
+    }
+    try {
+      res.type('text/markdown; charset=utf-8').send(fs.readFileSync(mdFile, 'utf8'));
+    } catch {
+      res.status(500).type('text/plain').send('Failed to read QA Markdown report.');
+    }
+  });
+
+  app.post('/api/qa/run', (_req, res) => {
+    if (qaRunInFlight) {
+      res.status(409).json({ error: 'An automated QA suite run is already in progress.' });
+      return;
+    }
+    qaRunInFlight = true;
+    const scriptPath = path.resolve(__dirname, 'scripts', 'qa-agent.mjs');
+    const port = Number(process.env.PORT) || 3000;
+
+    execFile(
+      process.execPath,
+      [scriptPath],
+      {
+        cwd: __dirname,
+        timeout: 180_000,
+        maxBuffer: 8 * 1024 * 1024,
+        env: {
+          ...process.env,
+          QA_BASE_URL: `http://127.0.0.1:${port}`,
+        },
+      },
+      (err) => {
+        qaRunInFlight = false;
+        const reportFile = path.join(qaLatestDir, 'report.json');
+        if (fs.existsSync(reportFile)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+            res.status(err && !parsed.passed ? 200 : 200).json(parsed);
+            return;
+          } catch {
+            // Fall through to error
+          }
+        }
+        res.status(500).json({
+          error:
+            err instanceof Error
+              ? `Automated QA execution failed: ${err.message}`
+              : 'Automated QA execution failed.',
+        });
+      }
+    );
   });
 
   const isProd = process.env.NODE_ENV === 'production';

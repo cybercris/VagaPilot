@@ -43,7 +43,7 @@ export function buildNativeChromeExtensionFiles(
   const manifest = {
     manifest_version: 3,
     name: 'VagaPilot Copilot Side Panel',
-    version: '2.2.0',
+    version: '2.2.1',
     description:
       'Job-site-aware Chrome Side Panel for VagaPilot: auto-hides on non-job sites (e.g. WhatsApp), auto-refreshes & caches job match scores per URL, autofills ATS forms, drafts cover letters, and chats with your CV.',
     permissions: ['sidePanel', 'activeTab', 'tabs', 'scripting', 'storage'],
@@ -113,6 +113,16 @@ const JOB_PATH_HOSTS = [
   { host: /(^|\\.)infojobs\\.com\\.br$/i, path: /^\\/vaga/i }
 ];
 
+function isBlockedNonJobUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\\/\\//i.test(rawUrl)) return true;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return NON_JOB_HOSTS.some((h) => host === h || host.endsWith('.' + h)) || host.endsWith('.run.app');
+  } catch {
+    return true;
+  }
+}
+
 function isJobApplicationUrl(rawUrl) {
   if (!rawUrl || !/^https?:\\/\\//i.test(rawUrl)) return false;
   let parsed;
@@ -129,96 +139,117 @@ function isJobApplicationUrl(rawUrl) {
   }
   if (JOB_ATS_HOST_PATTERNS.some((re) => re.test(host))) return true;
   if (JOB_PATH_HOSTS.some((rule) => rule.host.test(host) && rule.path.test(pathname))) return true;
-  if (/^\\/(jobs|careers|vagas|openings|positions|apply)\\/[^/]+/i.test(pathname)) return true;
+  if (
+    parsed.searchParams.has('gh_jid') ||
+    parsed.searchParams.has('ashby_jid') ||
+    parsed.searchParams.has('lever-source') ||
+    parsed.searchParams.has('job_id') ||
+    parsed.searchParams.has('jobId')
+  ) {
+    return true;
+  }
+  if (/\\/(jobs|careers|vagas|open-positions|openings|positions|opportunities|carreiras|trabalhe-conosco|apply)\\/[^/]+/i.test(pathname)) {
+    return true;
+  }
   return false;
 }
 
-// Keep Side Panel disabled globally so it NEVER opens on WhatsApp, Gmail, YouTube, etc.
-async function initGlobalSidePanelDefaults() {
-  try {
-    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
-    await chrome.sidePanel.setOptions({ enabled: false });
-  } catch (err) {
-    console.error('VagaPilot sidePanel init error:', err);
+// Keep action.onClicked in control so we can synchronously open window-level Side Panel
+// on job/career tabs while strictly refusing to open on WhatsApp, Gmail, YouTube, etc.
+chrome.sidePanel
+  .setPanelBehavior({ openPanelOnActionClick: false })
+  .catch((err) => console.error('VagaPilot setPanelBehavior error:', err));
+
+function syncTabSidePanel(tabId, url, title) {
+  if (!tabId) return;
+  const isJob = isJobApplicationUrl(url);
+  if (isJob) {
+    chrome.sidePanel
+      .setOptions({ tabId, path: 'sidepanel.html', enabled: true })
+      .catch(() => {});
+    chrome.action.setBadgeText({ tabId, text: 'JOB' }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ tabId, color: '#10b981' }).catch(() => {});
+  } else {
+    chrome.sidePanel
+      .setOptions({ tabId, enabled: false })
+      .catch(() => {});
+    chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+  }
+
+  if (url) {
+    chrome.runtime
+      .sendMessage({ type: 'VP_TAB_CHANGED', tabId, url, title: title || '', isJob })
+      .catch(() => {});
   }
 }
 
-async function syncTabSidePanel(tabId, url, title) {
-  if (!tabId || !url) return;
-  const isJob = isJobApplicationUrl(url);
-  try {
-    if (isJob) {
-      await chrome.sidePanel.setOptions({
-        tabId,
-        path: 'sidepanel.html',
-        enabled: true,
-      });
-      await chrome.action.setBadgeText({ tabId, text: 'JOB' });
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#10b981' });
-    } else {
-      await chrome.sidePanel.setOptions({
-        tabId,
-        enabled: false,
-      });
-      await chrome.action.setBadgeText({ tabId, text: '' });
-    }
-  } catch {
-    // Tab may have closed mid-navigation
-  }
-
-  // Notify any open side panel so it immediately resets state and scans/loads cache for the new URL
-  chrome.runtime
-    .sendMessage({ type: 'VP_TAB_CHANGED', tabId, url, title: title || '', isJob })
+function syncAllOpenTabs() {
+  chrome.tabs
+    .query({})
+    .then((tabs) => {
+      for (const t of tabs) {
+        if (t.id) syncTabSidePanel(t.id, t.url || '', t.title || '');
+      }
+    })
     .catch(() => {});
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  initGlobalSidePanelDefaults();
-  chrome.tabs.query({}).then((tabs) => {
-    for (const t of tabs) {
-      if (t.id && t.url) syncTabSidePanel(t.id, t.url, t.title);
-    }
+function initExtensionSidePanel() {
+  // Ensure global side panel is enabled (clears any stale v2.2.0 global disabled state)
+  // so window-level open({ windowId }) works, then immediately disable non-job tabs per-tab.
+  chrome.sidePanel
+    .setOptions({ path: 'sidepanel.html', enabled: true })
+    .catch(() => {})
+    .finally(syncAllOpenTabs);
+}
+
+chrome.runtime.onInstalled.addListener(initExtensionSidePanel);
+chrome.runtime.onStartup.addListener(initExtensionSidePanel);
+
+// CRITICAL MV3 RULE: NEVER use \`await\` before chrome.sidePanel.open(), or Chrome drops the user gesture!
+// Queue setOptions() synchronously, then immediately call open({ windowId }) so the panel opens
+// AND automatically stays visible across all job tabs while auto-hiding on WhatsApp/non-job tabs.
+chrome.action.onClicked.addListener((tab) => {
+  if (!tab || !tab.id) return;
+  if (isBlockedNonJobUrl(tab.url || '')) {
+    chrome.sidePanel.setOptions({ tabId: tab.id, enabled: false }).catch(() => {});
+    return;
+  }
+
+  chrome.sidePanel
+    .setOptions({ tabId: tab.id, path: 'sidepanel.html', enabled: true })
+    .catch(() => {});
+
+  const openPromise =
+    typeof tab.windowId === 'number'
+      ? chrome.sidePanel.open({ windowId: tab.windowId })
+      : chrome.sidePanel.open({ tabId: tab.id });
+
+  openPromise.catch(() => {
+    chrome.sidePanel.open({ tabId: tab.id }).catch((err) => {
+      console.error('VagaPilot sidePanel.open error:', err);
+    });
   });
 });
 
-chrome.runtime.onStartup.addListener(() => {
-  initGlobalSidePanelDefaults();
-});
-
-initGlobalSidePanelDefaults();
-
-// Manual click (or Alt+Shift+V) enables & opens Side Panel for the active tab (even custom career sites)
-chrome.action.onClicked.addListener(async (tab) => {
-  if (!tab || !tab.id) return;
-  try {
-    await chrome.sidePanel.setOptions({
-      tabId: tab.id,
-      path: 'sidepanel.html',
-      enabled: true,
-    });
-    await chrome.sidePanel.open({ tabId: tab.id });
-  } catch (err) {
-    console.error('VagaPilot open sidePanel error:', err);
-  }
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.id) syncTabSidePanel(tab.id, tab.pendingUrl || tab.url || '', tab.title || '');
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const url = changeInfo.url || tab?.url;
-  if (!url) return;
   if (changeInfo.url || changeInfo.status === 'complete') {
-    syncTabSidePanel(tabId, url, tab?.title || '');
+    syncTabSidePanel(tabId, url || '', tab?.title || '');
   }
 });
 
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    if (tab && tab.url) {
-      await syncTabSidePanel(tabId, tab.url, tab.title || '');
-    }
-  } catch {
-    // Ignore closed tab
-  }
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  chrome.tabs
+    .get(tabId)
+    .then((tab) => {
+      if (tab && tab.id) syncTabSidePanel(tab.id, tab.url || '', tab.title || '');
+    })
+    .catch(() => {});
 });
 `;
 
@@ -783,14 +814,25 @@ function isJobApplicationUrl(rawUrl) {
   }
   if (JOB_ATS_HOST_PATTERNS.some((re) => re.test(host))) return true;
   if (JOB_PATH_HOSTS.some((rule) => rule.host.test(host) && rule.path.test(pathname))) return true;
-  if (/^\\/(jobs|careers|vagas|openings|positions|apply)\\/[^/]+/i.test(pathname)) return true;
+  if (
+    parsed.searchParams.has('gh_jid') ||
+    parsed.searchParams.has('ashby_jid') ||
+    parsed.searchParams.has('lever-source') ||
+    parsed.searchParams.has('job_id') ||
+    parsed.searchParams.has('jobId')
+  ) {
+    return true;
+  }
+  if (/\\/(jobs|careers|vagas|open-positions|openings|positions|opportunities|carreiras|trabalhe-conosco|apply)\\/[^/]+/i.test(pathname)) {
+    return true;
+  }
   return false;
 }
 
 function normalizeJobUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref', 'source', 'gh_src', 'ashby_jid', 'lever-origin', 'lever-source', 'trk'].forEach((p) =>
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref', 'source', 'gh_src', 'lever-origin', 'lever-source', 'trk'].forEach((p) =>
       parsed.searchParams.delete(p)
     );
     parsed.hash = '';
@@ -823,9 +865,12 @@ const state = {
   pageJob: null,
   pageFields: [],
   matchEvidence: null,
+  instantPreScan: null,
   cachedScanMeta: null,
   savedToTracker: false,
   scanCache: {},
+  sessions: {},
+  inFlightMatches: {},
   selectedSkill: null,
   autofillMappings: [],
   unresolvedFields: [],
@@ -836,9 +881,11 @@ const state = {
   loading: false,
   loadingStage: '',
   loadingSec: 0,
+  loadingStartedAt: 0,
   loadingTimer: null,
   scanSeq: 0,
   autoScanTimer: null,
+  tabDebounceTimer: null,
   error: null,
   statusMsg: null,
   needsAuthTab: false,
@@ -880,13 +927,14 @@ function getCacheKey(normUrl, resumeId) {
   return (normUrl || '') + '::' + (resumeId || '');
 }
 
-function startLoading(stageText) {
+function startLoading(stageText, startedAtMs) {
   stopLoading();
   state.loading = true;
   state.loadingStage = stageText || 'Analyzing...';
-  state.loadingSec = 0;
+  state.loadingStartedAt = startedAtMs || Date.now();
+  state.loadingSec = Math.max(0, Math.floor((Date.now() - state.loadingStartedAt) / 1000));
   state.loadingTimer = setInterval(() => {
-    state.loadingSec += 1;
+    state.loadingSec = Math.max(0, Math.floor((Date.now() - state.loadingStartedAt) / 1000));
     const timerNode = document.getElementById('vp-scan-timer');
     if (timerNode) timerNode.textContent = state.loadingSec + 's';
     el.scanBtn.textContent = 'Scanning ' + state.loadingSec + 's';
@@ -901,6 +949,131 @@ function stopLoading() {
   state.loading = false;
   state.loadingStage = '';
   state.loadingSec = 0;
+  state.loadingStartedAt = 0;
+}
+
+function saveCurrentSessionSnapshot() {
+  if (!state.currentNormalizedUrl) return;
+  state.sessions[state.currentNormalizedUrl] = {
+    pageTitle: el.pageTitle.textContent || '',
+    pageUrl: state.currentRawUrl || el.pageUrl.textContent || '',
+    isCurrentUrlJob: state.isCurrentUrlJob,
+    pageJob: state.pageJob,
+    pageFields: state.pageFields,
+    matchEvidence: state.matchEvidence,
+    instantPreScan: state.instantPreScan,
+    cachedScanMeta: state.cachedScanMeta,
+    savedToTracker: state.savedToTracker,
+    selectedSkill: state.selectedSkill,
+    autofillMappings: state.autofillMappings,
+    unresolvedFields: state.unresolvedFields,
+    coverLang: state.coverLang,
+    coverLetter: state.coverLetter,
+    chatMessages: state.chatMessages,
+    error: state.error,
+    statusMsg: state.statusMsg,
+  };
+}
+
+function computeLocalPreScan(cv, jobText) {
+  if (!cv || !jobText) return null;
+  const catalog = [
+    'TypeScript', 'JavaScript', 'React', 'Next.js', 'Node.js', 'GraphQL', 'REST',
+    'PostgreSQL', 'MySQL', 'MongoDB', 'DynamoDB', 'Redis', 'AWS', 'Lambda',
+    'Docker', 'Kubernetes', 'CI/CD', 'GitHub Actions', 'Jest', 'Playwright',
+    'Tailwind', 'NestJS', 'Express', 'Python', 'Go', 'Rust', 'Java', 'Kafka',
+    'Micro Frontends', 'Microservices', 'TDD', 'SQL'
+  ];
+  const skills = Array.isArray(cv.skills) ? cv.skills : [];
+  const expText = Array.isArray(cv.experiences)
+    ? cv.experiences.map((e) => (e.role || '') + ' ' + (e.bullets || []).join(' ')).join(' ')
+    : '';
+  const cvBlob = (skills.join(' ') + ' ' + (cv.summary || '') + ' ' + expText).toLowerCase();
+  const jdBlob = jobText.toLowerCase();
+  const pool = Array.from(new Set(catalog.concat(skills.filter((s) => s && s.length >= 2 && s.length <= 28))));
+  const matched = [];
+  const missing = [];
+  for (const sk of pool) {
+    const esc = sk.toLowerCase().replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+    const rx = new RegExp('(^|[^a-z0-9+#.])' + esc + '([^a-z0-9+#.]|$)', 'i');
+    if (!rx.test(jdBlob)) continue;
+    if (rx.test(cvBlob)) matched.push(sk);
+    else missing.push(sk);
+    if (matched.length + missing.length >= 12) break;
+  }
+  const total = matched.length + missing.length;
+  return {
+    matchedSkills: matched,
+    missingSkills: missing,
+    estimatedSkillsPercent: total > 0 ? Math.round((matched.length / total) * 100) : 0,
+  };
+}
+
+function buildMinimalResumePdfBytes(cv) {
+  const safeAscii = (s) =>
+    String(s || '')
+      .normalize('NFD')
+      .replace(/[\\u0300-\\u036f]/g, '')
+      .replace(/[^\\x20-\\x7E]/g, ' ')
+      .replace(/([\\\\()])/g, '\\\\$1')
+      .trim();
+
+  const lines = [];
+  lines.push(safeAscii(cv?.basics?.fullName || 'Candidate'));
+  if (cv?.basics?.headline) lines.push(safeAscii(cv.basics.headline));
+  lines.push(safeAscii([cv?.basics?.email, cv?.basics?.phone, cv?.basics?.location].filter(Boolean).join(' | ')));
+  if (cv?.basics?.linkedin) lines.push('LinkedIn: ' + safeAscii(cv.basics.linkedin));
+  lines.push('');
+  if (cv?.summary) lines.push('SUMMARY: ' + safeAscii(cv.summary).slice(0, 260));
+  if (Array.isArray(cv?.skills) && cv.skills.length) {
+    lines.push('SKILLS: ' + safeAscii(cv.skills.slice(0, 20).join(', ')));
+  }
+  if (Array.isArray(cv?.experiences)) {
+    lines.push('EXPERIENCE:');
+    for (const exp of cv.experiences.slice(0, 4)) {
+      lines.push('- ' + safeAscii(exp.role + ' @ ' + exp.company + ' (' + exp.startDate + ' - ' + (exp.current ? 'Present' : exp.endDate) + ')'));
+      for (const b of (exp.bullets || []).slice(0, 3)) {
+        lines.push('  * ' + safeAscii(b).slice(0, 120));
+      }
+    }
+  }
+
+  const wrapped = [];
+  for (const l of lines) {
+    if (!l) { wrapped.push(''); continue; }
+    for (let i = 0; i < l.length; i += 88) wrapped.push(l.slice(i, i + 88));
+  }
+
+  let stream = 'BT\\n/F1 10 Tf\\n50 760 Td\\n14 TL\\n';
+  for (const w of wrapped.slice(0, 48)) {
+    stream += '(' + w + ') Tj T*\\n';
+  }
+  stream += 'ET';
+
+  const objects = [
+    '1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n',
+    '2 0 obj\\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\\nendobj\\n',
+    '3 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\\nendobj\\n',
+    '4 0 obj\\n<< /Length ' + stream.length + ' >>\\nstream\\n' + stream + '\\nendstream\\nendobj\\n',
+    '5 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\\nendobj\\n',
+  ];
+
+  let pdf = '%PDF-1.4\\n';
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj;
+  }
+  const xrefPos = pdf.length;
+  pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \\n';
+  }
+  pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xrefPos + '\\n%%EOF';
+
+  const out = new Uint8Array(pdf.length);
+  for (let i = 0; i < pdf.length; i++) out[i] = pdf.charCodeAt(i) & 0xff;
+  return Array.from(out);
 }
 
 function detectAtsFromUrl(url) {
@@ -980,24 +1153,78 @@ function computeMatchScore(evidence) {
   };
 }
 
+function extractCountry(location, isPt) {
+  const raw = String(location || '').trim();
+  const known = [
+    [/\\b(brazil|brasil)\\b/i, isPt ? 'Brasil' : 'Brazil'],
+    [/\\b(united states|usa|u\\.s\\.a?\\.)\\b/i, isPt ? 'Estados Unidos' : 'United States'],
+    [/\\bportugal\\b/i, 'Portugal'],
+    [/\\bcanada\\b/i, isPt ? 'Canadá' : 'Canada'],
+    [/\\bargentina\\b/i, 'Argentina'],
+    [/\\bcolombia\\b/i, isPt ? 'Colômbia' : 'Colombia'],
+    [/\\bm[eé]xico\\b/i, isPt ? 'México' : 'Mexico'],
+    [/\\bchile\\b/i, 'Chile'],
+    [/\\buruguay|uruguai\\b/i, isPt ? 'Uruguai' : 'Uruguay'],
+    [/\\bunited kingdom|\\buk\\b/i, isPt ? 'Reino Unido' : 'United Kingdom'],
+  ];
+  for (const [rx, label] of known) {
+    if (rx.test(raw)) return label;
+  }
+  if (/\\b(SP|RJ|MG|RS|PR|SC|BA|PE|CE|DF|GO|ES)\\b/.test(raw)) return isPt ? 'Brasil' : 'Brazil';
+  const cleaned = raw.replace(/\\([^)]*\\)/g, '').trim();
+  const parts = cleaned.split(',').map((p) => p.trim()).filter(Boolean);
+  return parts[parts.length - 1] || (isPt ? 'Brasil' : 'Brazil');
+}
+
+function matchSelectOption(options, candidates) {
+  if (!Array.isArray(options) || options.length === 0) return null;
+  const usable = options.filter((o) => !/^-?\\s*(select|selecione|choose|escolha)\\s*-?$/i.test(String(o).trim()));
+  const pool = usable.length > 0 ? usable : options;
+  const lower = pool.map((o) => String(o).trim().toLowerCase());
+  for (const c of candidates) {
+    const t = String(c || '').trim().toLowerCase();
+    if (!t) continue;
+    const exact = lower.findIndex((o) => o === t);
+    if (exact >= 0) return pool[exact];
+  }
+  for (const c of candidates) {
+    const t = String(c || '').trim().toLowerCase();
+    if (!t) continue;
+    const partial = lower.findIndex((o) => o.includes(t) || t.includes(o));
+    if (partial >= 0) return pool[partial];
+  }
+  return null;
+}
+
 function runHeuristics(fields, resume, settings, job) {
   const resolved = [];
   const unresolved = [];
   const isPt = job && job.language === 'pt-BR';
+  const nameParts = (resume.basics?.fullName || '').trim().split(/\\s+/).filter(Boolean);
 
   for (const f of fields) {
     const haystack = (f.label + ' ' + f.name + ' ' + f.id + ' ' + f.placeholder).toLowerCase();
+    // Never touch spam honeypots (e.g. AssureSoft Drupal "Leave this field blank")
+    if (/leave\\s+this\\s+field\\s+blank|honeypot|\\bhp_/.test(haystack)) {
+      continue;
+    }
     if (f.type === 'textarea') {
       unresolved.push(f);
       continue;
     }
+    if (f.type === 'file' || /\\b(resume|curr[ií]culo|cv)\\b/.test(haystack)) {
+      const pdfName = resume.sourcePdfName || ((resume.basics?.fullName || 'Candidate').trim().replace(/\\s+/g, '_') + '_CV.pdf');
+      resolved.push({ fieldId: f.id, label: f.label || 'Resume / CV', value: pdfName, source: 'file', fieldType: 'file' });
+      continue;
+    }
+
     let val = null;
-    if (/full.?name|nome completo|\\bname\\b|\\bnome\\b/.test(haystack) && !/company|empresa|last|sobrenome/.test(haystack)) {
+    if (/first.?name|primeiro.?nome/.test(haystack)) {
+      val = nameParts[0] || '';
+    } else if (/last.?name|sobrenome|surname/.test(haystack)) {
+      val = nameParts.slice(1).join(' ') || '';
+    } else if (/full.?name|nome.?completo|\\bname\\b|\\bnome\\b/.test(haystack) && !/company|empresa|last|sobrenome/.test(haystack)) {
       val = resume.basics?.fullName || '';
-    } else if (/first.?name|primeiro nome/.test(haystack)) {
-      val = (resume.basics?.fullName || '').split(/\\s+/)[0] || '';
-    } else if (/last.?name|sobrenome/.test(haystack)) {
-      val = (resume.basics?.fullName || '').split(/\\s+/).slice(1).join(' ') || '';
     } else if (f.type === 'email' || /e-?mail/.test(haystack)) {
       val = resume.basics?.email || '';
     } else if (f.type === 'tel' || /phone|telefone|celular|whatsapp/.test(haystack)) {
@@ -1008,16 +1235,49 @@ function runHeuristics(fields, resume, settings, job) {
       val = resume.basics?.github || '';
     } else if (/portfolio|website|site/.test(haystack)) {
       val = resume.basics?.portfolio || '';
+    } else if (/\\bcountry\\b|residence|pa[ií]s|resid[êe]ncia/.test(haystack)) {
+      const country = extractCountry(resume.basics?.location, isPt);
+      val = f.type === 'select' ? (matchSelectOption(f.options, [country, 'Brazil', 'Brasil']) || country) : country;
     } else if (/location|city|cidade|endere/.test(haystack)) {
       val = resume.basics?.location || '';
+    } else if (/english|ingl[êe]s/.test(haystack)) {
+      const eng = (resume.languages || []).find((l) => /english|ingl[êe]s/i.test(l.name || ''));
+      const prof = (eng?.proficiency || 'Fluent / C1').toLowerCase();
+      const cands = /native|nativo|c2/.test(prof)
+        ? ['C2', 'Fluent', 'Fluente', 'Native', 'C1', 'Advanced']
+        : /fluent|fluente|c1/.test(prof)
+        ? ['C1', 'Fluent', 'Fluente', 'C2', 'Advanced', 'Avançado']
+        : /advanced|avan[çc]ado|b2/.test(prof)
+        ? ['C1', 'B2', 'Advanced', 'Avançado']
+        : ['B1', 'B2', 'Intermediate', 'Intermediário'];
+      val = f.type === 'select' ? matchSelectOption(f.options, cands) : (eng?.proficiency || 'C1');
+    } else if (/clt|pj|contrata|engagement|contract/.test(haystack)) {
+      const pref = settings.contractType || 'Both';
+      const cands = pref === 'CLT' ? ['CLT', 'EOR'] : pref === 'PJ' ? ['PJ', 'Contractor'] : ['Open', 'Aceito', 'CLT', 'Contractor'];
+      val = f.type === 'select' ? matchSelectOption(f.options, cands) : pref;
     } else if (/salary|pretens|remuner|compensation/.test(haystack)) {
-      val = isPt ? settings.salaryBrlMonthly : settings.salaryUsdYearly;
-    } else if (/notice|disponibilidade|in[ií]cio/.test(haystack)) {
-      val = settings.noticePeriod;
+      const wantsBrl = /\\bbrl\\b|r\\$|reais|real/.test(haystack);
+      const wantsUsd = !wantsBrl && /\\busd\\b|\\$|dollar|d[oó]lar/.test(haystack);
+      const wantsMonthly = /month|mensal|\\/m[eê]s|per\\s*month/.test(haystack);
+      if (wantsUsd && wantsMonthly) {
+        const m = String(settings.salaryUsdYearly || '').replace(/,/g, '').match(/\\d{4,6}/);
+        if (m) {
+          const yr = Number(m[0]);
+          const mo = yr > 25000 ? Math.round(yr / 12 / 100) * 100 : yr;
+          val = '$' + mo.toLocaleString('en-US') + ' USD/month';
+        }
+      }
+      if (!val) {
+        val = (wantsBrl || (isPt && !wantsUsd)) ? settings.salaryBrlMonthly : settings.salaryUsdYearly;
+      }
+    } else if (/notice|disponibilidade|in[ií]cio|start.?date/.test(haystack)) {
+      val = f.type === 'select'
+        ? matchSelectOption(f.options, [settings.noticePeriod, '30 dias', '30 days', 'Imediata'])
+        : settings.noticePeriod;
     }
 
-    if (val && f.type !== 'select') {
-      resolved.push({ fieldId: f.id, label: f.label || f.name, value: val, source: 'heuristic' });
+    if (val) {
+      resolved.push({ fieldId: f.id, label: f.label || f.name, value: val, source: 'heuristic', fieldType: f.type });
     } else {
       unresolved.push(f);
     }
@@ -1209,14 +1469,27 @@ async function readActiveTabDom() {
         .slice(0, 7500);
 
       const fields = [];
-      const nodes = document.querySelectorAll('input, textarea, select');
+      const nodes = document.querySelectorAll('input, textarea, select, [role="combobox"]');
       let idx = 0;
+      const seenNodes = new Set();
       nodes.forEach((node) => {
+        if (seenNodes.has(node)) return;
+        seenNodes.add(node);
         const tag = node.tagName.toLowerCase();
-        const type = tag === 'input' ? (node.getAttribute('type') || 'text').toLowerCase() : tag;
-        if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'file', 'search'].includes(type)) return;
-        const style = window.getComputedStyle(node);
-        if (style.display === 'none' || style.visibility === 'hidden') return;
+        const rawType = tag === 'input' ? (node.getAttribute('type') || 'text').toLowerCase() : tag;
+        const role = (node.getAttribute('role') || '').toLowerCase();
+        const isFile = rawType === 'file';
+        const isCombobox = role === 'combobox' && tag !== 'select';
+
+        if (['hidden', 'submit', 'button', 'checkbox', 'radio', 'search'].includes(rawType)) return;
+        // Skip image-only upload inputs (avatars), but KEEP hidden/styled <input type="file"> for CV dropzones!
+        if (isFile) {
+          const accept = (node.getAttribute('accept') || '').toLowerCase();
+          if (accept && accept.includes('image/') && !accept.includes('pdf') && !accept.includes('doc')) return;
+        } else {
+          const style = window.getComputedStyle(node);
+          if (style.display === 'none' || style.visibility === 'hidden') return;
+        }
 
         idx += 1;
         const vpId = node.getAttribute('data-vagapilot-id') || ('vp-field-' + idx);
@@ -1228,11 +1501,23 @@ async function readActiveTabDom() {
           if (lEl) label = lEl.textContent.trim();
         }
         if (!label) {
+          const labelledBy = node.getAttribute('aria-labelledby');
+          if (labelledBy) {
+            const lbEl = document.getElementById(labelledBy);
+            if (lbEl) label = lbEl.textContent.trim();
+          }
+        }
+        if (!label) {
           const parentLabel = node.closest('label');
           if (parentLabel) label = parentLabel.textContent.trim();
         }
         if (!label) {
-          label = node.getAttribute('aria-label') || node.getAttribute('placeholder') || node.getAttribute('name') || ('Field ' + idx);
+          const wrapper = node.closest('.form-item, .field, .field-wrapper, [class*="field"]');
+          const wLabel = wrapper?.querySelector('label, legend');
+          if (wLabel) label = wLabel.textContent.trim();
+        }
+        if (!label) {
+          label = node.getAttribute('aria-label') || node.getAttribute('placeholder') || node.getAttribute('name') || (isFile ? 'Resume / CV Upload' : 'Field ' + idx);
         }
 
         const options = tag === 'select'
@@ -1243,7 +1528,8 @@ async function readActiveTabDom() {
           id: vpId,
           name: node.getAttribute('name') || vpId,
           label: label.replace(/\\s+/g, ' ').slice(0, 160),
-          type: tag === 'textarea' ? 'textarea' : tag === 'select' ? 'select' : type,
+          type: isFile ? 'file' : tag === 'textarea' ? 'textarea' : (tag === 'select' || isCombobox) ? 'select' : rawType,
+          isCombobox,
           required: node.hasAttribute('required') || node.getAttribute('aria-required') === 'true',
           placeholder: node.getAttribute('placeholder') || '',
           options,
@@ -1275,8 +1561,7 @@ async function readActiveTabDom() {
 
   const language = detectLanguage(data.rawText);
   const normUrl = normalizeJobUrl(data.href);
-
-  state.pageJob = {
+  const pageJob = {
     id: 'job-' + normUrl,
     title: data.title,
     company,
@@ -1287,49 +1572,116 @@ async function readActiveTabDom() {
     url: normUrl,
     description: data.rawText,
   };
-  state.pageFields = data.fields || [];
-  state.coverLang = language;
-
-  el.pageTitle.textContent = state.pageJob.title + (company ? ' @ ' + company : '');
-  el.pageUrl.textContent = data.href;
 
   const cv = getActiveResume();
-  if (cv) {
-    const { resolved, unresolved } = runHeuristics(state.pageFields, cv, state.settings, state.pageJob);
-    state.autofillMappings = resolved;
-    state.unresolvedFields = unresolved;
+  const preScan = computeLocalPreScan(cv, data.rawText);
+  const heur = cv ? runHeuristics(data.fields || [], cv, state.settings, pageJob) : { resolved: [], unresolved: [] };
+
+  // Only update live visible state if this tab is still the focused normalized URL
+  if (!state.currentNormalizedUrl || state.currentNormalizedUrl === normUrl) {
+    state.currentNormalizedUrl = normUrl;
+    state.currentRawUrl = data.href;
+    state.pageJob = pageJob;
+    state.pageFields = data.fields || [];
+    state.coverLang = language;
+    state.instantPreScan = preScan;
+    state.autofillMappings = heur.resolved;
+    state.unresolvedFields = heur.unresolved;
+    el.pageTitle.textContent = pageJob.title + (company ? ' @ ' + company : '');
+    el.pageUrl.textContent = data.href;
+    saveCurrentSessionSnapshot();
   }
 
-  return tab;
+  return { tab, normUrl, pageJob, pageFields: data.fields || [], preScan, heur };
 }
 
-async function fillFieldsOnActiveTab(mappings) {
+async function fillFieldsOnActiveTab(mappings, cv) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.id) throw new Error('No active browser tab found.');
 
+  const hasFileMapping = mappings.some((m) => m.source === 'file' || m.fieldType === 'file');
+  const pdfByteArray = hasFileMapping && cv ? buildMinimalResumePdfBytes(cv) : null;
+
   const results = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    args: [mappings],
-    func: (items) => {
+    args: [mappings, pdfByteArray],
+    func: async (items, pdfBytes) => {
       let filledCount = 0;
       const inputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
       const textareaSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      const selectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set;
 
       for (const m of items) {
         const node = document.querySelector('[data-vagapilot-id="' + CSS.escape(m.fieldId) + '"]');
         if (!node || !m.value) continue;
         const tag = node.tagName.toLowerCase();
+        const type = tag === 'input' ? (node.getAttribute('type') || 'text').toLowerCase() : tag;
+        const role = (node.getAttribute('role') || '').toLowerCase();
+
+        if (type === 'file') {
+          if (Array.isArray(pdfBytes) && pdfBytes.length > 0) {
+            try {
+              const fileName = String(m.value).toLowerCase().endsWith('.pdf') ? m.value : (m.value + '.pdf');
+              const file = new File([new Uint8Array(pdfBytes)], fileName, { type: 'application/pdf' });
+              const dt = new DataTransfer();
+              dt.items.add(file);
+              node.files = dt.files;
+              node.dispatchEvent(new Event('input', { bubbles: true }));
+              node.dispatchEvent(new Event('change', { bubbles: true }));
+              const dropTarget = node.closest('[class*="upload"], [class*="file"], [class*="drop"], .form-managed-file, .field') || node.parentElement;
+              if (dropTarget) {
+                dropTarget.style.outline = '2px solid #10b981';
+                dropTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.08)';
+              }
+              filledCount += 1;
+            } catch {
+              // Ignore browser-restricted file inputs
+            }
+          }
+          continue;
+        }
 
         if (tag === 'select') {
-          const target = m.value.toLowerCase();
-          const matchOpt = Array.from(node.options).find(
-            (o) => o.text.trim().toLowerCase() === target || o.value.trim().toLowerCase() === target || o.text.trim().toLowerCase().includes(target)
-          );
+          const target = String(m.value).trim().toLowerCase();
+          const opts = Array.from(node.options);
+          const matchOpt =
+            opts.find((o) => o.text.trim().toLowerCase() === target || o.value.trim().toLowerCase() === target) ||
+            opts.find((o) => o.text.trim().toLowerCase().includes(target) || (target.length > 2 && target.includes(o.text.trim().toLowerCase()) && !/select|selecione/i.test(o.text)));
           if (matchOpt) {
-            node.value = matchOpt.value;
+            if (selectSetter) selectSetter.call(node, matchOpt.value);
+            else node.value = matchOpt.value;
+            node.dispatchEvent(new Event('input', { bubbles: true }));
             node.dispatchEvent(new Event('change', { bubbles: true }));
+            node.style.outline = '2px solid #10b981';
+            node.style.backgroundColor = 'rgba(16, 185, 129, 0.08)';
+            filledCount += 1;
           }
-        } else if (tag === 'textarea' && textareaSetter) {
+          continue;
+        }
+
+        if (role === 'combobox') {
+          node.focus();
+          if (tag === 'input' && inputSetter) {
+            inputSetter.call(node, m.value);
+            node.dispatchEvent(new Event('input', { bubbles: true }));
+          } else {
+            node.click();
+          }
+          await new Promise((r) => setTimeout(r, 140));
+          const target = String(m.value).trim().toLowerCase();
+          const listboxOpts = Array.from(document.querySelectorAll('[role="option"], [class*="option"]'));
+          const hit = listboxOpts.find((o) => {
+            const txt = (o.textContent || '').trim().toLowerCase();
+            return txt === target || txt.includes(target);
+          });
+          if (hit) hit.click();
+          node.style.outline = '2px solid #10b981';
+          node.style.backgroundColor = 'rgba(16, 185, 129, 0.08)';
+          filledCount += 1;
+          continue;
+        }
+
+        if (tag === 'textarea' && textareaSetter) {
           textareaSetter.call(node, m.value);
           node.dispatchEvent(new Event('input', { bubbles: true }));
           node.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1464,7 +1816,7 @@ async function handleSaveJobToTracker() {
   render();
 }
 
-async function handleAnalyzeMatch(forceRefresh = false) {
+async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
   const cv = getActiveResume();
   if (!cv) {
     state.error = 'No CV loaded. Click "Sync CVs" or import your VagaPilot JSON backup in Config.';
@@ -1472,99 +1824,154 @@ async function handleAnalyzeMatch(forceRefresh = false) {
     return;
   }
 
-  const mySeq = ++state.scanSeq;
   state.error = null;
   state.statusMsg = null;
   state.activeTab = 'match';
-  startLoading('Reading live job description...');
+  const startedAt = Date.now();
+  startLoading(mode === 'deep' ? 'Running Deep Audit (Gemini 4 Hydrogen)...' : 'Reading live job description...', startedAt);
   render();
 
+  let targetNormUrl = state.currentNormalizedUrl;
+  let cacheKey = '';
   try {
-    await readActiveTabDom();
-    if (mySeq !== state.scanSeq) return;
+    const domRes = await readActiveTabDom();
+    targetNormUrl = domRes.normUrl;
+    cacheKey = getCacheKey(targetNormUrl, cv.id);
 
-    const normUrl = normalizeJobUrl(state.pageJob.url);
-    const cacheKey = getCacheKey(normUrl, cv.id);
-
-    // Check extension cache first unless explicitly clicking Re-scan
-    if (!forceRefresh && state.scanCache[cacheKey]) {
+    // 1. Instant 0ms cache hit unless explicitly clicking Re-scan or Deep Audit
+    if (!forceRefresh && mode !== 'deep' && state.scanCache[cacheKey]) {
       const hit = state.scanCache[cacheKey];
-      state.matchEvidence = hit.evidence;
-      state.savedToTracker = Boolean(hit.savedToTracker);
-      state.cachedScanMeta = { cached: true, savedAt: hit.savedAt };
-      state.selectedSkill = null;
-      stopLoading();
-      render();
+      if (state.currentNormalizedUrl === targetNormUrl) {
+        state.matchEvidence = hit.evidence;
+        state.savedToTracker = Boolean(hit.savedToTracker);
+        state.cachedScanMeta = { cached: true, savedAt: hit.savedAt };
+        state.selectedSkill = null;
+        stopLoading();
+        saveCurrentSessionSnapshot();
+        render();
+      }
       return;
     }
 
-    state.loadingStage = 'Scoring skills, critical must-haves & responsibilities...';
-    const stageNode = document.getElementById('vp-scan-stage');
-    if (stageNode) stageNode.textContent = state.loadingStage;
+    // 2. If this exact (URL + CV) is already scanning in the background, just attach to its timer!
+    if (!forceRefresh && mode !== 'deep' && state.inFlightMatches[cacheKey]) {
+      if (state.currentNormalizedUrl === targetNormUrl) {
+        startLoading('Match analysis in progress...', state.inFlightMatches[cacheKey].startedAt);
+        render();
+      }
+      return;
+    }
 
-    const t0 = Date.now();
+    // 3. Render instant 0ms local pre-scan immediately while Gemini runs
+    if (state.currentNormalizedUrl === targetNormUrl) {
+      state.loadingStage = mode === 'deep'
+        ? 'Running Deep Audit with Gemini 4 Hydrogen...'
+        : 'Running fast reasoning match (~5s)...';
+      render();
+    }
+
+    const jobSnapshot = domRes.pageJob;
+    const inflightRecord = { startedAt, normUrl: targetNormUrl };
+    state.inFlightMatches[cacheKey] = inflightRecord;
+
     const evidence = await apiPost('match', {
       resume: cv,
-      job: state.pageJob,
-      forceRefresh: Boolean(forceRefresh),
+      job: jobSnapshot,
+      forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+      mode,
     });
-    if (mySeq !== state.scanSeq) return;
 
-    state.matchEvidence = evidence;
-    state.selectedSkill = null;
-    state.cachedScanMeta = {
+    delete state.inFlightMatches[cacheKey];
+
+    const savedMeta = {
       cached: Boolean(evidence.cached),
-      elapsedMs: evidence.elapsedMs || Date.now() - t0,
+      elapsedMs: evidence.elapsedMs || Date.now() - startedAt,
       savedAt: Date.now(),
     };
-    state.savedToTracker = Boolean(state.scanCache[cacheKey]?.savedToTracker);
+    const isSaved = Boolean(state.scanCache[cacheKey]?.savedToTracker);
 
+    // ALWAYS persist to scanCache & per-URL session — even if user switched to another tab!
     await persistScanCacheEntry(cacheKey, {
-      job: state.pageJob,
+      job: jobSnapshot,
       evidence,
       savedAt: Date.now(),
-      savedToTracker: state.savedToTracker,
+      savedToTracker: isSaved,
     });
+
+    if (state.sessions[targetNormUrl]) {
+      state.sessions[targetNormUrl].matchEvidence = evidence;
+      state.sessions[targetNormUrl].cachedScanMeta = savedMeta;
+      state.sessions[targetNormUrl].savedToTracker = isSaved;
+      state.sessions[targetNormUrl].error = null;
+    }
+
+    if (state.currentNormalizedUrl === targetNormUrl) {
+      state.matchEvidence = evidence;
+      state.selectedSkill = null;
+      state.cachedScanMeta = savedMeta;
+      state.savedToTracker = isSaved;
+      stopLoading();
+      saveCurrentSessionSnapshot();
+      render();
+    }
   } catch (err) {
-    if (mySeq !== state.scanSeq) return;
-    state.error = err instanceof Error ? err.message : 'Match analysis failed.';
-  } finally {
-    if (mySeq === state.scanSeq) {
+    if (cacheKey) delete state.inFlightMatches[cacheKey];
+    const errMsg = err instanceof Error ? err.message : 'Match analysis failed.';
+    if (state.sessions[targetNormUrl]) {
+      state.sessions[targetNormUrl].error = errMsg;
+    }
+    if (state.currentNormalizedUrl === targetNormUrl) {
+      state.error = errMsg;
       stopLoading();
       render();
     }
   }
 }
 
-async function handleResolveAiFields() {
+async function handleResolveAiFields(silentInject = false) {
   const cv = getActiveResume();
-  if (!cv || !state.pageJob || state.unresolvedFields.length === 0) return;
+  const targetUrl = state.currentNormalizedUrl;
+  if (!cv || !state.pageJob || state.unresolvedFields.length === 0) return [];
   state.error = null;
-  startLoading('Drafting screening answers...');
+  startLoading('Resolving dropdowns & screening questions (Flash-Lite)...');
   render();
   try {
+    const fieldsToResolve = state.unresolvedFields.slice();
     const res = await apiPost('autofill', {
       resume: cv,
       job: state.pageJob,
       settings: state.settings,
-      fields: state.unresolvedFields,
+      fields: fieldsToResolve,
     });
-    const labelMap = new Map(state.unresolvedFields.map((f) => [f.id, f.label]));
+    const fieldMap = new Map(fieldsToResolve.map((f) => [f.id, f]));
     const aiMapped = (res.mappings || []).map((m) => ({
       fieldId: m.fieldId,
-      label: labelMap.get(m.fieldId) || m.fieldId,
+      label: fieldMap.get(m.fieldId)?.label || m.fieldId,
       value: m.value,
       source: 'ai',
+      fieldType: fieldMap.get(m.fieldId)?.type || 'text',
     }));
-    state.autofillMappings = [
-      ...state.autofillMappings.filter((m) => m.source !== 'ai'),
-      ...aiMapped,
-    ];
+    if (state.currentNormalizedUrl === targetUrl) {
+      state.autofillMappings = [
+        ...state.autofillMappings.filter((m) => m.source !== 'ai'),
+        ...aiMapped,
+      ];
+      if (silentInject && aiMapped.length > 0) {
+        await fillFieldsOnActiveTab(aiMapped, cv);
+      }
+      saveCurrentSessionSnapshot();
+    }
+    return aiMapped;
   } catch (err) {
-    state.error = err instanceof Error ? err.message : 'AI autofill resolution failed.';
+    if (state.currentNormalizedUrl === targetUrl) {
+      state.error = err instanceof Error ? err.message : 'AI autofill resolution failed.';
+    }
+    return [];
   } finally {
-    stopLoading();
-    render();
+    if (state.currentNormalizedUrl === targetUrl) {
+      stopLoading();
+      render();
+    }
   }
 }
 
@@ -1575,14 +1982,16 @@ async function handleFillApplication() {
     render();
     return;
   }
+  const targetUrl = state.currentNormalizedUrl;
   state.activeTab = 'autofill';
   state.error = null;
   state.statusMsg = null;
-  startLoading('Scanning form inputs...');
+  startLoading('Scanning inputs, selects & CV upload widgets...');
   render();
 
   try {
-    await readActiveTabDom();
+    const domRes = await readActiveTabDom();
+    if (state.currentNormalizedUrl !== domRes.normUrl) return;
     if (state.pageFields.length === 0) {
       state.statusMsg = 'No form inputs detected on this view. Switch to the "Application" tab on the job page, then click Fill Application for Me again.';
       stopLoading();
@@ -1590,13 +1999,32 @@ async function handleFillApplication() {
       return;
     }
 
-    const filledNow = await fillFieldsOnActiveTab(state.autofillMappings);
-    state.statusMsg = 'Filled & highlighted ' + filledNow + ' field(s) in green. Review before submitting (never auto-submits).';
+    // Step 1 (0ms): Inject all heuristic inputs, selects, Country (Residence), AND <input type="file"> CV PDF immediately!
+    let filledNow = await fillFieldsOnActiveTab(state.autofillMappings, cv);
+
+    // Step 2: Automatically resolve any remaining dropdowns / screening questions via fast Flash-Lite & inject them too!
+    if (state.unresolvedFields.length > 0) {
+      state.loadingStage = 'Resolving ' + state.unresolvedFields.length + ' dropdown/screening field(s) with AI...';
+      render();
+      const aiMapped = await handleResolveAiFields(false);
+      if (aiMapped.length > 0 && state.currentNormalizedUrl === domRes.normUrl) {
+        filledNow += await fillFieldsOnActiveTab(aiMapped, cv);
+      }
+    }
+
+    if (state.currentNormalizedUrl === domRes.normUrl) {
+      state.statusMsg = 'Filled & highlighted ' + filledNow + ' field(s) in green (including selects & CV upload). Review before submitting.';
+      saveCurrentSessionSnapshot();
+    }
   } catch (err) {
-    state.error = err instanceof Error ? err.message : 'Autofill failed.';
+    if (state.currentNormalizedUrl === targetUrl) {
+      state.error = err instanceof Error ? err.message : 'Autofill failed.';
+    }
   } finally {
-    stopLoading();
-    render();
+    if (state.currentNormalizedUrl === targetUrl) {
+      stopLoading();
+      render();
+    }
   }
 }
 
@@ -1607,23 +2035,34 @@ async function handleGenerateCover() {
     render();
     return;
   }
+  const targetUrl = state.currentNormalizedUrl;
   state.error = null;
-  startLoading('Writing cover letter...');
+  startLoading('Writing short, human cover note (95–135w)...');
   render();
   try {
     if (!state.pageJob) await readActiveTabDom();
+    const jobSnap = state.pageJob;
     const res = await apiPost('cover-letter', {
       resume: cv,
-      job: state.pageJob,
+      job: jobSnap,
       language: state.coverLang,
       tone: state.coverTone,
     });
-    state.coverLetter = res.letter || '';
+    const letter = res.letter || '';
+    if (state.sessions[targetUrl]) state.sessions[targetUrl].coverLetter = letter;
+    if (state.currentNormalizedUrl === targetUrl) {
+      state.coverLetter = letter;
+      saveCurrentSessionSnapshot();
+    }
   } catch (err) {
-    state.error = err instanceof Error ? err.message : 'Cover letter generation failed.';
+    if (state.currentNormalizedUrl === targetUrl) {
+      state.error = err instanceof Error ? err.message : 'Cover letter generation failed.';
+    }
   } finally {
-    stopLoading();
-    render();
+    if (state.currentNormalizedUrl === targetUrl) {
+      stopLoading();
+      render();
+    }
   }
 }
 
@@ -1703,8 +2142,17 @@ function render() {
       + '<div class="spinner"></div>'
       + '<div style="min-width:0; flex:1;">'
       + '<div style="font-weight:700; font-size:12px; color:#f4f4f5;" id="vp-scan-stage">' + escapeHtml(state.loadingStage || 'Scanning job page...') + '</div>'
-      + '<div class="muted">Fast Gemini Flash-Lite analysis · <span id="vp-scan-timer">' + state.loadingSec + 's</span></div>'
+      + '<div class="muted">Gemini 4 Hydrogen (high accuracy) · <span id="vp-scan-timer">' + state.loadingSec + 's</span></div>'
       + '</div></div>';
+    if (state.activeTab === 'match' && state.instantPreScan && (state.instantPreScan.matchedSkills.length + state.instantPreScan.missingSkills.length > 0)) {
+      html += '<div class="card">'
+        + '<div class="row" style="justify-content:space-between;"><strong>Instant Stack Preview (0ms)</strong>'
+        + '<span class="tone-emerald" style="font-family:monospace;">~' + state.instantPreScan.estimatedSkillsPercent + '% stack</span></div>'
+        + '<div class="pills">'
+        + state.instantPreScan.matchedSkills.map((sk) => '<span class="pill pill-hit">✓ ' + escapeHtml(sk) + '</span>').join('')
+        + state.instantPreScan.missingSkills.map((sk) => '<span class="pill pill-miss">✕ ' + escapeHtml(sk) + '</span>').join('')
+        + '</div></div>';
+    }
   }
 
   if (state.activeTab === 'match') {
@@ -1717,7 +2165,7 @@ function render() {
         + '<div class="muted">Active CV: <strong>' + escapeHtml(cv ? (cv.sourcePdfName || cv.label) : 'None loaded') + '</strong></div>'
         + '<div class="muted">'
         + (state.isCurrentUrlJob
-          ? 'Click <strong>Analyze Fit</strong> above to extract evidence and compute your deterministic match score (35% Skills, 45% Requirements [critical 2x], 20% Responsibilities).'
+          ? 'Click <strong>Analyze Fit</strong> above to extract evidence with Gemini 4 Hydrogen (35% Skills, 45% Requirements [critical 2x], 20% Responsibilities).'
           : 'VagaPilot automatically hides on non-job sites like WhatsApp. If this is a custom company career page, click <strong>Analyze Fit</strong> to scan it manually.')
         + '</div>'
         + '</div>';
@@ -1759,9 +2207,14 @@ function render() {
           + '</div>';
       }
 
-      html += '<button id="save-job-btn" type="button" class="btn-outline-emerald">'
+      html += '<div class="row" style="gap:6px;">'
+        + '<button id="save-job-btn" type="button" class="btn-outline-emerald" style="flex:1;">'
         + (state.savedToTracker ? '★ Saved to Tracker (Cached)' : 'Save Job to Tracker')
-        + '</button>';
+        + '</button>'
+        + (state.matchEvidence.tier === 'deep'
+          ? '<span class="cache-pill" style="padding:5px 8px;">Hydrogen Deep</span>'
+          : '<button id="deep-audit-btn" type="button" class="btn-secondary" style="font-size:10px;padding:6px 8px;">Deep Audit (Hydrogen)</button>')
+        + '</div>';
 
       if (state.matchEvidence.summaryAdvice) {
         html += '<div class="muted" style="border-top:1px solid #27272a; padding-top:8px; color:#d4d4d8;">'
@@ -1847,9 +2300,9 @@ function render() {
       + '<option value="Warm & Authentic"' + (state.coverTone === 'Warm & Authentic' ? ' selected' : '') + '>Warm & Authentic</option>'
       + '<option value="Executive"' + (state.coverTone === 'Executive' ? ' selected' : '') + '>Executive</option>'
       + '</select></div>'
-      + '<button id="gen-cover-btn" class="btn-primary btn-full" type="button"' + (state.loading ? ' disabled' : '') + '>Generate Cliché-Free Cover Letter</button>'
-      + '<textarea id="cover-text" class="input" rows="11" placeholder="Click Generate to draft a 180–240 word letter grounded in your active CV and this job tab...">' + escapeHtml(state.coverLetter) + '</textarea>'
-      + '<button id="copy-cover-btn" class="btn-secondary btn-full" type="button">Copy Cover Letter</button>'
+      + '<button id="gen-cover-btn" class="btn-primary btn-full" type="button"' + (state.loading ? ' disabled' : '') + '>Generate Short Human Note (95–135w)</button>'
+      + '<textarea id="cover-text" class="input" rows="9" placeholder="Click Generate to draft a concise, authentic 2-paragraph note (95–135 words) grounded in 1–2 real projects from your CV...">' + escapeHtml(state.coverLetter) + '</textarea>'
+      + '<button id="copy-cover-btn" class="btn-secondary btn-full" type="button">Copy Cover Note</button>'
       + '</div>';
   } else if (state.activeTab === 'chat') {
     html += '<div class="row" style="flex-wrap:wrap;">'
@@ -1887,6 +2340,11 @@ function render() {
     });
   });
 
+  const deepAuditBtn = document.getElementById('deep-audit-btn');
+  if (deepAuditBtn) {
+    deepAuditBtn.addEventListener('click', () => handleAnalyzeMatch(true, 'deep'));
+  }
+
   const rescanBtn = document.getElementById('rescan-fields-btn');
   if (rescanBtn) {
     rescanBtn.addEventListener('click', async () => {
@@ -1906,7 +2364,7 @@ function render() {
     applyDomBtn.addEventListener('click', async () => {
       state.error = null;
       try {
-        const count = await fillFieldsOnActiveTab(state.autofillMappings);
+        const count = await fillFieldsOnActiveTab(state.autofillMappings, getActiveResume());
         state.statusMsg = 'Filled & highlighted ' + count + ' field(s) in green on this page.';
       } catch (err) {
         state.error = err instanceof Error ? err.message : 'Fill failed.';
@@ -1957,8 +2415,17 @@ function render() {
   }
 }
 
-// Immediately clear stale job state when navigating between different job URLs,
-// restore cached scans in <10ms if seen before, or auto-scan new job postings!
+// Per-URL Multi-Session Switcher:
+// Switching tabs saves the previous job's session snapshot, lets any in-flight scan finish silently
+// into cache in the background, and immediately restores (0ms) or scans the newly focused job tab!
+function scheduleTabContextChange(allowAutoScan = true) {
+  if (state.tabDebounceTimer) clearTimeout(state.tabDebounceTimer);
+  state.tabDebounceTimer = setTimeout(() => {
+    state.tabDebounceTimer = null;
+    handleTabContextChange(allowAutoScan);
+  }, 180);
+}
+
 async function handleTabContextChange(allowAutoScan = true) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -1976,57 +2443,63 @@ async function handleTabContextChange(allowAutoScan = true) {
       return;
     }
 
-    // URL changed to a DIFFERENT job! Reset all previous job state & cancel in-flight requests.
-    state.currentNormalizedUrl = normUrl;
-    state.scanSeq += 1;
+    // 1. Preserve previous tab's complete session before switching (NEVER throw away background work!)
+    saveCurrentSessionSnapshot();
     if (state.autoScanTimer) {
       clearTimeout(state.autoScanTimer);
       state.autoScanTimer = null;
     }
     stopLoading();
 
-    state.pageJob = null;
-    state.pageFields = [];
-    state.matchEvidence = null;
-    state.cachedScanMeta = null;
-    state.savedToTracker = false;
-    state.selectedSkill = null;
-    state.autofillMappings = [];
-    state.unresolvedFields = [];
-    state.coverLetter = '';
-    state.chatMessages = [];
-    state.error = null;
-    state.statusMsg = null;
-
+    state.currentNormalizedUrl = normUrl;
     el.pageTitle.textContent = tab.title || 'Active Job Tab';
     el.pageUrl.textContent = tab.url;
 
     const cv = getActiveResume();
     const cacheKey = getCacheKey(normUrl, cv?.id || '');
     const cachedHit = cv ? state.scanCache[cacheKey] : null;
+    const savedSession = state.sessions[normUrl] || null;
+    const inflight = state.inFlightMatches[cacheKey] || null;
 
-    if (cachedHit && cachedHit.evidence) {
-      state.pageJob = cachedHit.job || null;
-      state.matchEvidence = cachedHit.evidence;
-      state.savedToTracker = Boolean(cachedHit.savedToTracker);
-      state.cachedScanMeta = { cached: true, savedAt: cachedHit.savedAt };
-      if (cachedHit.job?.title) {
-        el.pageTitle.textContent = cachedHit.job.title + (cachedHit.job.company ? ' @ ' + cachedHit.job.company : '');
-      }
+    // 2. Restore per-URL session or persistent scan cache in 0ms
+    state.pageJob = savedSession?.pageJob || cachedHit?.job || null;
+    state.pageFields = savedSession?.pageFields || [];
+    state.matchEvidence = cachedHit?.evidence || savedSession?.matchEvidence || null;
+    state.instantPreScan = savedSession?.instantPreScan || null;
+    state.cachedScanMeta = cachedHit?.evidence
+      ? { cached: true, savedAt: cachedHit.savedAt }
+      : (savedSession?.cachedScanMeta || null);
+    state.savedToTracker = Boolean(cachedHit?.savedToTracker || savedSession?.savedToTracker);
+    state.selectedSkill = null;
+    state.autofillMappings = savedSession?.autofillMappings || [];
+    state.unresolvedFields = savedSession?.unresolvedFields || [];
+    state.coverLang = savedSession?.coverLang || state.pageJob?.language || 'en';
+    state.coverLetter = savedSession?.coverLetter || '';
+    state.chatMessages = savedSession?.chatMessages || [];
+    state.error = savedSession?.error || null;
+    state.statusMsg = savedSession?.statusMsg || null;
+
+    if (state.pageJob?.title) {
+      el.pageTitle.textContent = state.pageJob.title + (state.pageJob.company ? ' @ ' + state.pageJob.company : '');
+    }
+
+    // 3. If this tab already has an active background scan in flight, seamlessly re-attach its timer!
+    if (!state.matchEvidence && inflight) {
+      startLoading('Deep Gemini 4 Hydrogen audit in progress...', inflight.startedAt);
       render();
       return;
     }
 
     render();
 
-    // Auto-scan newly opened job postings after SPA DOM finishes rendering
-    if (allowAutoScan && state.autoScanOnJob && isJob && cv) {
+    // 4. Auto-scan newly opened job postings (never blocking other tabs)
+    if (allowAutoScan && state.autoScanOnJob && isJob && cv && !state.matchEvidence) {
       const targetNorm = normUrl;
       state.autoScanTimer = setTimeout(() => {
         if (state.currentNormalizedUrl === targetNorm && !state.loading && !state.matchEvidence) {
           handleAnalyzeMatch(false);
         }
-      }, 500);
+      }, 450);
     }
   } catch {
     // Ignore transient tab query errors
@@ -2109,13 +2582,13 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
-chrome.tabs.onActivated.addListener(() => handleTabContextChange(true));
+chrome.tabs.onActivated.addListener(() => scheduleTabContextChange(true));
 chrome.tabs.onUpdated.addListener((_id, info) => {
-  if (info.url || info.status === 'complete') handleTabContextChange(true);
+  if (info.url || info.status === 'complete') scheduleTabContextChange(true);
 });
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === 'VP_TAB_CHANGED') {
-    handleTabContextChange(true);
+    scheduleTabContextChange(true);
   }
 });
 

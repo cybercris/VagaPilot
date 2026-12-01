@@ -1,0 +1,1085 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileCheck2,
+  FileText,
+  Link2,
+  Loader2,
+  Mail,
+  Paperclip,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type {
+  HonestTailoredResumeResult,
+  JobLanguage,
+  JobPosting,
+  LinkedInEmailApplicationDraft,
+  ResumeProfile,
+  UserSettings,
+} from '../core/types';
+import {
+  analyzeLinkedInPostForEmail,
+  generateHonestTailoredResume,
+  type GeminiClientOptions,
+} from '../core/geminiService';
+import {
+  isValidEmailAddress,
+  sendGmailMessage,
+} from '../core/gmailService';
+import { generateResumePdf } from '../core/resumePdfGenerator';
+
+const SAMPLE_LINKEDIN_POST_PT = `🚀 Estamos contratando: Desenvolvedor Front-End Sênior (100% Remoto | CLT ou PJ) na Getronics!
+
+Procuramos alguém com sólida experiência em React, TypeScript, Next.js, arquitetura de micro-frontends, testes automatizados e integração com APIs REST/GraphQL. Conhecimento em acessibilidade, performance web e trabalho próximo a times de produto e backend será um diferencial.
+
+Interessados, enviar currículo atualizado com pretensão salarial para:
+📧 denise.martins@getronics.com
+Assunto: Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto
+
+Atenciosamente,
+Denise Martins — Tech Recruiter @ Getronics`;
+
+interface LinkedInEmailApplyProps {
+  activeResume: ResumeProfile;
+  settings: UserSettings;
+  geminiOptions: GeminiClientOptions;
+  user: User | null;
+  gmailAccessToken: string | null;
+  gmailConnecting: boolean;
+  initialPostUrl?: string;
+  initialPostText?: string;
+  onConnectGmail: () => Promise<string | null>;
+  onClearGmailToken: () => void;
+  onSaveTailoredResume: (resume: ResumeProfile) => void;
+  onOpenFormInCopilot: (job: JobPosting) => void;
+  onRecordSentApplication: (params: {
+    jobTitle: string;
+    company: string;
+    location: string;
+    salary: string;
+    language: JobLanguage;
+    postUrl?: string;
+    description: string;
+    recruiterEmail: string;
+    emailSubject: string;
+    usedTailoredCv: boolean;
+    gmailMessageId: string;
+  }) => void;
+}
+
+type InputMode = 'url' | 'text';
+type AttachmentMode = 'active' | 'tailored' | 'custom';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+export function LinkedInEmailApply({
+  activeResume,
+  settings,
+  geminiOptions,
+  user,
+  gmailAccessToken,
+  gmailConnecting,
+  initialPostUrl,
+  initialPostText,
+  onConnectGmail,
+  onClearGmailToken,
+  onSaveTailoredResume,
+  onOpenFormInCopilot,
+  onRecordSentApplication,
+}: LinkedInEmailApplyProps) {
+  const [inputMode, setInputMode] = useState<InputMode>(initialPostText ? 'text' : 'url');
+  const [postUrl, setPostUrl] = useState<string>(initialPostUrl || '');
+  const [postText, setPostText] = useState<string>(initialPostText || '');
+
+  React.useEffect(() => {
+    if (initialPostUrl) setPostUrl(initialPostUrl);
+    if (initialPostText) {
+      setPostText(initialPostText);
+      setInputMode('text');
+    }
+  }, [initialPostUrl, initialPostText]);
+  const [languageOverride, setLanguageOverride] = useState<'auto' | 'pt-BR' | 'en'>('auto');
+  const [includeSalary, setIncludeSalary] = useState<boolean>(true);
+
+  const [analyzing, setAnalyzing] = useState<boolean>(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<LinkedInEmailApplicationDraft | null>(null);
+
+  // Editable email fields
+  const [toEmail, setToEmail] = useState<string>('');
+  const [subject, setSubject] = useState<string>('');
+  const [body, setBody] = useState<string>('');
+
+  // Honest CV tailoring state
+  const [tailoring, setTailoring] = useState<boolean>(false);
+  const [tailorError, setTailorError] = useState<string | null>(null);
+  const [tailoredResult, setTailoredResult] = useState<HonestTailoredResumeResult | null>(null);
+  const [attachmentMode, setAttachmentMode] = useState<AttachmentMode>('active');
+  const [customPdf, setCustomPdf] = useState<{
+    filename: string;
+    base64: string;
+    byteLength: number;
+    blob: Blob;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Gmail send & mandatory confirmation modal state
+  const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
+  const [sending, setSending] = useState<boolean>(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sentInfo, setSentInfo] = useState<{
+    messageId: string;
+    to: string;
+    subject: string;
+    attachmentName: string;
+    sentAt: string;
+  } | null>(null);
+
+  // Generate PDF bytes lazily for whichever attachment mode is active
+  const activePdfAttachment = useMemo(() => {
+    if (attachmentMode === 'custom' && customPdf) {
+      return customPdf;
+    }
+    const sourceCv =
+      attachmentMode === 'tailored' && tailoredResult
+        ? tailoredResult.tailoredResume
+        : activeResume;
+    return generateResumePdf(sourceCv, draft?.jobTitle);
+  }, [attachmentMode, customPdf, tailoredResult, activeResume, draft?.jobTitle]);
+
+  const handleLoadSample = () => {
+    setInputMode('text');
+    setPostUrl('https://www.linkedin.com/feed/update/urn:li:activity:7533192233488076800/');
+    setPostText(SAMPLE_LINKEDIN_POST_PT);
+    setAnalyzeError(null);
+  };
+
+  const handleAnalyzePost = async () => {
+    setAnalyzing(true);
+    setAnalyzeError(null);
+    setSendError(null);
+    setSentInfo(null);
+    setTailorError(null);
+
+    try {
+      const result = await analyzeLinkedInPostForEmail(
+        {
+          postUrl: postUrl.trim() || undefined,
+          postText: inputMode === 'text' ? postText.trim() : postText.trim() || undefined,
+          resume: activeResume,
+          settings,
+          languageOverride,
+          includeSalary,
+        },
+        geminiOptions
+      );
+
+      setDraft(result);
+      setToEmail(result.recruiterEmail || '');
+      setSubject(result.emailSubject || '');
+      setBody(result.emailBody || '');
+      setTailoredResult(null);
+      setAttachmentMode('active');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to analyze LinkedIn post.';
+      setAnalyzeError(msg);
+      if (msg.toLowerCase().includes('paste')) {
+        setInputMode('text');
+      }
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleTailorHonestly = async () => {
+    const desc = draft?.extractedJobDescription || postText.trim();
+    if (!desc || desc.length < 20) {
+      setTailorError('Analyze a LinkedIn post first so we know which role to tailor for.');
+      return;
+    }
+    setTailoring(true);
+    setTailorError(null);
+    try {
+      const res = await generateHonestTailoredResume(
+        {
+          resume: activeResume,
+          jobTitle: draft?.jobTitle || 'Target Role',
+          company: draft?.company || 'Company',
+          jobDescription: desc,
+          language: draft?.language || (languageOverride === 'en' ? 'en' : 'pt-BR'),
+        },
+        geminiOptions
+      );
+      setTailoredResult(res);
+      setAttachmentMode('tailored');
+    } catch (err) {
+      setTailorError(
+        err instanceof Error ? err.message : 'Failed to generate honestly tailored CV.'
+      );
+    } finally {
+      setTailoring(false);
+    }
+  };
+
+  const handleDownloadPreviewPdf = () => {
+    const url = URL.createObjectURL(activePdfAttachment.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = activePdfAttachment.filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  const handleCustomPdfUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setTailorError('Please select a PDF file (.pdf).');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      setTailorError('PDF attachment must be under 6 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = dataUrl.replace(/^data:application\/pdf;base64,/i, '');
+      setCustomPdf({
+        filename: file.name,
+        base64,
+        byteLength: file.size,
+        blob: file,
+      });
+      setAttachmentMode('custom');
+      setTailorError(null);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleOpenConfirmModal = () => {
+    setSendError(null);
+    if (!isValidEmailAddress(toEmail)) {
+      setSendError('Please enter a valid recruiter email address in the "To" field.');
+      return;
+    }
+    if (!subject.trim()) {
+      setSendError('Please enter an email subject line.');
+      return;
+    }
+    if (!body.trim()) {
+      setSendError('Please write or generate an email body.');
+      return;
+    }
+    if (!gmailAccessToken) {
+      setSendError('Connect your Gmail account first before sending.');
+      return;
+    }
+    setConfirmOpen(true);
+  };
+
+  const handleConfirmSendViaGmail = async () => {
+    if (!gmailAccessToken) {
+      setConfirmOpen(false);
+      setSendError('Gmail session expired. Please click "Sign in with Google" to reconnect Gmail.');
+      return;
+    }
+    setSending(true);
+    setSendError(null);
+
+    try {
+      const fromHeader = user?.email
+        ? user.displayName
+          ? `${user.displayName} <${user.email}>`
+          : user.email
+        : undefined;
+
+      const res = await sendGmailMessage(gmailAccessToken, {
+        to: toEmail.trim(),
+        from: fromHeader,
+        subject: subject.trim(),
+        body: body.trim(),
+        pdfFilename: activePdfAttachment.filename,
+        pdfBase64: activePdfAttachment.base64,
+      });
+
+      setConfirmOpen(false);
+      setSentInfo({
+        messageId: res.id,
+        to: toEmail.trim(),
+        subject: subject.trim(),
+        attachmentName: activePdfAttachment.filename,
+        sentAt: new Date().toLocaleTimeString(),
+      });
+
+      onRecordSentApplication({
+        jobTitle: draft?.jobTitle || subject.split('|')[0]?.trim() || 'LinkedIn Role',
+        company: draft?.company || subject.split('|')[1]?.trim() || 'LinkedIn Recruiter',
+        location: draft?.location || 'Remote',
+        salary: draft?.salaryMentioned || 'Not specified',
+        language: draft?.language || 'pt-BR',
+        postUrl: draft?.sourceUrl || postUrl.trim() || undefined,
+        description: draft?.extractedJobDescription || postText.trim() || body.trim(),
+        recruiterEmail: toEmail.trim(),
+        emailSubject: subject.trim(),
+        usedTailoredCv: attachmentMode === 'tailored' && Boolean(tailoredResult),
+        gmailMessageId: res.id,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send email via Gmail.';
+      setSendError(msg);
+      setConfirmOpen(false);
+      if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('expired')) {
+        onClearGmailToken();
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleOpenDetectedForm = () => {
+    if (!draft) return;
+    onOpenFormInCopilot({
+      id: `linkedin-post-${Date.now()}`,
+      title: draft.jobTitle || 'LinkedIn Job Post',
+      company: draft.company || 'Company',
+      location: draft.location || 'Remote',
+      salary: draft.salaryMentioned || 'Not specified',
+      atsType: 'LinkedIn',
+      language: draft.language || 'pt-BR',
+      url: draft.applicationUrl || draft.sourceUrl || undefined,
+      description: draft.extractedJobDescription || draft.rawPostText,
+      customQuestions: [],
+      isSimulator: false,
+    });
+  };
+
+  const recipientValid = isValidEmailAddress(toEmail);
+
+  return (
+    <div className="flex-1 overflow-y-auto p-6">
+      <div className="max-w-6xl mx-auto space-y-5">
+        {/* Header */}
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Mail className="w-5 h-5 text-emerald-500" />
+              <h1 className="font-display text-xl font-bold text-zinc-900 dark:text-zinc-50">
+                LinkedIn Post → Email Apply &amp; Honest CV Tailor
+              </h1>
+            </div>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-2xl">
+              Paste a LinkedIn job post URL or post text. VagaPilot extracts the recruiter email or form link,
+              drafts a natural PT-BR/EN application email, optionally tailors your CV PDF honestly (zero fabrication),
+              and sends it from your Gmail only after your explicit confirmation.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleLoadSample}
+            className="h-8 px-3 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium flex items-center gap-1.5 transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Load Sample PT-BR LinkedIn Post</span>
+          </button>
+        </div>
+
+        {/* Two-Column Workspace */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* LEFT COLUMN (6 cols): LinkedIn Post Input + Honest CV Tailoring */}
+          <div className="lg:col-span-6 space-y-5">
+            {/* Step 1: LinkedIn Post Input */}
+            <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  1. LinkedIn Job Post Source
+                </h2>
+                <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setInputMode('url')}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1.5 transition-colors ${
+                      inputMode === 'url'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-emerald-400 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Option 1: Post URL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputMode('text')}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1.5 transition-colors ${
+                      inputMode === 'text'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-emerald-400 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Option 2: Paste Post Text</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="linkedin-post-url"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
+                  >
+                    LinkedIn Post URL {inputMode === 'text' && <span className="text-zinc-400 font-normal">(optional reference for Job Tracker)</span>}
+                  </label>
+                  <input
+                    id="linkedin-post-url"
+                    type="url"
+                    value={postUrl}
+                    onChange={(e) => setPostUrl(e.target.value)}
+                    placeholder="https://www.linkedin.com/feed/update/urn:li:activity:7533192233488076800/"
+                    className="w-full h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                {inputMode === 'text' && (
+                  <div>
+                    <label
+                      htmlFor="linkedin-post-text"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
+                    >
+                      LinkedIn Job Post Text
+                    </label>
+                    <textarea
+                      id="linkedin-post-text"
+                      rows={7}
+                      value={postText}
+                      onChange={(e) => setPostText(e.target.value)}
+                      placeholder="Paste the full LinkedIn recruiter post here (including recruiter email or application link)..."
+                      className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y leading-relaxed"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex items-center gap-3 text-xs">
+                    <label className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400">
+                      <span>Language:</span>
+                      <select
+                        value={languageOverride}
+                        onChange={(e) =>
+                          setLanguageOverride(e.target.value as 'auto' | 'pt-BR' | 'en')
+                        }
+                        className="h-7 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 text-xs text-zinc-800 dark:text-zinc-200"
+                      >
+                        <option value="auto">Auto-detect</option>
+                        <option value="pt-BR">PT-BR</option>
+                        <option value="en">English</option>
+                      </select>
+                    </label>
+
+                    <label className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeSalary}
+                        onChange={(e) => setIncludeSalary(e.target.checked)}
+                        className="rounded border-zinc-300 dark:border-zinc-700 accent-emerald-500"
+                      />
+                      <span>Include salary expectation</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAnalyzePost}
+                    disabled={analyzing || (!postUrl.trim() && !postText.trim())}
+                    className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    {analyzing ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Analyzing Post...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Analyze Post &amp; Draft Email</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {analyzeError && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{analyzeError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Extracted Post Metadata Summary */}
+              {draft && (
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        {draft.jobTitle} {draft.company ? `· ${draft.company}` : ''}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {draft.location || 'Remote'} · Experience cited: {draft.yearsOfExperienceUsed || 'From active CV'} · Language: {draft.language}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                        draft.applicationChannel === 'email' || draft.applicationChannel === 'both'
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                          : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {draft.applicationChannel === 'email'
+                        ? 'Recruiter Email Detected'
+                        : draft.applicationChannel === 'both'
+                        ? 'Email + Form Link Detected'
+                        : draft.applicationChannel === 'form_link'
+                        ? 'Form Link Only'
+                        : 'No Email Found in Post'}
+                    </span>
+                  </div>
+
+                  {/* If LinkedIn post contains an application form link */}
+                  {draft.applicationUrl && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">
+                          Application Form Link Found
+                        </p>
+                        <p className="text-[11px] text-zinc-500 truncate">{draft.applicationUrl}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleOpenDetectedForm}
+                          className="h-7 px-2.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-400 text-[11px] font-medium"
+                        >
+                          Open in Copilot
+                        </button>
+                        {/^https?:\/\//i.test(draft.applicationUrl) && (
+                          <a
+                            href={draft.applicationUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="h-7 px-2 rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Open</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Step 2: Honest CV Tailoring (Truth-Locked) */}
+            <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                    <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      2. CV PDF Attachment &amp; Honest Tailoring
+                    </h2>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Truth-locked mode highlights your real matching experience and reorders genuine skills — never fabricating companies, dates, or tools you haven&apos;t used.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleTailorHonestly}
+                  disabled={tailoring || (!draft && postText.trim().length < 20)}
+                  className="h-8 px-3 rounded-lg border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-emerald-700 dark:text-emerald-400 text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
+                >
+                  {tailoring ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Tailoring...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>Tailor CV Honestly</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Attachment Source Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAttachmentMode('active')}
+                  className={`p-2.5 rounded-lg border text-left transition-colors ${
+                    attachmentMode === 'active'
+                      ? 'border-emerald-500 bg-emerald-500/10'
+                      : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:border-zinc-300 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Active CV (PDF)
+                  </p>
+                  <p className="text-[11px] text-zinc-500 truncate mt-0.5">{activeResume.label}</p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!tailoredResult}
+                  onClick={() => tailoredResult && setAttachmentMode('tailored')}
+                  className={`p-2.5 rounded-lg border text-left transition-colors disabled:opacity-50 ${
+                    attachmentMode === 'tailored'
+                      ? 'border-emerald-500 bg-emerald-500/10'
+                      : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:border-zinc-300 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    Honestly Tailored
+                  </p>
+                  <p className="text-[11px] text-zinc-500 truncate mt-0.5">
+                    {tailoredResult ? `${tailoredResult.changesLog.length} factual edits` : 'Click Tailor above'}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`p-2.5 rounded-lg border text-left transition-colors ${
+                    attachmentMode === 'custom'
+                      ? 'border-emerald-500 bg-emerald-500/10'
+                      : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:border-zinc-300 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1">
+                    <Upload className="w-3 h-3" />
+                    <span>Custom PDF</span>
+                  </p>
+                  <p className="text-[11px] text-zinc-500 truncate mt-0.5">
+                    {customPdf ? customPdf.filename : 'Upload own .pdf'}
+                  </p>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={handleCustomPdfUpload}
+                  className="hidden"
+                />
+              </div>
+
+              {tailorError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{tailorError}</span>
+                </div>
+              )}
+
+              {/* Honest Tailoring Diff & Truthfulness Audit */}
+              {tailoredResult && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      <FileCheck2 className="w-4 h-4" />
+                      <span>Truth-Locked Tailoring Complete</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onSaveTailoredResume(tailoredResult.tailoredResume)}
+                      className="h-7 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium"
+                    >
+                      Save Copy to Resume Studio
+                    </button>
+                  </div>
+
+                  {tailoredResult.matchSummary && (
+                    <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                      {tailoredResult.matchSummary}
+                    </p>
+                  )}
+
+                  {tailoredResult.changesLog.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                        Verified Factual Adjustments ({tailoredResult.changesLog.length})
+                      </p>
+                      <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {tailoredResult.changesLog.map((item, idx) => (
+                          <li
+                            key={`${item.section}-${idx}`}
+                            className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2 text-[11px]"
+                          >
+                            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              {item.section}:
+                            </span>{' '}
+                            <span className="text-zinc-700 dark:text-zinc-300">
+                              {item.whatChanged}
+                            </span>
+                            <p className="text-[10px] text-emerald-700 dark:text-emerald-400 mt-0.5">
+                              Basis in your CV: {item.truthfulnessBasis}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {tailoredResult.untouchedGaps.length > 0 && (
+                    <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1">
+                      <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                        Honest Gaps Kept Untouched (Not Fabricated):
+                      </p>
+                      <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90">
+                        {tailoredResult.untouchedGaps.join(' · ')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* RIGHT COLUMN (6 cols): Gmail Auth Banner + Email Composer + Send CTA */}
+          <div className="lg:col-span-6 space-y-5">
+            {/* Gmail Connection Status Card */}
+            <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      gmailAccessToken
+                        ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 border border-zinc-200 dark:border-zinc-700'
+                    }`}
+                  >
+                    <Mail className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      {gmailAccessToken ? 'Gmail Connected & Ready to Send' : 'Connect Gmail to Send Applications'}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {gmailAccessToken
+                        ? `Sending as ${user?.email || 'your Google account'} (send-only permission, held in memory)`
+                        : 'Sign in with Google to authorize sending emails directly from your Gmail account.'}
+                    </p>
+                  </div>
+                </div>
+
+                {gmailAccessToken ? (
+                  <button
+                    type="button"
+                    onClick={() => void onConnectGmail()}
+                    disabled={gmailConnecting}
+                    className="h-8 px-2.5 rounded-md border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-600 dark:text-zinc-300 flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${gmailConnecting ? 'animate-spin' : ''}`} />
+                    <span>Switch Account</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void onConnectGmail()}
+                    disabled={gmailConnecting}
+                    className="h-9 px-3.5 rounded-md border border-zinc-300 dark:border-zinc-600 bg-white hover:bg-zinc-50 text-zinc-800 text-xs font-medium shadow-xs flex items-center gap-2.5 transition-colors disabled:opacity-60"
+                  >
+                    <svg
+                      version="1.1"
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 48 48"
+                      className="w-4 h-4 shrink-0"
+                    >
+                      <path
+                        fill="#EA4335"
+                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                      />
+                      <path
+                        fill="#4285F4"
+                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                      />
+                    </svg>
+                    <span>{gmailConnecting ? 'Connecting...' : 'Sign in with Google'}</span>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {/* Step 3: Email Composer */}
+            <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  3. Application Email Draft
+                </h2>
+                {draft?.requestedSubjectFormat && (
+                  <span
+                    className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate max-w-[260px]"
+                    title={`Post requested subject: ${draft.requestedSubjectFormat}`}
+                  >
+                    Post requested subject applied
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="recruiter-email-to"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
+                  >
+                    To (Recruiter Email)
+                  </label>
+                  <input
+                    id="recruiter-email-to"
+                    type="email"
+                    value={toEmail}
+                    onChange={(e) => setToEmail(e.target.value)}
+                    placeholder="denise.martins@company.com"
+                    className={`w-full h-9 px-3 rounded-lg border bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                      toEmail && !recipientValid
+                        ? 'border-rose-500'
+                        : 'border-zinc-200 dark:border-zinc-800'
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="recruiter-email-subject"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
+                  >
+                    Subject
+                  </label>
+                  <input
+                    id="recruiter-email-subject"
+                    type="text"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto"
+                    className="w-full h-9 px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="recruiter-email-body"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
+                  >
+                    Message Body
+                  </label>
+                  <textarea
+                    id="recruiter-email-body"
+                    rows={8}
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder="Olá, Denise&#10;&#10;Tenho 7 anos de experiência no mercado DEV e me identifiquei bastante com os requisitos técnicos da posição. Segue meu currículo em anexo para avaliação.&#10;&#10;Atenciosamente, ..."
+                    className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y leading-relaxed"
+                  />
+                </div>
+
+                {/* Attached PDF Preview Bar */}
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-500 flex items-center justify-center shrink-0">
+                      <Paperclip className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                        {activePdfAttachment.filename}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        {formatBytes(activePdfAttachment.byteLength)} ·{' '}
+                        {attachmentMode === 'tailored'
+                          ? 'Honestly Tailored PDF'
+                          : attachmentMode === 'custom'
+                          ? 'Custom Uploaded PDF'
+                          : 'Active CV PDF'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadPreviewPdf}
+                    className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Preview / Download PDF</span>
+                  </button>
+                </div>
+
+                {sendError && (
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{sendError}</span>
+                  </div>
+                )}
+
+                {sentInfo && (
+                  <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-800 dark:text-emerald-300 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                      <span>Email Sent via Gmail &amp; Logged as Applied!</span>
+                    </div>
+                    <p className="text-[11px] opacity-90">
+                      Sent to <span className="font-mono">{sentInfo.to}</span> at {sentInfo.sentAt} with{' '}
+                      <span className="font-mono">{sentInfo.attachmentName}</span> attached.
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleOpenConfirmModal}
+                    disabled={sending || !recipientValid || !subject.trim() || !body.trim() || !gmailAccessToken}
+                    className="h-10 px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-bold flex items-center gap-2 transition-colors"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>Review &amp; Send via Gmail</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      {/* MANDATORY Explicit Confirmation Modal before sending email via Gmail */}
+      {confirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gmail-confirm-title"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Send className="w-4 h-4 text-emerald-500" />
+                <h3
+                  id="gmail-confirm-title"
+                  className="text-sm font-bold text-zinc-900 dark:text-zinc-50"
+                >
+                  Confirm Sending Application Email via Gmail
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => !sending && setConfirmOpen(false)}
+                aria-label="Close confirmation dialog"
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-zinc-600 dark:text-zinc-400">
+                This will immediately send an email from your Gmail account with your CV PDF attached. Review every detail before confirming:
+              </p>
+
+              <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 space-y-1.5">
+                {user?.email && (
+                  <p>
+                    <span className="text-zinc-500">From:</span>{' '}
+                    <span className="font-mono text-zinc-900 dark:text-zinc-100">{user.email}</span>
+                  </p>
+                )}
+                <p>
+                  <span className="text-zinc-500">To:</span>{' '}
+                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                    {toEmail.trim()}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-zinc-500">Subject:</span>{' '}
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                    {subject.trim()}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-zinc-500">Attachment:</span>{' '}
+                  <span className="font-mono text-zinc-900 dark:text-zinc-100">
+                    {activePdfAttachment.filename}
+                  </span>{' '}
+                  <span className="text-zinc-500">
+                    ({formatBytes(activePdfAttachment.byteLength)} ·{' '}
+                    {attachmentMode === 'tailored'
+                      ? 'Honestly Tailored CV'
+                      : attachmentMode === 'custom'
+                      ? 'Custom PDF'
+                      : 'Active CV'}
+                    )
+                  </span>
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-zinc-800 dark:text-zinc-200 leading-relaxed">
+                {body.trim()}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-end gap-2 bg-zinc-50 dark:bg-zinc-950/50">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                disabled={sending}
+                className="h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSendViaGmail}
+                disabled={sending}
+                className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-bold flex items-center gap-1.5"
+              >
+                {sending ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Sending via Gmail...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Confirm &amp; Send Email</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

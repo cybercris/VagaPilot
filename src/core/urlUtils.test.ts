@@ -47,6 +47,7 @@ test('isJobApplicationUrl enables Side Panel on job sites and blocks WhatsApp/no
     'https://nuvempay.gupy.io/jobs/8841209',
     'https://boards.greenhouse.io/vercel/jobs/12345',
     'https://hiringcafe.com/classic?searchState=%7B%22searchQuery%22%3A%22front+end%22%7D',
+    'https://www.assuresoft.com/careers/open-positions/jobs/e_board/4730866006?gh_jid=4730866006',
     'https://www.linkedin.com/jobs/view/3910293123',
   ];
   for (const u of allowed) {
@@ -83,13 +84,13 @@ test('buildHiringCafeUrl encodes searchState query cleanly', () => {
   );
 });
 
-test('buildChromeExtensionFiles generates valid v2.2.0 Manifest V3 Side Panel bundle and ZIP', () => {
+test('buildChromeExtensionFiles generates valid v2.2.1 Manifest V3 Side Panel bundle and ZIP', () => {
   const files = buildChromeExtensionFiles('https://vagapilot.example.com/');
   assert.equal(files.length, 6);
 
   const manifest = JSON.parse(files.find((f) => f.filename === 'manifest.json')!.content);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.2.0');
+  assert.equal(manifest.version, '2.2.1');
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
   assert.ok(manifest.permissions.includes('scripting'));
   assert.ok(manifest.permissions.includes('storage'));
@@ -104,8 +105,12 @@ test('buildChromeExtensionFiles generates valid v2.2.0 Manifest V3 Side Panel bu
   new vm.Script(bgJs, { filename: 'background.js' });
   new vm.Script(spJs, { filename: 'sidepanel.js' });
 
+  // Regression guard: NEVER await before sidePanel.open() (breaks Chrome MV3 user gesture)
+  assert.doesNotMatch(bgJs, /onClicked\.addListener\(async/);
+  // Regression guard: NEVER wipe global sidePanel enabled=false at service worker top-level
+  assert.doesNotMatch(bgJs, /setOptions\(\{\s*enabled:\s*false\s*\}\)/);
   assert.ok(bgJs.includes('web.whatsapp.com'));
-  assert.ok(bgJs.includes('enabled: false'));
+  assert.ok(bgJs.includes("has('gh_jid')"));
   assert.ok(spJs.includes('https://vagapilot.example.com'));
   assert.ok(spJs.includes('handleTabContextChange'));
   assert.ok(spJs.includes('vp_scan_cache_v2'));

@@ -173,12 +173,12 @@ export function ExploreJobs({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-sidepanel-v2.2.zip';
+    a.download = 'vagapilot-sidepanel-v2.2.1.zip';
     a.click();
     URL.revokeObjectURL(url);
-    setDownloadedFile('vagapilot-sidepanel-v2.2.zip');
+    setDownloadedFile('vagapilot-sidepanel-v2.2.1.zip');
     window.setTimeout(() => {
-      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.2.zip' ? null : curr));
+      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.2.1.zip' ? null : curr));
     }, 2400);
   };
 
@@ -216,10 +216,10 @@ export function ExploreJobs({
               <div>
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
                   <Chrome className="w-4 h-4 text-emerald-500" />
-                  <span>Native Chrome Side Panel Extension v2.2 (Job-Only Auto-Show + Instant Scan Cache)</span>
+                  <span>Native Chrome Side Panel Extension v2.2.1 (Job-Only Auto-Show + Instant Scan Cache)</span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-                  Automatically hides on non-job sites (like WhatsApp, Gmail, YouTube), auto-resets &amp; scans when switching between jobs (Ashby, Breezy, Greenhouse, Lever, Gupy, Hiring.cafe), caches past scans locally for instant reloads, pre-bundles your {resumes.length} CV(s), and autofills real forms.
+                  Automatically hides on non-job sites (like WhatsApp, Gmail, YouTube), opens synchronously on any job/career tab (including embedded Greenhouse <span className="font-mono">?gh_jid=</span> boards), auto-resets &amp; scans when switching jobs, and caches past scans locally for instant reloads.
                 </p>
               </div>
               <button
@@ -229,7 +229,7 @@ export function ExploreJobs({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
-                  {downloadedFile === 'vagapilot-sidepanel-v2.2.zip'
+                  {downloadedFile === 'vagapilot-sidepanel-v2.2.1.zip'
                     ? 'Downloaded ZIP!'
                     : 'Download Extension (.zip)'}
                 </span>
