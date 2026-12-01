@@ -1,0 +1,327 @@
+export type ResumeTemplate = 'simple' | 'modern' | 'technical';
+
+export type AtsPlatform =
+  | 'Ashby'
+  | 'Greenhouse'
+  | 'Lever'
+  | 'LinkedIn'
+  | 'Workday'
+  | 'Gupy'
+  | 'Other';
+
+export type JobLanguage = 'en' | 'pt-BR';
+
+export interface ResumeBasics {
+  fullName: string;
+  headline: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedin: string;
+  github: string;
+  portfolio: string;
+}
+
+export interface WorkExperience {
+  id: string;
+  company: string;
+  role: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  current: boolean;
+  bullets: string[];
+}
+
+export interface EducationItem {
+  id: string;
+  institution: string;
+  degree: string;
+  field: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface LanguageItem {
+  id: string;
+  name: string;
+  proficiency: string;
+}
+
+export interface ResumeProfile {
+  id: string;
+  label: string;
+  language: string;
+  template: ResumeTemplate;
+  updatedAt: string;
+  sourcePdfName?: string;
+  basics: ResumeBasics;
+  summary: string;
+  experiences: WorkExperience[];
+  skills: string[];
+  education: EducationItem[];
+  languages: LanguageItem[];
+}
+
+export type SimulatorFieldType =
+  | 'text'
+  | 'email'
+  | 'tel'
+  | 'url'
+  | 'select'
+  | 'textarea'
+  | 'file';
+
+export interface SimulatorFormField {
+  id: string;
+  name: string;
+  label: string;
+  type: SimulatorFieldType;
+  required: boolean;
+  options?: string[];
+  placeholder?: string;
+  semanticHint?: string;
+}
+
+export interface JobPosting {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  salary: string;
+  atsType: AtsPlatform;
+  language: JobLanguage;
+  url?: string;
+  description: string;
+  customQuestions?: string[];
+  isSimulator?: boolean;
+  simulatorKey?: 'ashby' | 'gupy';
+  applicationFields?: SimulatorFormField[];
+}
+
+export interface SkillEvidence {
+  name: string;
+  matched: boolean;
+  evidence: string | null;
+}
+
+export interface RequirementEvidence {
+  text: string;
+  criticality: 'critical' | 'preferred';
+  status: 'met' | 'partial' | 'missing';
+  reason: string;
+}
+
+export interface ResponsibilityEvidence {
+  text: string;
+  aligned: boolean;
+  status?: 'aligned' | 'partial' | 'missing';
+  reason?: string;
+}
+
+export interface MatchEvidence {
+  skills: SkillEvidence[];
+  requirements: RequirementEvidence[];
+  responsibilities: ResponsibilityEvidence[];
+  summaryAdvice: string;
+  cached?: boolean;
+  elapsedMs?: number;
+}
+
+export type FitVerdict =
+  | 'Strong Fit — Apply'
+  | 'Partial Fit — Tailor CV'
+  | 'Low Fit — Review Gaps';
+
+export interface MatchScoreBreakdown {
+  overallScore: number;
+  skillsScore: number;
+  requirementsScore: number;
+  responsibilitiesScore: number;
+  matchedSkillsCount: number;
+  totalSkillsCount: number;
+  missingCriticalRequirements: string[];
+  verdict: FitVerdict;
+  verdictTone: 'emerald' | 'amber' | 'rose';
+}
+
+export type AutofillSource = 'heuristic' | 'ai' | 'file';
+
+export interface AutofillMapping {
+  fieldId: string;
+  label: string;
+  value: string;
+  source: AutofillSource;
+  reasoning?: string;
+}
+
+export type JobStage = 'Bookmarked' | 'Applied' | 'Interview' | 'Offer' | 'Closed';
+
+export type ClosedSubStatus = 'Rejected' | 'No response' | 'Withdrawn';
+
+export interface TrackedJob {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  salary: string;
+  atsType: AtsPlatform;
+  language: JobLanguage;
+  url?: string;
+  description: string;
+  stage: JobStage;
+  closedSubStatus?: ClosedSubStatus;
+  matchScore?: number;
+  matchEvidence?: MatchEvidence;
+  resumeIdUsed?: string;
+  resumeLabelUsed?: string;
+  createdAt: string;
+  appliedAt?: string;
+  applyByDate?: string;
+  followUpDate?: string;
+  notes: string;
+  simulatorKey?: 'ashby' | 'gupy';
+}
+
+export type CoverLetterTone =
+  | 'Direct & Technical'
+  | 'Warm & Authentic'
+  | 'Executive';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+}
+
+export interface AtsAuditIssue {
+  id: string;
+  severity: 'critical' | 'warning' | 'suggestion';
+  category: 'Structure' | 'Keywords' | 'Quantified Impact' | 'Readability';
+  title: string;
+  detail: string;
+  targetField: 'summary' | 'experience' | 'skills';
+  targetExpId?: string;
+  targetBulletIndex?: number;
+  originalText?: string;
+  suggestedFix?: string;
+}
+
+export interface AtsAuditResult {
+  overallScore: number;
+  structureScore: number;
+  keywordsScore: number;
+  impactScore: number;
+  readabilityScore: number;
+  summary: string;
+  issues: AtsAuditIssue[];
+}
+
+export interface BulletOptimizationResult {
+  original: string;
+  optimized: string;
+  addedKeywords: string[];
+  rationale: string;
+}
+
+export type InterviewType =
+  | 'Recruiter Screen'
+  | 'Technical / System Design'
+  | 'Behavioral — STAR Method'
+  | 'Hiring Manager';
+
+export interface InterviewQuestion {
+  id: string;
+  question: string;
+  focusArea: string;
+  tip: string;
+}
+
+export interface InterviewAnswer {
+  questionId: string;
+  question: string;
+  transcript: string;
+  inputMode: 'voice' | 'text';
+}
+
+export interface InterviewQuestionReview {
+  questionId: string;
+  question: string;
+  score: number;
+  whatWorked: string;
+  missingElements: string;
+  sampleRewrite: string;
+}
+
+export interface InterviewReport {
+  id: string;
+  createdAt: string;
+  jobTitle: string;
+  company: string;
+  resumeLabel: string;
+  interviewType: InterviewType;
+  language: JobLanguage;
+  overallScore: number;
+  executiveSummary: string;
+  questionReviews: InterviewQuestionReview[];
+}
+
+export type ContractPreference = 'CLT' | 'PJ' | 'Both' | 'International';
+
+export interface UserSettings {
+  contractType: ContractPreference;
+  salaryBrlMonthly: string;
+  salaryUsdYearly: string;
+  noticePeriod: string;
+  workAuthorization: string;
+  defaultLanguages: string;
+  lgpdAutoRedact: boolean;
+  redactedCount: number;
+  theme: 'dark' | 'light';
+  copilotSide: 'right' | 'left';
+}
+
+export type FollowUpChannel = 'Email' | 'LinkedIn DM' | 'WhatsApp';
+
+export interface FollowUpMessageResult {
+  channel: FollowUpChannel;
+  subject?: string;
+  body: string;
+}
+
+export interface AppExportBundle {
+  version: number;
+  exportedAt: string;
+  resumes: ResumeProfile[];
+  activeResumeId: string;
+  trackedJobs: TrackedJob[];
+  interviewHistory: InterviewReport[];
+  settings: UserSettings;
+}
+
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface ExploredJobLead {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  salary: string;
+  atsType: AtsPlatform;
+  language: JobLanguage;
+  url: string;
+  summary: string;
+  whyItFits: string;
+  matchedSkills: string[];
+}
+
+export interface ExploreJobsResult {
+  jobs: ExploredJobLead[];
+  sources: GroundingSource[];
+  searchNote: string;
+}
+

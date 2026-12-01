@@ -1,0 +1,368 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUrlString(val) {
+      return val is string && val.size() <= 2048 && (val.size() == 0 || val.matches('^https?://.+'));
+    }
+
+    function isValidBasics(b) {
+      return b is map
+        && b.keys().hasAll(['fullName', 'headline', 'email', 'phone', 'location', 'linkedin', 'github', 'portfolio'])
+        && b.keys().hasOnly(['fullName', 'headline', 'email', 'phone', 'location', 'linkedin', 'github', 'portfolio'])
+        && isValidString(b.fullName, 0, 160)
+        && isValidString(b.headline, 0, 240)
+        && isValidString(b.email, 0, 240)
+        && isValidString(b.phone, 0, 80)
+        && isValidString(b.location, 0, 160)
+        && isValidString(b.linkedin, 0, 500)
+        && isValidString(b.github, 0, 500)
+        && isValidString(b.portfolio, 0, 500);
+    }
+
+    function isValidSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'activeResumeId',
+          'contractType',
+          'salaryBrlMonthly',
+          'salaryUsdYearly',
+          'noticePeriod',
+          'workAuthorization',
+          'defaultLanguages',
+          'lgpdAutoRedact',
+          'redactedCount',
+          'theme',
+          'copilotSide',
+          'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'activeResumeId',
+          'contractType',
+          'salaryBrlMonthly',
+          'salaryUsdYearly',
+          'noticePeriod',
+          'workAuthorization',
+          'defaultLanguages',
+          'lgpdAutoRedact',
+          'redactedCount',
+          'theme',
+          'copilotSide',
+          'serverUpdatedAt'
+        ])
+        && data.ownerUid == userId
+        && isValidString(data.activeResumeId, 0, 128)
+        && data.contractType in ['CLT', 'PJ', 'Both', 'International']
+        && isValidString(data.salaryBrlMonthly, 0, 120)
+        && isValidString(data.salaryUsdYearly, 0, 120)
+        && isValidString(data.noticePeriod, 0, 120)
+        && isValidString(data.workAuthorization, 0, 240)
+        && isValidString(data.defaultLanguages, 0, 240)
+        && data.lgpdAutoRedact is bool
+        && data.redactedCount is int && data.redactedCount >= 0 && data.redactedCount <= 1000000
+        && data.theme in ['dark', 'light']
+        && data.copilotSide in ['right', 'left']
+        && data.serverUpdatedAt == request.time;
+    }
+
+    function isValidResume(data, userId, resumeId) {
+      return isValidId(resumeId)
+        && data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'label',
+          'language',
+          'template',
+          'updatedAt',
+          'basics',
+          'summary',
+          'experiences',
+          'skills',
+          'education',
+          'languages',
+          'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'label',
+          'language',
+          'template',
+          'updatedAt',
+          'sourcePdfName',
+          'basics',
+          'summary',
+          'experiences',
+          'skills',
+          'education',
+          'languages',
+          'serverUpdatedAt'
+        ])
+        && data.id == resumeId
+        && data.ownerUid == userId
+        && isValidString(data.label, 1, 160)
+        && isValidString(data.language, 1, 40)
+        && data.template in ['simple', 'modern', 'technical']
+        && isValidString(data.updatedAt, 1, 64)
+        && isOptionalString(data, 'sourcePdfName', 240)
+        && isValidBasics(data.basics)
+        && isValidString(data.summary, 0, 6000)
+        && data.experiences is list && data.experiences.size() <= 40
+        && data.skills is list && data.skills.size() <= 120
+        && data.education is list && data.education.size() <= 20
+        && data.languages is list && data.languages.size() <= 20
+        && data.serverUpdatedAt == request.time;
+    }
+
+    function isValidTrackedJob(data, userId, jobId) {
+      return isValidId(jobId)
+        && data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'title',
+          'company',
+          'location',
+          'salary',
+          'atsType',
+          'language',
+          'description',
+          'stage',
+          'createdAt',
+          'notes',
+          'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'title',
+          'company',
+          'location',
+          'salary',
+          'atsType',
+          'language',
+          'url',
+          'description',
+          'stage',
+          'closedSubStatus',
+          'matchScore',
+          'matchEvidence',
+          'resumeIdUsed',
+          'resumeLabelUsed',
+          'createdAt',
+          'appliedAt',
+          'applyByDate',
+          'followUpDate',
+          'notes',
+          'simulatorKey',
+          'serverUpdatedAt'
+        ])
+        && data.id == jobId
+        && data.ownerUid == userId
+        && isValidString(data.title, 1, 240)
+        && isValidString(data.company, 1, 200)
+        && isValidString(data.location, 0, 200)
+        && isValidString(data.salary, 0, 160)
+        && data.atsType in ['Ashby', 'Greenhouse', 'Lever', 'LinkedIn', 'Workday', 'Gupy', 'Other']
+        && data.language in ['en', 'pt-BR']
+        && (!('url' in data) || isValidUrlString(data.url))
+        && isValidString(data.description, 0, 35000)
+        && data.stage in ['Bookmarked', 'Applied', 'Interview', 'Offer', 'Closed']
+        && (!('closedSubStatus' in data) || data.closedSubStatus in ['Rejected', 'No response', 'Withdrawn'])
+        && (!('matchScore' in data) || (data.matchScore is int && data.matchScore >= 0 && data.matchScore <= 100))
+        && (!('matchEvidence' in data) || (data.matchEvidence is map && data.matchEvidence.keys().size() <= 10))
+        && isOptionalString(data, 'resumeIdUsed', 128)
+        && isOptionalString(data, 'resumeLabelUsed', 160)
+        && isValidString(data.createdAt, 1, 64)
+        && isOptionalString(data, 'appliedAt', 64)
+        && isOptionalString(data, 'applyByDate', 64)
+        && isOptionalString(data, 'followUpDate', 64)
+        && isValidString(data.notes, 0, 12000)
+        && (!('simulatorKey' in data) || data.simulatorKey in ['ashby', 'gupy'])
+        && data.serverUpdatedAt == request.time;
+    }
+
+    function isValidInterviewReport(data, userId, reportId) {
+      return isValidId(reportId)
+        && data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'createdAt',
+          'jobTitle',
+          'company',
+          'resumeLabel',
+          'interviewType',
+          'language',
+          'overallScore',
+          'executiveSummary',
+          'questionReviews',
+          'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'createdAt',
+          'jobTitle',
+          'company',
+          'resumeLabel',
+          'interviewType',
+          'language',
+          'overallScore',
+          'executiveSummary',
+          'questionReviews',
+          'serverUpdatedAt'
+        ])
+        && data.id == reportId
+        && data.ownerUid == userId
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.jobTitle, 1, 240)
+        && isValidString(data.company, 1, 200)
+        && isValidString(data.resumeLabel, 1, 160)
+        && data.interviewType in [
+          'Recruiter Screen',
+          'Technical / System Design',
+          'Behavioral — STAR Method',
+          'Hiring Manager'
+        ]
+        && data.language in ['en', 'pt-BR']
+        && data.overallScore is int && data.overallScore >= 0 && data.overallScore <= 100
+        && isValidString(data.executiveSummary, 0, 4000)
+        && data.questionReviews is list && data.questionReviews.size() <= 10
+        && data.serverUpdatedAt == request.time;
+    }
+
+    // ===============================================================
+    // User-Isolated Collections (Strict Owner-Only PII Protection)
+    // ===============================================================
+
+    match /users/{userId}/profile/settings {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidSettings(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'activeResumeId',
+          'contractType',
+          'salaryBrlMonthly',
+          'salaryUsdYearly',
+          'noticePeriod',
+          'workAuthorization',
+          'defaultLanguages',
+          'lgpdAutoRedact',
+          'redactedCount',
+          'theme',
+          'copilotSide',
+          'serverUpdatedAt'
+        ])
+        && isValidSettings(request.resource.data, userId);
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/resumes/{resumeId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidResume(request.resource.data, userId, resumeId);
+      allow update: if isOwner(userId)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'label',
+          'language',
+          'template',
+          'updatedAt',
+          'sourcePdfName',
+          'basics',
+          'summary',
+          'experiences',
+          'skills',
+          'education',
+          'languages',
+          'serverUpdatedAt'
+        ])
+        && isValidResume(request.resource.data, userId, resumeId);
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/trackedJobs/{jobId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidTrackedJob(request.resource.data, userId, jobId);
+      allow update: if isOwner(userId)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title',
+          'company',
+          'location',
+          'salary',
+          'atsType',
+          'language',
+          'url',
+          'description',
+          'stage',
+          'closedSubStatus',
+          'matchScore',
+          'matchEvidence',
+          'resumeIdUsed',
+          'resumeLabelUsed',
+          'appliedAt',
+          'applyByDate',
+          'followUpDate',
+          'notes',
+          'simulatorKey',
+          'serverUpdatedAt'
+        ])
+        && isValidTrackedJob(request.resource.data, userId, jobId);
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/interviewReports/{reportId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidInterviewReport(request.resource.data, userId, reportId);
+      allow update: if isOwner(userId)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'jobTitle',
+          'company',
+          'resumeLabel',
+          'interviewType',
+          'language',
+          'overallScore',
+          'executiveSummary',
+          'questionReviews',
+          'serverUpdatedAt'
+        ])
+        && isValidInterviewReport(request.resource.data, userId, reportId);
+      allow delete: if isOwner(userId);
+    }
+
+    // Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

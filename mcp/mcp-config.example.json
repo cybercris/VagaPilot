@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "vagapilot-qa": {
+      "command": "npx",
+      "args": ["tsx", "mcp/vagapilot-mcp-server.ts"],
+      "cwd": "${workspaceFolder}"
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["@playwright/mcp@latest"]
+    }
+  }
+}
