@@ -1,0 +1,380 @@
+# VagaPilot — Living Software Design Document (SDD)
+
+> **Document Status:** Living Document (Active — v2.3)  
+> **Owner:** VagaPilot Engineering  
+> **Update Rule:** Every new feature, external integration, API route, database schema change, or architectural trade-off MUST increment this document (see Section 9: *Incremental Maintenance Protocol* and `.agent/skills/sdd-living-docs/SKILL.md`).
+
+---
+
+## 1. System Context & High-Level Topology
+
+VagaPilot follows a **BFF (Backend-for-Frontend) + Privacy-First Hybrid Client** architecture:
+- **Client Surfaces:**
+  1. **Web SPA / Android Mobile PWA** (`React 19`, `Vite 8`, `Tailwind CSS 4`, `vite-plugin-pwa`).
+  2. **Chrome Extension Manifest V3 Side Panel** (`chromeExtensionBuilder.ts` generating native `manifest.json`, `background.js`, `content.js`, `sidepanel.html/css/js` — zero `<iframe>`).
+- **BFF Server (`server.ts` on Port `3000`):**
+  - Serves Vite middleware in dev (or static `dist/` in production).
+  - Acts as the sole security boundary holding `GEMINI_API_KEY` (never exposed to browser).
+  - Enforces LGPD PII redaction (`piiSanitizer.ts`), SSRF validation (`urlUtils.ts`), CORS for `chrome-extension://`, and 24h SHA-256 caching for match analysis.
+- **Client-Direct Cloud Integrations (Zero Server Token Storage):**
+  - **Firebase Auth + Cloud Firestore:** per-user private cloud sync (`ownerUid` isolated).
+  - **Google Workspace OAuth (`gmail.send`, `drive.file`):** strictly client-side OAuth access tokens kept in memory (never `localStorage`, never stored on the BFF).
+
+```mermaid
+flowchart TB
+  subgraph Edge["Client Layer (Browser / Mobile / Extension)"]
+    SPA["Web SPA\n(React 19 + TS + Tailwind)\n8 Modular Workspaces"]
+    PWA["Android PWA\n(manifest.webmanifest +\nWeb Share Target /?shared=1)"]
+    EXT["Chrome Extension MV3\n(Native Side Panel + Content Script\n+ Per-URL Multi-Session Cache)"]
+  end
+
+  subgraph BFF["Backend-for-Frontend (Express — server.ts :3000)"]
+    MW["Middleware Layer\n(JSON 4mb, Extension CORS,\nLGPD PII Sanitizer, SSRF Guard)"]
+    AI_ROUTES["/api/ai/* Routes\n(14 Endpoints + Dual-Tier Router)"]
+    CACHE[("In-Memory SHA-256 Cache\n(24h TTL, 200 entries)\nPrefers Deep Hydrogen hits")]
+    QA_ROUTES["/api/qa/latest/*\n(JSON + Markdown Report Server)"]
+  end
+
+  subgraph GoogleAI["Google Gemini API (@google/genai)"]
+    LITE["gemini-3.1-flash-lite\n• MINIMAL: Extract, Autofill, Parse, Translate\n• LOW: Fast Match (~5-14s), Short Cover Note, Honest Tailor"]
+    HYDRO["gemini-4-hydrogen\n• LOW: Deep Audit Match (1-click),\n  Deep Honest Tailor, Complex Fallback"]
+  end
+
+  subgraph CloudDirect["Direct Client-Side Cloud Integrations"]
+    FBAUTH["Firebase Auth\n(Google Sign-In)"]
+    FS[("Cloud Firestore\n/users/{uid}/*\n(Default-Deny Rules)")]
+    GMAIL["Gmail REST API v1\n(Scope: gmail.send)\nMIME + PDF Attachment"]
+    DRIVE["Google Drive REST API v3\n(Scope: drive.file)\nFolder + Google Doc + .md + PNGs"]
+  end
+
+  subgraph External["External Web Targets"]
+    ATS["Live ATS Portals\n(Ashby, Greenhouse, AssureSoft,\nLever, Workday, Gupy, LinkedIn)"]
+    HCAFE["Hiring.cafe\n(Encoded Search Launcher)"]
+  end
+
+  SPA --> MW
+  PWA --> MW
+  EXT -->|Direct CORS or Same-Origin Tab Relay| MW
+  MW --> AI_ROUTES
+  MW --> QA_ROUTES
+  AI_ROUTES <--> CACHE
+  AI_ROUTES --> LITE
+  AI_ROUTES --> HYDRO
+  AI_ROUTES -->|SSRF-Validated HTTP Fetch| ATS
+
+  SPA <--> FBAUTH
+  SPA <--> FS
+  SPA -->|In-Memory OAuth Bearer + Confirm Modal| GMAIL
+  SPA -->|In-Memory OAuth Bearer + Confirm Modal| DRIVE
+  SPA -->|Deep Link| HCAFE
+  EXT -->|Read Live DOM + Inject Values & PDF DataTransfer| ATS
+```
+
+---
+
+## 2. Frontend Module Architecture (SPA / Micro-Feature Boundaries)
+
+The frontend is organized into cleanly decoupled feature workspaces (`src/components/`) backed by pure deterministic TypeScript engines (`src/core/`):
+
+```mermaid
+flowchart LR
+  App["App.tsx\n(Global State, Active CV,\nTheme, Share Target Router,\nFirebase Cloud Sync)"]
+
+  subgraph Workspaces["8 Feature Workspaces (src/components/)"]
+    W1["CopilotWorkspace.tsx\n+ CopilotDrawer.tsx\n(Ashby/Gupy Sim + Live Paste)"]
+    W2["ExploreJobs.tsx\n(Hiring.cafe + AI Discovery)"]
+    W3["LinkedInEmailApply.tsx\n(Post Parser + Honest Tailor + Gmail)"]
+    W4["ResumeStudio.tsx\n+ ResumePreview.tsx\n(Multi-CV + Raw ATS Parser)"]
+    W5["JobTracker.tsx\n(Kanban + Table Pipeline)"]
+    W6["MockInterview.tsx\n(Q&A + Rubric Scoring)"]
+    W7["QaDriveReport.tsx\n(QA Matrix + .md + Drive Export)"]
+    W8["SettingsLgpd.tsx\n(Prefs + Extension ZIP + LGPD)"]
+  end
+
+  subgraph PureCore["Pure Deterministic Core (src/core/ — Unit Tested)"]
+    C1["scoring.ts\nWeighted Match + 0ms Pre-Scan"]
+    C2["autofillEngine.ts\nATS Heuristics, Select, File, Honeypot"]
+    C3["urlUtils.ts\nSSRF Guard, Job URL Detector, Normalizer"]
+    C4["piiSanitizer.ts\nLGPD CPF/RG Redactor"]
+    C5["gmailService.ts\nRFC 2047 + MIME Multipart PDF Builder"]
+    C6["googleDriveService.ts\nDrive Folder + Doc + .md + PNG Uploader"]
+    C7["chromeExtensionBuilder.ts\nMV3 Source Generator + ZIP Builder"]
+    C8["resumePdfGenerator.ts\nClient-Side jsPDF Exporter"]
+  end
+
+  App --> Workspaces
+  W1 --> C1 & C2 & C3
+  W3 --> C5 & C8
+  W4 --> C8
+  W7 --> C6
+  W8 --> C4 & C7
+```
+
+---
+
+## 3. Core Sequence Diagrams (Runtime Data Flows)
+
+### 3.1 Progressive 3-Layer Match Pipeline (Speed × Accuracy)
+
+Solves the real-world latency bottleneck discovered during live benchmarking (`gemini-4-hydrogen` measured **47s–97s** vs `gemini-3.1-flash-lite` with `ThinkingLevel.LOW` measured **~5s–14s**):
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant UI as Web Copilot / Chrome Side Panel
+  participant Local as scoring.ts (0ms Local JS)
+  participant BFF as server.ts (/api/ai/match)
+  participant Cache as SHA-256 Match Cache (24h)
+  participant Lite as gemini-3.1-flash-lite (LOW)
+  participant Hydro as gemini-4-hydrogen (LOW)
+
+  User->>UI: Open Job / Click "Analyze Fit"
+  UI->>Local: computeInstantLocalPreScan(cv, jd)
+  Local-->>UI: 0ms Matched/Missing Stack Preview
+  UI->>BFF: POST /api/ai/match { mode: "fast", resume, job }
+  BFF->>Cache: Check deepCacheKey (Hydrogen) then fastCacheKey
+  alt Cache Hit (Deep Hydrogen or Fast)
+    Cache-->>BFF: Cached Evidence (0ms)
+    BFF-->>UI: Evidence + cached: true
+  else Cache Miss
+    BFF->>Lite: Structured JSON Evidence Prompt (ThinkingLevel.LOW)
+    Lite-->>BFF: Skills, Requirements, Responsibilities, Advice (~5-14s)
+    BFF->>Cache: Store under fastCacheKey (24h TTL)
+    BFF-->>UI: Evidence (tier: "fast")
+  end
+  UI->>Local: computeMatchScore(evidence)
+  Local-->>UI: Deterministic % Score + Verdict
+
+  opt User clicks "Deep Audit (Hydrogen)"
+    User->>UI: Click "Deep Audit (Hydrogen)"
+    UI->>BFF: POST /api/ai/match { mode: "deep", forceRefresh: true }
+    BFF->>Hydro: Deep Evidence Verification (ThinkingLevel.LOW)
+    Hydro-->>BFF: High-Precision Evidence
+    BFF->>Cache: Store under deepCacheKey (24h TTL)
+    BFF-->>UI: Upgraded Evidence (tier: "deep", cached for future 0ms hits)
+  end
+```
+
+### 3.2 LinkedIn Post → Honest CV Tailor → Gmail Send Flow
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant UI as LinkedInEmailApply.tsx
+  participant BFF as server.ts
+  participant Gemini as Gemini Flash-Lite (LOW/MINIMAL)
+  participant PDF as resumePdfGenerator.ts (jsPDF)
+  participant Gmail as Gmail API (gmail.send)
+
+  User->>UI: Paste LinkedIn URL or Post Text (or Android Share Target)
+  UI->>BFF: POST /api/ai/linkedin-email-draft { postUrl, postText, resume, settings }
+  Note over BFF: SSRF validation on postUrl + optional LGPD PII redaction
+  BFF->>Gemini: Extract recruiter email, exact requested subject, role & draft body
+  Gemini-->>BFF: Structured draft + detected recruiter email
+  BFF-->>UI: Populated To / Subject / Body
+
+  opt Honest CV Tailoring (Truth-Locked)
+    User->>UI: Click "Tailor CV Honestly"
+    UI->>BFF: POST /api/ai/tailor-resume-honest { resume, jobContext }
+    BFF->>Gemini: Reorder & highlight real matching experience (zero fabrication)
+    Gemini-->>BFF: Tailored CV JSON + changesLog + untouchedGaps
+    BFF-->>UI: Updated Tailored Resume
+    UI->>PDF: Generate clean binary PDF from Tailored Resume
+  end
+
+  User->>UI: Click "Review & Send via Gmail"
+  UI-->>User: Explicit Confirmation Modal (Recipient, Subject, PDF filename)
+  User->>UI: Confirm Send
+  UI->>Gmail: POST /gmail/v1/users/me/messages/send (RFC 2822 MIME + Base64 PDF, Bearer OAuth)
+  Gmail-->>UI: Message ID (200 OK)
+  UI-->>User: Toast confirmation + auto-log to Job Tracker ("Applied")
+```
+
+### 3.3 Chrome Extension MV3 Multi-Session & Dual-Path Autofill Flow
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant Tab as Active ATS Tab (e.g., AssureSoft Greenhouse)
+  participant BG as background.js (Service Worker)
+  participant SP as sidepanel.js (Per-URL Session Manager)
+  participant BFF as server.ts (/api/ai/*)
+
+  User->>Tab: Navigate to Job URL
+  BG->>BG: isJobApplicationUrl(url) (Blocks WhatsApp / non-job sites)
+  BG-->>SP: TAB_CONTEXT_CHANGED (180ms debounce)
+  SP->>SP: Save snapshot of previous URL -> state.sessions[prevUrl]
+  SP->>SP: Restore state.sessions[normUrl] or scanCache[normUrl::cvId] (0ms)
+
+  User->>SP: Click "Fill Application for Me"
+  SP->>Tab: chrome.scripting.executeScript(readActiveTabDom)
+  Note over Tab: Extracts inputs, <select>, ARIA [role=combobox], hidden <input type=file>, skips honeypots
+  Tab-->>SP: PageFields[] + JobMetadata
+  SP->>SP: Stage 1 Heuristics (First/Last Name, Country, English A1-C2, Monthly USD/BRL, PDF bytes)
+  SP->>Tab: Inject Stage 1 values + DataTransfer PDF into <input type=file> + Green Outline
+
+  opt Unresolved Screening Questions / Dropdowns Remain
+    SP->>BFF: POST /api/ai/autofill (Direct CORS or Same-Origin VagaPilot Tab Relay)
+    BFF-->>SP: Stage 2 AI Field Mappings
+    SP->>Tab: Inject Stage 2 answers + Dispatch React/Vue input & change events
+  end
+  Note over Tab: NEVER clicks Submit automatically (Human-in-the-Loop rule)
+```
+
+### 3.4 Automated QA Agent → Markdown Report → Google Drive Export
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Agent as QA Agent / Developer
+  participant PW as scripts/qa-agent.mjs (Playwright Chromium)
+  participant RealSite as Live AssureSoft Greenhouse Page
+  participant App as Local VagaPilot (http://127.0.0.1:3000)
+  participant FS as public/qa-reports/latest/
+  participant Drive as Google Drive API (drive.file)
+
+  Agent->>PW: npm run qa
+  PW->>RealSite: Open ?gh_jid=4730866006 & test live DOM autofill + PDF + honeypot
+  PW->>App: Execute Scenarios 1-3 + All Workspaces + Android 390x844 PWA
+  PW->>FS: Write report.json + qa-report.md + 10 PNG screenshots
+  Note over Agent,Drive: Client-side OAuth boundary: User clicks 1 button in UI to upload
+  Agent->>App: Open "QA & Drive" tab -> Click "Save Doc, .md & Screenshots to Drive"
+  App->>Drive: Create timestamped folder -> Upload Google Doc + .md + 10 PNGs (Bearer OAuth)
+  Drive-->>App: Shareable Folder, Doc & Markdown URLs
+```
+
+---
+
+## 4. Complete External Integrations Inventory
+
+| Integration | Direction & Layer | Auth / Security Mechanism | Purpose & Endpoints / Files |
+| --- | --- | --- | --- |
+| **Google Gemini API (`@google/genai`)** | BFF (`server.ts`) → Google AI | Server-side `process.env.GEMINI_API_KEY` (never sent to client) | Dual-tier routing: `gemini-3.1-flash-lite` (`MINIMAL`/`LOW`) for speed + `gemini-4-hydrogen` (`LOW`) for Deep Audit & 503 failover. |
+| **Firebase Authentication** | Client SPA → Firebase | Google Sign-In OAuth popup (`src/core/firebase.ts`) | User identity (`uid`, `email_verified`) gating Firestore access and multi-device sync. |
+| **Cloud Firestore** | Client SPA ↔ Firestore | `firestore.rules` (default-deny, `request.auth.uid == userId`, `email_verified`, `serverUpdatedAt`) | Persists `/users/{uid}/profile/settings`, `/resumes/{id}`, `/trackedJobs/{id}`, `/interviewReports/{id}`. |
+| **Gmail API v1** | Client SPA → `googleapis.com/gmail` | Client-side OAuth scope `https://www.googleapis.com/auth/gmail.send` (in-memory token + confirmation modal) | Sends RFC 2822 MIME multipart emails with tailored PDF CV attached (`src/core/gmailService.ts`). |
+| **Google Drive API v3** | Client SPA → `googleapis.com/drive` | Client-side OAuth scope `https://www.googleapis.com/auth/drive.file` (in-memory token + confirmation modal) | Creates timestamped QA folder and uploads formatted Google Doc, `qa-report.md`, and 10 PNG screenshots (`src/core/googleDriveService.ts`). |
+| **External ATS Portals** | BFF Fetch & Extension Content Script → Public Web | `validatePublicJobUrl()` SSRF guard (blocks RFC1918, loopback, link-local, metadata IPs) | Reads job descriptions & autofills live forms (Ashby, Greenhouse/AssureSoft, Lever, Workday, Gupy, LinkedIn). |
+| **Hiring.cafe** | Client SPA → Browser Deep Link | URL-encoded `searchState` (`buildHiringCafeUrl()`) | Opens pre-filtered live job searches matching the user's active CV stack. |
+| **Model Context Protocol (MCP)** | Local LLM Host ↔ `mcp/vagapilot-mcp-server.ts` | Local stdio transport (`npm run mcp`) | Exposes QA runner, extension builder, and health inspection tools to local IDEs/Antigravity. |
+
+---
+
+## 5. Backend BFF API Surface (`server.ts`)
+
+| Endpoint | Method | Gemini Tier & Thinking | Purpose |
+| --- | --- | --- | --- |
+| `/api/health` | `GET` | — | Health check + returns `{ accuracy: "gemini-4-hydrogen", fast: "gemini-3.1-flash-lite" }`. |
+| `/api/ai/match` | `POST` | `fast`: `flash-lite` (`LOW`) · `deep`: `4-hydrogen` (`LOW`) | Evidence-based match analysis with 24h SHA-256 cache (prefers cached Deep Hydrogen hits). |
+| `/api/ai/cover-letter` | `POST` | `flash-lite` (`LOW`) / optional `deepMode` | Short authentic human cover note (95–135 words, 2 paragraphs, cliché-free). |
+| `/api/ai/tailor-resume-honest` | `POST` | `flash-lite` (`LOW`) / optional `deepMode` | Truth-locked CV tailoring returning `changesLog` and `untouchedGaps`. |
+| `/api/ai/autofill` | `POST` | `flash-lite` (`MINIMAL`) | Stage 2 AI resolution for unresolved `<select>` options and open screening questions. |
+| `/api/ai/extract-job` | `POST` | `flash-lite` (`MINIMAL`) | Parses pasted raw JD text into structured metadata (`atsType`, `language`, `salary`). |
+| `/api/ai/fetch-job-url` | `POST` | `flash-lite` (`MINIMAL`) | SSRF-guarded fetch + structured extraction of external job URLs. |
+| `/api/ai/linkedin-email-draft` | `POST` | `flash-lite` (`MINIMAL`) | Extracts recruiter email, exact requested subject, and drafts PT-BR/EN application email. |
+| `/api/ai/explore-jobs` | `POST` | `flash-lite` (`MINIMAL`) | Discovers AI-matched job leads with structured quota-safe fallback. |
+| `/api/ai/parse-resume` | `POST` | `flash-lite` (`MINIMAL`) | Parses uploaded raw CV text into structured `ResumeProfile` JSON. |
+| `/api/ai/translate-resume` | `POST` | `flash-lite` (`MINIMAL`) | Translates structured `ResumeProfile` between EN and PT-BR. |
+| `/api/ai/ats-audit` | `POST` | `4-hydrogen` (`LOW`) | Deep ATS compatibility & bullet impact audit. |
+| `/api/ai/optimize-bullet` | `POST` | `4-hydrogen` (`LOW`) | Rewrites single resume experience bullet with STAR impact framing. |
+| `/api/ai/follow-up` | `POST` | `flash-lite` (`MINIMAL`) | Generates concise recruiter follow-up message. |
+| `/api/ai/interview-questions` | `POST` | `flash-lite` (`MINIMAL`) | Generates targeted mock interview questions from job + CV. |
+| `/api/ai/interview-evaluate` | `POST` | `4-hydrogen` (`LOW`) | Evaluates candidate mock interview answers with rubric feedback. |
+| `/api/ai/chat` | `POST` | `4-hydrogen` (`LOW`) | Contextual career advisor chat grounded in active CV and job. |
+| `/api/qa/latest` | `GET` | — | Returns `public/qa-reports/latest/report.json`. |
+| `/api/qa/latest/markdown` | `GET` | — | Serves `public/qa-reports/latest/qa-report.md` (`text/markdown`). |
+
+---
+
+## 6. Cloud Firestore Data Model (`firebase-blueprint.json`)
+
+```mermaid
+erDiagram
+  USER_ROOT ||--|| USER_SETTINGS : "/users/{uid}/profile/settings"
+  USER_ROOT ||--o{ RESUME_DOC : "/users/{uid}/resumes/{resumeId}"
+  USER_ROOT ||--o{ TRACKED_JOB_DOC : "/users/{uid}/trackedJobs/{jobId}"
+  USER_ROOT ||--o{ INTERVIEW_REPORT_DOC : "/users/{uid}/interviewReports/{reportId}"
+
+  USER_SETTINGS {
+    string ownerUid
+    string activeResumeId
+    enum contractType "CLT|PJ|Both|International"
+    string salaryBrlMonthly
+    string salaryUsdYearly
+    string noticePeriod
+    boolean lgpdAutoRedact
+    enum theme "dark|light"
+    timestamp serverUpdatedAt
+  }
+
+  RESUME_DOC {
+    string id
+    string ownerUid
+    string label
+    enum template "simple|modern|technical"
+    object basics
+    string summary
+    array experiences
+    array skills
+    timestamp serverUpdatedAt
+  }
+
+  TRACKED_JOB_DOC {
+    string id
+    string ownerUid
+    string title
+    string company
+    enum atsType "Ashby|Greenhouse|Lever|LinkedIn|Workday|Gupy|Other"
+    enum stage "Bookmarked|Applied|Interview|Offer|Closed"
+    int matchScore
+    object matchEvidence
+    timestamp serverUpdatedAt
+  }
+
+  INTERVIEW_REPORT_DOC {
+    string id
+    string ownerUid
+    string jobTitle
+    enum interviewType
+    int overallScore
+    array questionReviews
+    timestamp serverUpdatedAt
+  }
+```
+
+---
+
+## 7. Security, Privacy & Reliability Guardrails
+
+1. **Zero Secret Leakage:** `GEMINI_API_KEY` stays strictly in `server.ts`. Client OAuth access tokens (`gmail.send`, `drive.file`) stay in React/module memory only—never written to `localStorage`, cookies, or server logs.
+2. **LGPD PII Sanitizer (`src/core/piiSanitizer.ts`):** Recursively redacts Brazilian CPF and RG patterns before AI payloads leave the client/server when enabled.
+3. **SSRF Protection (`src/core/urlUtils.ts`):** Rejects non-HTTP(S) schemes, `localhost`, `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` (cloud metadata), and IPv6 loopback/ULA addresses with HTTP `400`.
+4. **MIME Header Injection Defense (`src/core/gmailService.ts`):** Strips `\r`/`\n` from headers, validates recipient email syntax, sanitizes attachment filenames, and encodes UTF-8 subjects via RFC 2047.
+5. **Anti-Spam Honeypot Guard (`src/core/autofillEngine.ts` + Extension):** Explicitly skips hidden/honeypot inputs like Drupal/Greenhouse `#edit-url` (*"Leave this field blank"*).
+6. **Human-in-the-Loop Guarantee:** Neither the Web Copilot nor the Chrome Extension ever auto-clicks final Submit, sends Gmail, or uploads to Google Drive without explicit user confirmation.
+
+---
+
+## 8. Architecture Decision Records (ADRs)
+
+| ADR | Decision | Context & Rationale |
+| --- | --- | --- |
+| **ADR-001** | Deterministic TypeScript Match Scoring | LLMs drift on arithmetic. Gemini returns strict JSON evidence only; `scoring.ts` computes exact percentages (`35/45/20`) and verdicts reproducibly. |
+| **ADR-002** | Native MV3 Side Panel (Zero `<iframe>`) | Major ATS portals & AI Studio proxy headers block cross-origin iframes via CSP/`X-Frame-Options`. Native HTML/CSS/JS inside `sidepanel.html` never gets blocked. |
+| **ADR-003** | Dual-Path Extension API Transport | Direct `fetch` works on `localhost:3000` and CORS-enabled hosts; AI Studio's `ais-dev-*.run.app` auth proxy requires same-origin cookies, solved via `chrome.scripting.executeScript` tab relay. |
+| **ADR-004** | Progressive 3-Layer Match Latency Pipeline | Live benchmark showed `gemini-4-hydrogen` (`LOW` minimum) taking 47–97s vs `gemini-3.1-flash-lite` (`LOW`) taking 5–14s. Pairing 0ms local pre-scan + fast reasoning default + 1-click Hydrogen Deep Audit (cached 24h) gives Owl-Apply speed without sacrificing deep audit accuracy. |
+| **ADR-005** | Per-URL Extension Multi-Session Isolation | Rapid tab switching previously wiped in-flight scans and leaked prior job state. Isolating `state.sessions[normUrl]` + background `inFlightMatches` + 180ms debounce eliminates lost scans and restores visited tabs in 0ms. |
+| **ADR-006** | Client-Side Google Workspace OAuth | Keeps user Gmail/Drive tokens off the BFF server completely; every write action is gated by an explicit confirmation modal. |
+
+---
+
+## 9. Incremental Maintenance Protocol (Living SDD Rules)
+
+Whenever a feature, endpoint, integration, or schema changes in future Antigravity iterations:
+1. **Update Diagram(s):** Add any new external API, worker, database table, or frontend workspace to Sections 1–3.
+2. **Update Inventory & API Tables:** Log new OAuth scopes, environment variables, or `/api/*` routes in Sections 4–5.
+3. **Add an ADR:** Record non-obvious trade-offs in Section 8 so future sessions don't regress past fixes.
+4. **Bump Version & Changelog:** Increment the semantic version in `README.md` and append the release entry in `docs/HISTORICO_CHAT_VAGAPILOT.md` (with the corresponding `git` commit hash once initialized locally!).
