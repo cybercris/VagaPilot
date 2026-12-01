@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import {
+  buildChromeExtensionFiles,
+  buildHiringCafeUrl,
+  createZipBytes,
+  isJobApplicationUrl,
+  normalizeJobUrl,
+  validatePublicJobUrl,
+} from './urlUtils.ts';
+
+test('validatePublicJobUrl accepts valid public job board URLs', () => {
+  const breezy = validatePublicJobUrl(
+    'https://cyr-managment.breezy.hr/p/74c646ff0ff7-junior-shopify-developer'
+  );
+  assert.equal(breezy.ok, true);
+
+  const gupy = validatePublicJobUrl('https://nuvempay.gupy.io/jobs/8841209');
+  assert.equal(gupy.ok, true);
+});
+
+test('validatePublicJobUrl blocks SSRF, private IPs, metadata, and non-HTTP protocols', () => {
+  const blocked = [
+    'http://localhost:3000/api/health',
+    'http://127.0.0.1/admin',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.5/internal',
+    'http://192.168.1.1/router',
+    'http://172.16.0.1/private',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'https://user:pass@example.com/job',
+  ];
+
+  for (const url of blocked) {
+    const res = validatePublicJobUrl(url);
+    assert.equal(res.ok, false, `Expected ${url} to be rejected`);
+  }
+});
+
+test('isJobApplicationUrl enables Side Panel on job sites and blocks WhatsApp/non-job sites', () => {
+  const allowed = [
+    'https://jobs.ashbyhq.com/3y-health/149b8587-113e-48ed-9128-e0233632ba34',
+    'https://jobs.ashbyhq.com/infisical/a7c8a660-ae2a-467c-91dd-db34cfce29e7',
+    'https://cyr-managment.breezy.hr/p/74c646ff0ff7-junior-shopify-developer',
+    'https://nuvempay.gupy.io/jobs/8841209',
+    'https://boards.greenhouse.io/vercel/jobs/12345',
+    'https://hiringcafe.com/classic?searchState=%7B%22searchQuery%22%3A%22front+end%22%7D',
+    'https://www.linkedin.com/jobs/view/3910293123',
+  ];
+  for (const u of allowed) {
+    assert.equal(isJobApplicationUrl(u), true, `Expected job site ${u} to be allowed`);
+  }
+
+  const disallowed = [
+    'https://web.whatsapp.com/',
+    'https://mail.google.com/mail/u/0/#inbox',
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    'https://ais-dev-qltlmnp7e5ujds7sd76gyj-937321927271.us-east1.run.app/',
+    'https://github.com/org/repo',
+    'chrome://extensions',
+  ];
+  for (const u of disallowed) {
+    assert.equal(isJobApplicationUrl(u), false, `Expected non-job site ${u} to be hidden`);
+  }
+});
+
+test('normalizeJobUrl shares cache across Ashby Overview & Application tabs while separating different jobs', () => {
+  const overview = 'https://jobs.ashbyhq.com/3y-health/149b8587-113e-48ed-9128-e0233632ba34?utm_source=hiringcafe';
+  const application = 'https://jobs.ashbyhq.com/3y-health/149b8587-113e-48ed-9128-e0233632ba34/application#form';
+  const infisical = 'https://jobs.ashbyhq.com/infisical/a7c8a660-ae2a-467c-91dd-db34cfce29e7';
+
+  assert.equal(normalizeJobUrl(overview), normalizeJobUrl(application));
+  assert.notEqual(normalizeJobUrl(overview), normalizeJobUrl(infisical));
+});
+
+test('buildHiringCafeUrl encodes searchState query cleanly', () => {
+  const url = buildHiringCafeUrl('front end');
+  assert.equal(
+    url,
+    'https://hiringcafe.com/classic?searchState=%7B%22searchQuery%22%3A%22front%20end%22%7D'
+  );
+});
+
+test('buildChromeExtensionFiles generates valid v2.2.0 Manifest V3 Side Panel bundle and ZIP', () => {
+  const files = buildChromeExtensionFiles('https://vagapilot.example.com/');
+  assert.equal(files.length, 6);
+
+  const manifest = JSON.parse(files.find((f) => f.filename === 'manifest.json')!.content);
+  assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.version, '2.2.0');
+  assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
+  assert.ok(manifest.permissions.includes('scripting'));
+  assert.ok(manifest.permissions.includes('storage'));
+
+  const html = files.find((f) => f.filename === 'sidepanel.html')!.content;
+  assert.doesNotMatch(html, /<iframe/i);
+
+  const bgJs = files.find((f) => f.filename === 'background.js')!.content;
+  const spJs = files.find((f) => f.filename === 'sidepanel.js')!.content;
+
+  // Verify both generated JS files have zero syntax errors
+  new vm.Script(bgJs, { filename: 'background.js' });
+  new vm.Script(spJs, { filename: 'sidepanel.js' });
+
+  assert.ok(bgJs.includes('web.whatsapp.com'));
+  assert.ok(bgJs.includes('enabled: false'));
+  assert.ok(spJs.includes('https://vagapilot.example.com'));
+  assert.ok(spJs.includes('handleTabContextChange'));
+  assert.ok(spJs.includes('vp_scan_cache_v2'));
+  assert.ok(spJs.includes('Responsibilities Alignment'));
+  assert.ok(spJs.includes('Missing Critical Must-Haves'));
+
+  const zip = createZipBytes(files);
+  assert.equal(zip[0], 0x50);
+  assert.equal(zip[1], 0x4b);
+  assert.equal(zip[2], 0x03);
+  assert.equal(zip[3], 0x04);
+});
+

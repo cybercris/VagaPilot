@@ -1,0 +1,185 @@
+{
+  "entities": {
+    "UserSettingsDoc": {
+      "title": "UserSettingsDoc",
+      "description": "Per-user VagaPilot career preferences, theme, and LGPD auto-redaction state.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "activeResumeId": { "type": "string", "maxLength": 128 },
+        "contractType": { "type": "string", "enum": ["CLT", "PJ", "Both", "International"] },
+        "salaryBrlMonthly": { "type": "string", "maxLength": 120 },
+        "salaryUsdYearly": { "type": "string", "maxLength": 120 },
+        "noticePeriod": { "type": "string", "maxLength": 120 },
+        "workAuthorization": { "type": "string", "maxLength": 240 },
+        "defaultLanguages": { "type": "string", "maxLength": 240 },
+        "lgpdAutoRedact": { "type": "boolean" },
+        "redactedCount": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "copilotSide": { "type": "string", "enum": ["right", "left"] },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "activeResumeId",
+        "contractType",
+        "salaryBrlMonthly",
+        "salaryUsdYearly",
+        "noticePeriod",
+        "workAuthorization",
+        "defaultLanguages",
+        "lgpdAutoRedact",
+        "redactedCount",
+        "theme",
+        "copilotSide",
+        "serverUpdatedAt"
+      ]
+    },
+    "ResumeDoc": {
+      "title": "ResumeDoc",
+      "description": "Structured candidate resume profile owned by a single authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 160 },
+        "language": { "type": "string", "maxLength": 40 },
+        "template": { "type": "string", "enum": ["simple", "modern", "technical"] },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "sourcePdfName": { "type": "string", "maxLength": 240 },
+        "basics": { "type": "object" },
+        "summary": { "type": "string", "maxLength": 6000 },
+        "experiences": { "type": "array", "maxItems": 40 },
+        "skills": { "type": "array", "maxItems": 120 },
+        "education": { "type": "array", "maxItems": 20 },
+        "languages": { "type": "array", "maxItems": 20 },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "label",
+        "language",
+        "template",
+        "updatedAt",
+        "basics",
+        "summary",
+        "experiences",
+        "skills",
+        "education",
+        "languages",
+        "serverUpdatedAt"
+      ]
+    },
+    "TrackedJobDoc": {
+      "title": "TrackedJobDoc",
+      "description": "Job application pipeline record saved by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "company": { "type": "string", "maxLength": 200 },
+        "location": { "type": "string", "maxLength": 200 },
+        "salary": { "type": "string", "maxLength": 160 },
+        "atsType": {
+          "type": "string",
+          "enum": ["Ashby", "Greenhouse", "Lever", "LinkedIn", "Workday", "Gupy", "Other"]
+        },
+        "language": { "type": "string", "enum": ["en", "pt-BR"] },
+        "url": { "type": "string", "maxLength": 2048 },
+        "description": { "type": "string", "maxLength": 35000 },
+        "stage": {
+          "type": "string",
+          "enum": ["Bookmarked", "Applied", "Interview", "Offer", "Closed"]
+        },
+        "closedSubStatus": { "type": "string", "enum": ["Rejected", "No response", "Withdrawn"] },
+        "matchScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "matchEvidence": { "type": "object" },
+        "resumeIdUsed": { "type": "string", "maxLength": 128 },
+        "resumeLabelUsed": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "appliedAt": { "type": "string", "maxLength": 64 },
+        "applyByDate": { "type": "string", "maxLength": 64 },
+        "followUpDate": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 12000 },
+        "simulatorKey": { "type": "string", "enum": ["ashby", "gupy"] },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "title",
+        "company",
+        "location",
+        "salary",
+        "atsType",
+        "language",
+        "description",
+        "stage",
+        "createdAt",
+        "notes",
+        "serverUpdatedAt"
+      ]
+    },
+    "InterviewReportDoc": {
+      "title": "InterviewReportDoc",
+      "description": "Completed mock interview evaluation report owned by a single user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "jobTitle": { "type": "string", "maxLength": 240 },
+        "company": { "type": "string", "maxLength": 200 },
+        "resumeLabel": { "type": "string", "maxLength": 160 },
+        "interviewType": {
+          "type": "string",
+          "enum": [
+            "Recruiter Screen",
+            "Technical / System Design",
+            "Behavioral — STAR Method",
+            "Hiring Manager"
+          ]
+        },
+        "language": { "type": "string", "enum": ["en", "pt-BR"] },
+        "overallScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "executiveSummary": { "type": "string", "maxLength": 4000 },
+        "questionReviews": { "type": "array", "maxItems": 10 },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "createdAt",
+        "jobTitle",
+        "company",
+        "resumeLabel",
+        "interviewType",
+        "language",
+        "overallScore",
+        "executiveSummary",
+        "questionReviews",
+        "serverUpdatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/settings": {
+      "schema": { "$ref": "#/entities/UserSettingsDoc" },
+      "description": "Private user settings and preferences document."
+    },
+    "/users/{userId}/resumes/{resumeId}": {
+      "schema": { "$ref": "#/entities/ResumeDoc" },
+      "description": "Private user structured resume profiles."
+    },
+    "/users/{userId}/trackedJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/TrackedJobDoc" },
+      "description": "Private user job tracker entries."
+    },
+    "/users/{userId}/interviewReports/{reportId}": {
+      "schema": { "$ref": "#/entities/InterviewReportDoc" },
+      "description": "Private user mock interview evaluation reports."
+    }
+  }
+}

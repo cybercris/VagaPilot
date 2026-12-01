@@ -1,0 +1,6 @@
+{
+  "name": "VagaPilot",
+  "description": "Privacy-first, local-first AI Career & Job Application Platform for international tech roles (Ashby, Greenhouse, Lever, LinkedIn, Workday) and the Brazilian market (Gupy, CLT/PJ, LGPD).",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
