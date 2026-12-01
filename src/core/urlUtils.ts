@@ -167,8 +167,23 @@ export function isJobApplicationUrl(rawUrl: string): boolean {
     return true;
   }
 
-  // Generic company career/job posting pages (e.g. company.com/careers/frontend-engineer)
-  if (/^\/(jobs|careers|vagas|openings|positions|apply)\/[^/]+/i.test(pathname)) {
+  // Embedded ATS job board query params on company sites (e.g. company.com/careers?...&gh_jid=4730866006)
+  if (
+    parsed.searchParams.has('gh_jid') ||
+    parsed.searchParams.has('ashby_jid') ||
+    parsed.searchParams.has('lever-source') ||
+    parsed.searchParams.has('job_id') ||
+    parsed.searchParams.has('jobId')
+  ) {
+    return true;
+  }
+
+  // Generic company career/job posting pages (e.g. company.com/careers/open-positions/jobs/...)
+  if (
+    /\/(jobs|careers|vagas|open-positions|openings|positions|opportunities|carreiras|trabalhe-conosco|apply)\/[^/]+/i.test(
+      pathname
+    )
+  ) {
     return true;
   }
 

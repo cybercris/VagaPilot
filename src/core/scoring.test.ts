@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeMatchScore } from './scoring';
+import { computeMatchScore, computeInstantLocalPreScan } from './scoring';
 import type { MatchEvidence } from './types';
 
 test('computes deterministic weighted match score with 2x critical requirements', () => {
@@ -122,4 +122,20 @@ test('supports tri-state responsibilities and surfaces missing critical must-hav
   assert.deepEqual(res.missingCriticalRequirements, ['Live published SaaS with payments']);
   assert.equal(res.verdict, 'Partial Fit — Tailor CV');
 });
+
+test('computeInstantLocalPreScan extracts matched and missing JD stack in 0ms', () => {
+  const pre = computeInstantLocalPreScan(
+    ['TypeScript', 'React', 'Node.js', 'AWS'],
+    'Senior Full-Stack Engineer experienced in PostgreSQL and Docker.',
+    'We need strong TypeScript, React, Node.js, PostgreSQL, Rust, and Kubernetes skills.'
+  );
+  assert.ok(pre.matchedSkills.includes('TypeScript'));
+  assert.ok(pre.matchedSkills.includes('React'));
+  assert.ok(pre.matchedSkills.includes('Node.js'));
+  assert.ok(pre.matchedSkills.includes('PostgreSQL'));
+  assert.ok(pre.missingSkills.includes('Rust'));
+  assert.ok(pre.missingSkills.includes('Kubernetes'));
+  assert.equal(pre.estimatedSkillsPercent, Math.round((4 / 6) * 100));
+});
+
 

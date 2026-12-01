@@ -90,3 +90,98 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
     verdictTone,
   };
 }
+
+export interface InstantPreScanResult {
+  matchedSkills: string[];
+  missingSkills: string[];
+  estimatedSkillsPercent: number;
+}
+
+const TECH_KEYWORD_CATALOG = [
+  'TypeScript',
+  'JavaScript',
+  'React',
+  'Next.js',
+  'Node.js',
+  'GraphQL',
+  'REST',
+  'PostgreSQL',
+  'MySQL',
+  'MongoDB',
+  'DynamoDB',
+  'Redis',
+  'AWS',
+  'Lambda',
+  'Docker',
+  'Kubernetes',
+  'CI/CD',
+  'GitHub Actions',
+  'Jest',
+  'Playwright',
+  'Cypress',
+  'Tailwind',
+  'NestJS',
+  'Express',
+  'Python',
+  'Go',
+  'Rust',
+  'Java',
+  'Kafka',
+  'RabbitMQ',
+  'Micro Frontends',
+  'Microservices',
+  'Terraform',
+  'TDD',
+  'SQL',
+];
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function textContainsSkill(haystack: string, skill: string): boolean {
+  const escaped = escapeRegExp(skill.toLowerCase());
+  const rx = new RegExp(`(^|[^a-z0-9+#.])${escaped}([^a-z0-9+#.]|$)`, 'i');
+  return rx.test(haystack);
+}
+
+/**
+ * 0ms deterministic pre-scan run locally before Gemini 4 Hydrogen finishes the deep audit.
+ * Gives immediate visual feedback of matched/missing tech stack without waiting on the LLM.
+ */
+export function computeInstantLocalPreScan(
+  resumeSkills: string[],
+  resumeTextBlob: string,
+  jobDescription: string
+): InstantPreScanResult {
+  const jd = (jobDescription || '').toLowerCase();
+  const cvBlob = `${resumeSkills.join(' ')} ${resumeTextBlob || ''}`.toLowerCase();
+
+  const candidatePool = Array.from(
+    new Set([...TECH_KEYWORD_CATALOG, ...resumeSkills.filter((s) => s.length >= 2 && s.length <= 28)])
+  );
+
+  const matchedSkills: string[] = [];
+  const missingSkills: string[] = [];
+
+  for (const skill of candidatePool) {
+    if (!textContainsSkill(jd, skill)) continue;
+    if (textContainsSkill(cvBlob, skill)) {
+      matchedSkills.push(skill);
+    } else {
+      missingSkills.push(skill);
+    }
+    if (matchedSkills.length + missingSkills.length >= 12) break;
+  }
+
+  const total = matchedSkills.length + missingSkills.length;
+  const estimatedSkillsPercent =
+    total > 0 ? Math.round((matchedSkills.length / total) * 100) : 0;
+
+  return {
+    matchedSkills,
+    missingSkills,
+    estimatedSkillsPercent,
+  };
+}
+

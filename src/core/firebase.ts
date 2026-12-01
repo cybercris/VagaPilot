@@ -29,10 +29,51 @@ import type {
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/drive.file',
+] as const;
+
+const configuredFirestoreDbId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-vagapilot-021d2bfc-890b-44e8-b819-f17c88d1cc6d';
+
+export const db = getFirestore(app, configuredFirestoreDbId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+for (const scope of WORKSPACE_SCOPES) {
+  googleProvider.addScope(scope);
+}
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Strict in-memory cache for Google Workspace OAuth access token (never persisted to storage)
+let cachedGmailAccessToken: string | null = null;
+const gmailTokenListeners = new Set<(token: string | null) => void>();
+
+function setCachedGmailToken(token: string | null): void {
+  cachedGmailAccessToken = token;
+  for (const listener of gmailTokenListeners) {
+    listener(token);
+  }
+}
+
+export function getGmailAccessToken(): string | null {
+  return cachedGmailAccessToken;
+}
+
+export function subscribeGmailAccessToken(
+  listener: (token: string | null) => void
+): () => void {
+  gmailTokenListeners.add(listener);
+  listener(cachedGmailAccessToken);
+  return () => {
+    gmailTokenListeners.delete(listener);
+  };
+}
+
+export function clearGmailAccessToken(): void {
+  setCachedGmailToken(null);
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -125,15 +166,40 @@ function normalizeOptionalUrl(url: string | undefined): string | undefined {
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    setCachedGmailToken(credential.accessToken);
+  }
   return result.user;
 }
 
+export async function connectGmailAccess(): Promise<{ user: User; accessToken: string }> {
+  const gmailProvider = new GoogleAuthProvider();
+  for (const scope of WORKSPACE_SCOPES) {
+    gmailProvider.addScope(scope);
+  }
+  gmailProvider.setCustomParameters({ prompt: 'consent select_account' });
+  const result = await signInWithPopup(auth, gmailProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Could not obtain Gmail permission token. Please try signing in again.');
+  }
+  setCachedGmailToken(credential.accessToken);
+  return { user: result.user, accessToken: credential.accessToken };
+}
+
 export async function signOutUser(): Promise<void> {
+  setCachedGmailToken(null);
   await signOut(auth);
 }
 
 export function subscribeToAuth(callback: (user: User | null) => void): Unsubscribe {
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(auth, (nextUser) => {
+    if (!nextUser) {
+      setCachedGmailToken(null);
+    }
+    callback(nextUser);
+  });
 }
 
 function buildResumeDocPayload(uid: string, resume: ResumeProfile) {

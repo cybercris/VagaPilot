@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Briefcase,
+  ClipboardCheck,
   Cloud,
   Compass,
   FileText,
@@ -8,6 +9,7 @@ import {
   Globe,
   LogIn,
   LogOut,
+  Mail,
   Mic,
   Moon,
   PanelRight,
@@ -17,13 +19,16 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { ResumeProfile } from '../core/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type WorkspaceTab =
   | 'copilot'
   | 'explore'
+  | 'email-apply'
   | 'resume'
   | 'tracker'
   | 'interview'
+  | 'qa'
   | 'settings';
 
 interface TopNavProps {
@@ -51,9 +56,11 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'copilot', label: 'Copilot', icon: Compass },
   { id: 'explore', label: 'Explore Jobs', icon: Globe },
+  { id: 'email-apply', label: 'Email Apply', icon: Mail },
   { id: 'resume', label: 'Resume Studio', icon: FileText },
   { id: 'tracker', label: 'Job Tracker', icon: FolderKanban },
   { id: 'interview', label: 'Mock Interview', icon: Mic },
+  { id: 'qa', label: 'QA & Drive', icon: ClipboardCheck },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -91,8 +98,8 @@ export function TopNav({
           </span>
         </button>
 
-        {/* Zone 2: Main Workspace Navigation */}
-        <nav aria-label="Main workspaces" className="flex items-center gap-1 shrink-0">
+        {/* Zone 2: Main Workspace Navigation (hidden on small mobile; bottom bar handles mobile nav) */}
+        <nav aria-label="Main workspaces" className="hidden md:flex items-center gap-1 shrink-0">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -130,7 +137,7 @@ export function TopNav({
               id="active-resume-select"
               value={activeResumeId}
               onChange={(e) => onSelectResume(e.target.value)}
-              className="h-8 max-w-[175px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="h-8 max-w-[110px] sm:max-w-[175px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               {resumes.map((cv) => (
                 <option key={cv.id} value={cv.id}>
@@ -140,12 +147,14 @@ export function TopNav({
             </select>
           </div>
 
+          <PWAInstallButton />
+
           <button
             type="button"
             onClick={onLoadSampleCv}
             title="Load Sample Senior Full-Stack CV"
             aria-label="Load Sample Senior Full-Stack CV"
-            className="h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="hidden sm:flex h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>Sample CV</span>
@@ -187,10 +196,11 @@ export function TopNav({
               onClick={onSignInGoogle}
               disabled={authBusy}
               title="Sign in with Google to sync CVs and tracked jobs across devices"
-              className="h-8 px-2.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-800 dark:text-zinc-100 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              className="h-8 px-2 sm:px-2.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-800 dark:text-zinc-100 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
               <LogIn className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span>{authBusy ? 'Signing in...' : 'Google Sign-In'}</span>
+              <span className="hidden sm:inline">{authBusy ? 'Signing in...' : 'Google Sign-In'}</span>
+              <span className="sm:hidden">{authBusy ? '...' : 'Sign In'}</span>
             </button>
           )}
 

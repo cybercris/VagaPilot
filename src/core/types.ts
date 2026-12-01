@@ -126,6 +126,8 @@ export interface MatchEvidence {
   summaryAdvice: string;
   cached?: boolean;
   elapsedMs?: number;
+  modelUsed?: string;
+  tier?: 'fast' | 'deep';
 }
 
 export type FitVerdict =
@@ -324,4 +326,40 @@ export interface ExploreJobsResult {
   sources: GroundingSource[];
   searchNote: string;
 }
+
+export type LinkedInApplicationChannel = 'email' | 'form_link' | 'both' | 'unknown';
+
+export interface LinkedInEmailApplicationDraft {
+  sourceUrl?: string;
+  rawPostText: string;
+  applicationChannel: LinkedInApplicationChannel;
+  recruiterEmail: string;
+  recruiterName: string;
+  applicationUrl: string;
+  jobTitle: string;
+  company: string;
+  location: string;
+  salaryMentioned: string;
+  language: JobLanguage;
+  asksForSalaryExpectation: boolean;
+  requestedSubjectFormat: string;
+  emailSubject: string;
+  emailBody: string;
+  extractedJobDescription: string;
+  yearsOfExperienceUsed: string;
+}
+
+export interface HonestTailorChangeItem {
+  section: string;
+  whatChanged: string;
+  truthfulnessBasis: string;
+}
+
+export interface HonestTailoredResumeResult {
+  tailoredResume: ResumeProfile;
+  changesLog: HonestTailorChangeItem[];
+  untouchedGaps: string[];
+  matchSummary: string;
+}
+
 

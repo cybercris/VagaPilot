@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Compass,
+  FileText,
+  FolderKanban,
+  Globe,
+  Mail,
+  X,
+} from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AutofillMapping,
@@ -36,11 +45,14 @@ import {
 import { fetchJobFromUrl, type GeminiClientOptions } from './core/geminiService';
 import { validatePublicJobUrl } from './core/urlUtils';
 import {
+  clearGmailAccessToken,
+  connectGmailAccess,
   deleteCloudResume,
   deleteCloudTrackedJobs,
   saveCloudSettings,
   signInWithGoogle,
   signOutUser,
+  subscribeGmailAccessToken,
   subscribeToAuth,
   subscribeUserInterviewReports,
   subscribeUserResumes,
@@ -55,6 +67,9 @@ import { TopNav, type WorkspaceTab } from './components/TopNav';
 import { CopilotWorkspace, type CopilotWorkspaceMode } from './components/CopilotWorkspace';
 import { CopilotDrawer } from './components/CopilotDrawer';
 import { ExploreJobs } from './components/ExploreJobs';
+import { LinkedInEmailApply } from './components/LinkedInEmailApply';
+import { QaDriveReport } from './components/QaDriveReport';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { ResumeStudio, type ResumeStudioTab } from './components/ResumeStudio';
 import { ResumePreview } from './components/ResumePreview';
 import { JobTracker } from './components/JobTracker';
@@ -80,10 +95,12 @@ const INITIAL_PASTED_JOB: JobPosting = {
 };
 
 export default function App() {
-  // Firebase Auth state
+  // Firebase Auth & in-memory Gmail OAuth state
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [gmailAccessToken, setGmailAccessToken] = useState<string | null>(null);
+  const [gmailConnecting, setGmailConnecting] = useState<boolean>(false);
   const seededCloudForUidRef = useRef<string | null>(null);
 
   // Persisted core domain state (local-first with optional Firestore sync)
@@ -123,12 +140,16 @@ export default function App() {
     settings,
   };
 
-  // Navigation & UI state
+  // Navigation & UI state (collapse side drawer by default on mobile viewports)
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('copilot');
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [resumeSubTab, setResumeSubTab] = useState<ResumeStudioTab>('editor');
   const [tailorMissingKeywords, setTailorMissingKeywords] = useState<string[]>([]);
   const [exploreSeedQuery, setExploreSeedQuery] = useState<string | undefined>(undefined);
+  const [sharedLinkedInUrl, setSharedLinkedInUrl] = useState<string | undefined>(undefined);
+  const [sharedLinkedInText, setSharedLinkedInText] = useState<string | undefined>(undefined);
 
   // Module 1 state (ATS Simulator vs Live Paste)
   const [workspaceMode, setWorkspaceMode] = useState<CopilotWorkspaceMode>('simulator');
@@ -207,13 +228,19 @@ export default function App() {
     }
   }, [settings.theme]);
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth & in-memory Gmail token state
   useEffect(() => {
-    const unsub = subscribeToAuth((nextUser) => {
+    const unsubAuth = subscribeToAuth((nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
     });
-    return () => unsub();
+    const unsubGmail = subscribeGmailAccessToken((nextToken) => {
+      setGmailAccessToken(nextToken);
+    });
+    return () => {
+      unsubAuth();
+      unsubGmail();
+    };
   }, []);
 
   // Attach Firestore real-time listeners ONLY when auth is ready and user is signed in
@@ -300,18 +327,40 @@ export default function App() {
     [settings.lgpdAutoRedact, user]
   );
 
-  // Support Chrome Side Panel deep link: /?sidepanel=1&jobUrl=https://...
+  // Support Chrome Side Panel deep link (?jobUrl=...) AND Android PWA Web Share Target (?shared=1&shareUrl=...&shareText=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const incomingUrl = params.get('jobUrl');
+    const isShared = params.get('shared') === '1';
+    const shareTitle = params.get('shareTitle') || '';
+    const shareText = params.get('shareText') || '';
+    const shareUrlParam = params.get('shareUrl') || '';
+    const extractedUrlMatch = (shareUrlParam || shareText).match(/https?:\/\/[^\s"'<>]+/i);
+    const incomingUrl = params.get('jobUrl') || shareUrlParam || extractedUrlMatch?.[0] || '';
+
+    if (isShared) {
+      const looksLikeLinkedInPost =
+        /linkedin\.com\/(feed\/update|posts)/i.test(incomingUrl) ||
+        /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(shareText) ||
+        (shareText.trim().length > 100 && !incomingUrl);
+
+      if (looksLikeLinkedInPost) {
+        setSharedLinkedInUrl(incomingUrl || undefined);
+        setSharedLinkedInText([shareTitle, shareText].filter(Boolean).join('\n\n') || undefined);
+        setActiveTab('email-apply');
+        setDrawerOpen(false);
+        showToast('Opened shared LinkedIn post in Email Apply — ready to extract & tailor CV.');
+        return;
+      }
+    }
+
     if (!incomingUrl) return;
     const check = validatePublicJobUrl(incomingUrl);
     if (!check.ok) return;
 
     setActiveTab('copilot');
     setWorkspaceMode('paste');
-    setDrawerOpen(true);
-    showToast(`Loading job from tab URL: ${check.url}`);
+    setDrawerOpen(window.innerWidth >= 1024);
+    showToast(`Loading job from URL: ${check.url}`);
 
     void fetchJobFromUrl(check.url, { lgpdAutoRedact: settings.lgpdAutoRedact })
       .then((fetched) => {
@@ -357,6 +406,25 @@ export default function App() {
       setAuthBusy(false);
     }
   };
+
+  const handleConnectGmail = useCallback(async (): Promise<string | null> => {
+    setGmailConnecting(true);
+    try {
+      const { user: signedInUser, accessToken } = await connectGmailAccess();
+      showToast(
+        `Gmail connected for ${signedInUser.email || 'your Google account'}. Ready to send applications.`
+      );
+      return accessToken;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to connect Gmail.';
+      if (!msg.includes('popup-closed-by-user')) {
+        showToast(msg);
+      }
+      return null;
+    } finally {
+      setGmailConnecting(false);
+    }
+  }, [showToast]);
 
   const handleSignOut = async () => {
     setAuthBusy(true);
@@ -743,6 +811,57 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'email-apply' && (
+            <LinkedInEmailApply
+              activeResume={activeResume}
+              settings={settings}
+              geminiOptions={geminiOptions}
+              user={user}
+              gmailAccessToken={gmailAccessToken}
+              gmailConnecting={gmailConnecting}
+              initialPostUrl={sharedLinkedInUrl}
+              initialPostText={sharedLinkedInText}
+              onConnectGmail={handleConnectGmail}
+              onClearGmailToken={clearGmailAccessToken}
+              onSaveTailoredResume={(tailoredCv) => {
+                setResumes((prev) => [tailoredCv, ...prev]);
+                handleSelectResume(tailoredCv.id);
+                if (user) {
+                  void upsertCloudResume(user.uid, tailoredCv).catch(() => undefined);
+                }
+                showToast(`Saved honestly tailored CV: ${tailoredCv.label}`);
+              }}
+              onOpenFormInCopilot={handleOpenExploredJobInCopilot}
+              onRecordSentApplication={(app) => {
+                const nowIso = new Date().toISOString();
+                const created: TrackedJob = {
+                  id: `track-email-${Date.now()}`,
+                  title: app.jobTitle,
+                  company: app.company,
+                  location: app.location,
+                  salary: app.salary,
+                  atsType: 'LinkedIn',
+                  language: app.language,
+                  url: app.postUrl,
+                  description: app.description,
+                  stage: 'Applied',
+                  resumeIdUsed: activeResume.id,
+                  resumeLabelUsed: app.usedTailoredCv
+                    ? `${activeResume.label} (Honestly Tailored)`
+                    : activeResume.label,
+                  createdAt: nowIso,
+                  appliedAt: nowIso,
+                  notes: `Applied via Gmail to ${app.recruiterEmail}\nSubject: ${app.emailSubject}\nGmail Message ID: ${app.gmailMessageId}`,
+                };
+                setTrackedJobs((prev) => [created, ...prev]);
+                if (user) {
+                  void upsertCloudTrackedJob(user.uid, created).catch(() => undefined);
+                }
+                showToast(`Email sent to ${app.recruiterEmail} & logged as Applied in Job Tracker.`);
+              }}
+            />
+          )}
+
           {activeTab === 'resume' && (
             <ResumeStudio
               resumes={resumes}
@@ -832,6 +951,16 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'qa' && (
+            <QaDriveReport
+              user={user}
+              workspaceToken={gmailAccessToken}
+              workspaceConnecting={gmailConnecting}
+              onConnectWorkspace={handleConnectGmail}
+              onClearWorkspaceToken={clearGmailAccessToken}
+            />
+          )}
+
           {activeTab === 'settings' && (
             <SettingsLgpd
               settings={settings}
@@ -846,11 +975,55 @@ export default function App() {
         {settings.copilotSide === 'right' && copilotDrawerNode}
       </div>
 
+      {/* Mobile / Android Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm grid grid-cols-6"
+      >
+        {(
+          [
+            { id: 'copilot', label: 'Copilot', icon: Compass },
+            { id: 'explore', label: 'Explore', icon: Globe },
+            { id: 'email-apply', label: 'Email', icon: Mail },
+            { id: 'qa', label: 'QA/Drive', icon: ClipboardCheck },
+            { id: 'resume', label: 'CVs', icon: FileText },
+            { id: 'tracker', label: 'Tracker', icon: FolderKanban },
+          ] as Array<{
+            id: WorkspaceTab;
+            label: string;
+            icon: React.ComponentType<{ className?: string }>;
+          }>
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(item.id);
+                setDrawerOpen(false);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                active
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-zinc-500 dark:text-zinc-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <OfflineIndicator />
+
       {/* Toast Notification */}
       {toast && (
         <div
           role="status"
-          className="no-print fixed bottom-5 left-5 z-50 max-w-md px-4 py-2.5 rounded-lg border border-emerald-500/40 bg-zinc-900 text-zinc-100 shadow-lg flex items-center gap-2.5 text-xs"
+          className="no-print fixed bottom-16 md:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-50 max-w-md px-4 py-2.5 rounded-lg border border-emerald-500/40 bg-zinc-900 text-zinc-100 shadow-lg flex items-center gap-2.5 text-xs"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="leading-snug">{toast}</span>
