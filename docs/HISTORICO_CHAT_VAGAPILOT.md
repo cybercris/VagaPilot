@@ -1,0 +1,102 @@
+# Histórico Cronológico do Chat & Changelog Versionado — VagaPilot
+
+> **Propósito:** Servir como linha do tempo oficial do projeto e ponto de continuidade exato para a migração do **Google AI Studio** para o **Google Antigravity (ambiente local)**.  
+> **Nota sobre Git:** O container efêmero do Google AI Studio não expõe repositório `.git` (`fatal: not a git repository`). Por isso, cada ciclo relevante de prompts foi mapeado para uma **versão semântica oficial do VagaPilot (`v1.0` → `v2.3`)**. Ao importar o projeto no Antigravity local, inicialize o Git (`git init && git commit -m "chore: baseline VagaPilot v2.3 from AI Studio"`) e passe a vincular cada nova versão ao respectivo commit SHA.
+
+---
+
+## Linha do Tempo por Versão (Changelog × Prompts)
+
+### `v1.0` — Fundação do VagaPilot (Core Web App, Scoring Determinístico & Firebase)
+- **Intenção / Prompts iniciais:** Construir uma plataforma completa e *privacy-first* de apoio a candidaturas tech (mercado internacional EN + Brasil PT-BR/LGPD) com persistência em nuvem segura.
+- **Estado entregue:**
+  - Frontend React 19 + Vite + Tailwind CSS + Express BFF (`server.ts` na porta `3000`).
+  - **Copilot Workspace (`CopilotWorkspace.tsx` + `CopilotDrawer.tsx`):** simuladores Ashby International (EN), Gupy Brazil (PT-BR) e modo Live Job Paste.
+  - **Motor Determinístico (`src/core/scoring.ts`):** cálculo fixo `35% Skills + 45% Requirements (críticos 2x) + 20% Responsibilities` a partir de evidências JSON do Gemini.
+  - **Módulos principais:** `ResumeStudio.tsx` (Multi-CV + Raw ATS Parser + PDF), `JobTracker.tsx` (Kanban + Tabela), `MockInterview.tsx`, `SettingsLgpd.tsx` (redação automática de CPF/RG via `piiSanitizer.ts`).
+  - **Firebase Auth + Firestore:** regras de segurança (`firestore.rules` + `firebase-blueprint.json`) com *default-deny*, `email_verified` e isolamento estrito por `ownerUid`.
+
+---
+
+### `v1.5` — Extensão Chrome MV3, Fix de Sessão + Fundação de Skills, MCP e Playwright QA
+- **Prompt-chave:**
+  - Bug relatado: *"activate session is being shown when i click 'analyze fit' and leads to `ais-dev-*.run.app`."*
+  - Evolução solicitada: começar a construir **Skills, MCP e um agente Playwright** para testar todas as funcionalidades, tirar prints e auto-validar antes de concluir cada prompt.
+- **Estado entregue:**
+  - Extensão Chrome Manifest V3 Side Panel nativa (zero `<iframe>`) em `src/core/chromeExtensionBuilder.ts` com **transporte dual-path** (CORS direto para `chrome-extension://` + *Same-Origin Tab Relay* via `chrome.scripting.executeScript` para contornar cookies `SameSite=Lax` do proxy do AI Studio).
+  - Criação da base de automação:
+    - `mcp/vagapilot-mcp-server.ts` + `mcp/mcp-config.example.json`
+    - `.agent/skills/vagapilot-qa-agent/SKILL.md`
+    - `.agent/skills/chrome-extension-sync/SKILL.md`
+    - `.agent/workflows/post-prompt-qa.md`
+    - `scripts/qa-agent.mjs`
+
+---
+
+### `v2.0` — Comportamento Owl Apply (Detecção de Vagas, Cache Isolado & Abertura Confiável)
+- **Prompts-chave:**
+  - Side panel não deve abrir em sites fora de contexto (ex.: WhatsApp); deve abrir automaticamente em vagas reais (ex.: `jobs.ashbyhq.com/3y-health/...`).
+  - Ao navegar entre vagas diferentes (ex.: `3y-health` → `infisical`), o estado antigo permanecia carregado; necessidade de salvar vagas já analisadas para não recalcular sempre.
+  - Bug subsequente relatado: extensão parou de abrir (nem automático nem manual) em páginas com Greenhouse embutido como `https://www.assuresoft.com/careers/open-positions/jobs/e_board/4730866006?gh_jid=4730866006`.
+- **Estado entregue:**
+  - `isJobApplicationUrl()` e `normalizeJobUrl()` em `src/core/urlUtils.ts` (e espelhados na extensão): reconhece Ashby, Greenhouse, Lever, Workday, Gupy, LinkedIn Jobs, `/careers/`, `/jobs/` e query `?gh_jid=`, bloqueando WhatsApp/sites genéricos sem nunca quebrar a abertura manual no ícone.
+  - Cache por chave normalizada (`normUrl::resumeId`) compartilhando Overview/Application da mesma vaga e isolando completamente vagas distintas.
+
+---
+
+### `v2.1` — LinkedIn Post → Email Apply + Honest CV Tailor + Integração Gmail OAuth
+- **Prompts-chave:**
+  - Suportar posts de vagas do LinkedIn em 2 modos: (1) enviar o link do post (`urn:li:activity:...`) ou (2) colar o texto do post para extrair o e-mail do recrutador, montar assunto/contexto exato e enviar pelo **Gmail** do usuário com o CV anexado.
+  - Adaptar o CV automaticamente para a vaga de forma **honesta** (sem inventar experiências distantes da realidade).
+  - Aprovação OAuth do escopo `https://www.googleapis.com/auth/gmail.send`.
+- **Estado entregue:**
+  - Workspace **`LinkedInEmailApply.tsx`** + serviço **`src/core/gmailService.ts`** (montagem MIME `multipart/mixed` com anexo PDF Base64, proteção CRLF, RFC 2047 UTF-8 para acentos PT-BR e modal de confirmação explícita antes do envio).
+  - Endpoints `/api/ai/linkedin-email-draft` e `/api/ai/tailor-resume-honest` (modo *truth-locked* com log de alterações e lista de `untouchedGaps`).
+  - Testes unitários de MIME/segurança em `src/core/gmailService.test.ts`.
+
+---
+
+### `v2.2` — Android Mobile PWA + Cenários Reais de Teste + Integração Google Drive OAuth
+- **Prompts-chave:**
+  - Testar todas as features em ambiente real aplicando para pelo menos 3 vagas (LinkedIn, Hiring.cafe + apply, Match Score), salvar prints/documentos no **Google Drive**, e viabilizar o uso do VagaPilot no **celular Android**.
+  - Aprovação OAuth do escopo `https://www.googleapis.com/auth/drive.file`.
+  - Diagnóstico do alerta manual `[vite] Error: WebSocket closed without opened` (comportamento esperado do sandbox com `DISABLE_HMR=true`).
+- **Estado entregue:**
+  - **PWA Android completo:** `vite-plugin-pwa`, `manifest.webmanifest`, `PWAInstallButton.tsx`, barra de navegação inferior mobile (`390×844` sem overflow) e **Web Share Target (`/?shared=1`)** para compartilhar posts do app LinkedIn direto para o VagaPilot.
+  - **Google Drive Export (`src/core/googleDriveService.ts` + `src/components/QaDriveReport.tsx`):** upload autenticado client-side de relatório de QA + prints em pasta com timestamp no Drive.
+
+---
+
+### `v2.3` — QA Pré-Release na AssureSoft Real, Pipeline Velocidade × Precisão, Multi-Sessão, Cover Note Humana & Exportação para Antigravity *(Versão Atual)*
+- **Prompts-chave:**
+  - Criar camada de verificação pré-release com Playwright testando todas as abas + vaga real da AssureSoft (`?gh_jid=4730866006`), salvando `.md` + prints exportáveis ao Drive, com **total transparência sobre limitações do AI Studio**.
+  - Resolver lentidão da análise separando tarefas leves (**Flash**) vs complexas (**Hydrogen**) sem travar o loading.
+  - Corrigir troca de abas / multi-sessão bugada na extensão.
+  - Tornar a Cover Letter curta e humana (sem cara de IA).
+  - Corrigir *"Fill Application for Me"* para preencher `<select>`, `<input type="file">` (e dropzones customizados) e **`Country (Residence)`**.
+  - Preparar documentação completa para migração ao **Google Antigravity**: SDD vivo com diagramas dev, histórico/changelog versionado, `README.md`, skill bilíngue (*pensar em inglês, responder em PT-BR*) e bootstrap `/init` para LLMs.
+- **Estado entregue & verificado:**
+  - **Inspeção real do DOM AssureSoft (Greenhouse/Drupal) + Autofill Completo:** preenchimento validado ao vivo de `First Name`, `Last Name`, `Email`, `Phone`, `Country (Residence)="Brazil"`, `<select>` de inglês (`C1` / `19952180006`), salário Monthly USD (`$12,100 USD/month`), BRL (`R$/mês` sem conflito com `$`), geração de PDF real injetado via `DataTransfer` em `#edit-resume-upload`, e proteção contra o honeypot `#edit-url` (*"Leave this field blank"*).
+  - **Benchmark ao vivo & Pipeline Progressivo em 3 Camadas:**
+    - Medição real: `gemini-4-hydrogen` (`ThinkingLevel.LOW` mínimo) levou **46,9s–96,7s** vs `gemini-3.1-flash-lite` (`ThinkingLevel.LOW`) em **~5s–14s**.
+    - Solução: **0ms Pre-Scan local** (`computeInstantLocalPreScan`) → **~5–14s Fast Reasoning** (`flash-lite` `LOW`) → botão 1-clique **`Deep Audit (Hydrogen)`** (`gemini-4-hydrogen` salvo em cache SHA-256 24h).
+  - **Multi-Sessão na Extensão (`chromeExtensionBuilder.ts`):** sessões isoladas por `normUrl`, scans em segundo plano (`inFlightMatches`) sem bloquear novas abas, debounce de `180ms`.
+  - **Cover Note Curta e Autêntica:** 95–135 palavras, 2 parágrafos diretos, zero clichês (validado no QA: 128 palavras em PT-BR, 0 clichês).
+  - **QA Suite Expandida (`scripts/qa-agent.mjs`):** **15/15 checks passaram**, **0 erros de console**, **10 screenshots** + `public/qa-reports/latest/qa-report.md` + botão **Download `.md`** e upload completo (Doc + `.md` + PNGs) no Drive.
+  - **Pacote de Handoff para Google Antigravity:**
+    - `README.md` na raiz do projeto
+    - `docs/SDD_VAGAPILOT.md` (SDD vivo com diagramas Mermaid dev e ADRs)
+    - `docs/INIT_LLM_CONTEXT.md` + `.agent/workflows/init.md` (comando `/init`)
+    - `.agent/skills/bilingual-engineering-mindset/SKILL.md`
+    - `.agent/skills/sdd-living-docs/SKILL.md`
+    - `.agent/skills/vagapilot-antigravity-handoff/SKILL.md`
+
+---
+
+## O Que Fazer Agora no Google Antigravity (Onde Paramos)
+
+1. **Inicializar Git local:** `git init && git add . && git commit -m "chore: import VagaPilot v2.3 from AI Studio"` (a partir daqui, vincule cada nova feature/versão `v2.4+` ao hash do commit neste arquivo).
+2. **Rodar `/init` no Antigravity:** o workflow `.agent/workflows/init.md` carregará automaticamente toda a arquitetura, ADRs, histórico e skills.
+3. **Executar os 2 cenários que o AI Studio não conseguia simular nativamente:**
+   - **Teste E2E real da Extensão Chrome (Side Panel real):** rodar Playwright com `chromium.launchPersistentContext(..., { args: ['--load-extension=./vagapilot-extension'] })` em modo headed local para testar a UI real do `chrome.sidePanel` trocando entre abas (Ashby `3y-health` → `infisical` → AssureSoft) e validar o preenchimento ao vivo pela extensão.
+   - **Sincronização/Upload automatizado no Google Drive local (opcional):** se desejar automação headless local com credencial OAuth pessoal de desktop/CLI ou continuar usando o botão 1-clique na aba **QA & Drive**.

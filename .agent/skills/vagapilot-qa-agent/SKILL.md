@@ -1,6 +1,6 @@
 ---
 name: vagapilot-qa-agent
-description: Automated post-prompt QA & visual self-healing agent for VagaPilot. Runs TypeScript lint, unit tests, production build, and headless Playwright end-to-end verification across all modules, inspects screenshots for visual/UX regressions, fixes defects automatically, and re-verifies before ending any task.
+description: Automated post-prompt QA & visual self-healing agent for VagaPilot. Runs TypeScript lint, unit tests, production build, and Playwright end-to-end verification across all modules + live AssureSoft Greenhouse DOM, generates qa-report.md & 10 screenshots in public/qa-reports/latest/, inspects screenshots for visual/UX regressions, fixes defects automatically, and re-verifies before ending any task.
 ---
 
 # VagaPilot Post-Prompt QA & Self-Healing Agent
@@ -19,31 +19,34 @@ npx eslint firestore.rules
 Fix any compilation, type, or unit test failures before starting browser QA.
 
 ## Step 2: Automated Playwright End-to-End & Screenshot QA
-Ensure the dev server is running (`npm run dev` on port `3000`), then execute:
+Ensure the local VagaPilot server is running (`npm run dev` on port `3000`), then execute:
 ```bash
 npm run qa
 ```
 (Or invoke the `vagapilot_run_qa_suite` MCP tool if the `vagapilot-qa` MCP server is connected.)
 
-This script automatically verifies:
-1. `/api/health`, SSRF blocking (`127.0.0.1` -> HTTP `400`), and Chrome Extension CORS preflight (`OPTIONS` -> `204`).
-2. Zero console errors, zero uncaught page errors, zero horizontal overflow at `1440x900`.
-3. Interactive ATS Simulator (Ashby EN + Gupy PT-BR heuristic autofill with green highlights, never auto-submitting).
-4. Live Job Paste Mode (`Fetch from URL`), Explore Jobs (Hiring.cafe URL + Chrome Side Panel v2.1 ZIP), Resume Studio (Multi-CV Gallery + Raw ATS preview), Job Tracker (Kanban + Table), Mock Interview, and Settings/LGPD (dark & light theme).
+This script automatically verifies (15 checks):
+1. `/api/health` (dual-tier `gemini-4-hydrogen` + `gemini-3.1-flash-lite`), SSRF blocking (`127.0.0.1` + cloud metadata -> HTTP `400`), Chrome Extension CORS preflight (`OPTIONS` -> `204`), and Android PWA `/manifest.webmanifest` (`share_target: "/?shared=1"`).
+2. **Scenario 0 (Live External AssureSoft Greenhouse DOM):** `Country (Residence)="Brazil"`, English `<select>` CEFR `C1`, Monthly USD salary, real PDF attached to `<input type="file">` (`files.length === 1`), and spam honeypot `#edit-url` untouched.
+3. **Scenario 1 (LinkedIn Email Apply + Honest CV Tailor):** Recruiter email extraction, natural subject/body, truth-locked PDF CV generation (gated behind Gmail confirmation modal).
+4. **Scenario 2 (Hiring.cafe + Explore Jobs + Ashby EN Apply):** Live AI job discovery + 1-click autofill & submit to Job Tracker.
+5. **Scenario 3 (Match Score + Short Human Cover Note + Gupy PT-BR Apply):** Fast reasoning match score + short cliché-free cover note (`<= 165` words) + Gupy PT-BR autofill & submit.
+6. **Core Workspaces & Android Mobile:** Resume Studio + Raw ATS Parser, Job Tracker Kanban/Table, Mock Interview, QA & Drive tab, Settings & LGPD + theme toggle, and Android `390×844` Web Share Target with zero overflow.
 
-## Step 3: Visual Screenshot Auto-Validation
-Open and inspect `qa-artifacts/report.json` AND inspect every generated PNG inside `qa-artifacts/`:
-- `01-copilot-ashby.png`
-- `02-autofill-gupy.png`
-- `03-explore-extension.png`
-- `04-resume-studio.png`
-- `05-job-tracker.png`
-- `06-mock-interview.png`
-- `07-settings-lgpd.png`
-- `08-light-mode.png`
+## Step 3: Visual Screenshot & Markdown Report Auto-Validation
+Inspect `public/qa-reports/latest/report.json`, `public/qa-reports/latest/qa-report.md`, and the key PNG screenshots in `public/qa-reports/latest/`:
+- `00-real-assuresoft-greenhouse-autofill.png`
+- `01-scenario1-linkedin-email-apply.png`
+- `02-scenario2-hiringcafe-explore.png`
+- `03-scenario2-ashby-applied.png`
+- `04-scenario3-match-score.png`
+- `05-scenario3-human-cover-note.png`
+- `06-scenario3-gupy-applied.png`
+- `07-resume-studio.png`
+- `08-job-tracker-applied.png`
+- `09-android-mobile-share.png`
 
-Check visually for:
-- Clipped or wrapping nav buttons, overlapping modals/tooltips, unreadable contrast in dark or light mode, broken layouts, or dead buttons.
+Check visually for clipped or wrapping controls, overlapping modals/tooltips, unreadable contrast in dark or light mode, horizontal overflow, or broken states.
 
 ## Step 4: Self-Heal Loop (Max 2 Cycles)
 If ANY assertion in `report.json` fails OR any visual defect is spotted in the screenshots:
