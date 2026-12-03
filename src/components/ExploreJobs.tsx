@@ -36,10 +36,13 @@ import {
   validatePublicJobUrl,
 } from '../core/urlUtils';
 
+import { getUiCopy, type AppLocale } from '../core/i18n';
+
 interface ExploreJobsProps {
   resumes: ResumeProfile[];
   activeResume: ResumeProfile;
   settings: UserSettings;
+  locale?: AppLocale;
   initialQuery?: string;
   geminiOptions: GeminiClientOptions;
   onOpenJobInCopilot: (job: JobPosting) => void;
@@ -50,11 +53,14 @@ export function ExploreJobs({
   resumes,
   activeResume,
   settings,
+  locale = 'pt-BR',
   initialQuery,
   geminiOptions,
   onOpenJobInCopilot,
   onSaveLeadToTracker,
 }: ExploreJobsProps) {
+  const copy = getUiCopy(locale);
+  const isPt = locale === 'pt-BR';
   const suggestedQuery = useMemo(
     () => suggestSearchQueryFromResume(activeResume),
     [activeResume]
@@ -63,6 +69,13 @@ export function ExploreJobs({
   const [query, setQuery] = useState(initialQuery || suggestedQuery);
   const [market, setMarket] = useState<'Both' | 'International' | 'Brazil'>('Both');
   const [workMode, setWorkMode] = useState<'Remote' | 'Hybrid' | 'Any'>('Remote');
+
+  // Sync suggested query automatically when user uploads or switches their active CV
+  useEffect(() => {
+    if (!initialQuery && suggestedQuery) {
+      setQuery(suggestedQuery);
+    }
+  }, [activeResume.id, suggestedQuery, initialQuery]);
 
   // AI Explore state
   const [searching, setSearching] = useState(false);
@@ -173,12 +186,12 @@ export function ExploreJobs({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-sidepanel-v2.2.1.zip';
+    a.download = 'vagapilot-sidepanel-v2.4.0.zip';
     a.click();
     URL.revokeObjectURL(url);
-    setDownloadedFile('vagapilot-sidepanel-v2.2.1.zip');
+    setDownloadedFile('vagapilot-sidepanel-v2.4.0.zip');
     window.setTimeout(() => {
-      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.2.1.zip' ? null : curr));
+      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.4.0.zip' ? null : curr));
     }, 2400);
   };
 
@@ -189,10 +202,26 @@ export function ExploreJobs({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-              Explore Jobs & Test Real URLs
+              {copy.explore.title}
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-              Discover live roles matched to <span className="font-medium text-zinc-700 dark:text-zinc-200">{activeResume.label}</span>, launch Hiring.cafe, or paste any real apply link (Breezy, Ashby, Greenhouse, Lever, Gupy) to score instantly.
+              {isPt ? (
+                <>
+                  Encontre vagas compatíveis com{' '}
+                  <span className="font-medium text-zinc-700 dark:text-zinc-200">
+                    {activeResume.sourcePdfName || activeResume.label}
+                  </span>
+                  , abra buscas no Hiring.cafe ou cole um link real de vaga (Ashby, Greenhouse, Lever, Gupy).
+                </>
+              ) : (
+                <>
+                  Discover live roles matched to{' '}
+                  <span className="font-medium text-zinc-700 dark:text-zinc-200">
+                    {activeResume.sourcePdfName || activeResume.label}
+                  </span>
+                  , launch Hiring.cafe, or paste any real apply link (Ashby, Greenhouse, Lever, Gupy).
+                </>
+              )}
             </p>
           </div>
           <button
@@ -205,7 +234,15 @@ export function ExploreJobs({
             }`}
           >
             <Chrome className="w-3.5 h-3.5" />
-            <span>{showExtensionGuide ? 'Hide Chrome Side Panel Setup' : 'Use as Chrome Side Panel'}</span>
+            <span>
+              {showExtensionGuide
+                ? isPt
+                  ? 'Ocultar guia da Extensão'
+                  : 'Hide Chrome Extension Setup'
+                : isPt
+                  ? 'Extensão Chrome (Side Panel v2.4)'
+                  : 'Chrome Extension (Side Panel v2.4)'}
+            </span>
           </button>
         </div>
 
@@ -216,10 +253,14 @@ export function ExploreJobs({
               <div>
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
                   <Chrome className="w-4 h-4 text-emerald-500" />
-                  <span>Native Chrome Side Panel Extension v2.2.1 (Job-Only Auto-Show + Instant Scan Cache)</span>
+                  <span>
+                    {isPt
+                      ? 'Extensão Chrome v2.4 (Só abre em vagas reais + Auto-Sync de CV)'
+                      : 'Chrome Side Panel Extension v2.4 (Job-Only + Real-Time CV Auto-Sync)'}
+                  </span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-                  Automatically hides on non-job sites (like WhatsApp, Gmail, YouTube), opens synchronously on any job/career tab (including embedded Greenhouse <span className="font-mono">?gh_jid=</span> boards), auto-resets &amp; scans when switching jobs, and caches past scans locally for instant reloads.
+                  {copy.explore.extensionBannerDesc}
                 </p>
               </div>
               <button
@@ -229,9 +270,11 @@ export function ExploreJobs({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
-                  {downloadedFile === 'vagapilot-sidepanel-v2.2.1.zip'
-                    ? 'Downloaded ZIP!'
-                    : 'Download Extension (.zip)'}
+                  {downloadedFile === 'vagapilot-sidepanel-v2.4.0.zip'
+                    ? isPt
+                      ? 'ZIP baixado!'
+                      : 'Downloaded ZIP!'
+                    : copy.explore.downloadExtBtn}
                 </span>
               </button>
             </div>
@@ -293,28 +336,30 @@ export function ExploreJobs({
               <div className="flex items-center gap-2">
                 <Link2 className="w-4 h-4 text-emerald-500 shrink-0" />
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                  Test Any Real Job URL Now
+                  {copy.explore.pasteUrlTitle}
                 </h2>
               </div>
               <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
-                Breezy · Ashby · Greenhouse · Lever · Gupy
+                Ashby · Greenhouse · Lever · Gupy
               </span>
             </div>
 
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Found a job on Hiring.cafe? Paste the direct apply page URL below to fetch the full posting and score it against your active CV in Copilot.
+              {isPt
+                ? 'Encontrou uma vaga no Hiring.cafe ou LinkedIn? Cole o link direto abaixo para ler a vaga e avaliar o Match com o seu currículo.'
+                : 'Found a job on Hiring.cafe? Paste the direct apply page URL below to fetch the full posting and score it against your active CV.'}
             </p>
 
             <div className="flex flex-col sm:flex-row gap-2">
               <label htmlFor="explore-real-url" className="sr-only">
-                Real Job Posting URL
+                {copy.explore.pasteUrlTitle}
               </label>
               <input
                 id="explore-real-url"
                 type="url"
                 value={liveUrl}
                 onChange={(e) => setLiveUrl(e.target.value)}
-                placeholder="https://cyr-managment.breezy.hr/p/... or https://jobs.ashbyhq.com/..."
+                placeholder={copy.explore.pasteUrlPlaceholder}
                 className="flex-1 h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
               <button
@@ -327,7 +372,7 @@ export function ExploreJobs({
                 ) : (
                   <Target className="w-3.5 h-3.5" />
                 )}
-                <span>{fetchingUrl ? 'Reading Page...' : 'Fetch & Analyze'}</span>
+                <span>{fetchingUrl ? copy.explore.analyzingUrl : copy.explore.analyzeUrlBtn}</span>
               </button>
             </div>
 
@@ -348,11 +393,27 @@ export function ExploreJobs({
               <div className="flex items-center gap-2">
                 <Globe className="w-4 h-4 text-emerald-500 shrink-0" />
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                  Hiring.cafe Companion
+                  {isPt ? 'Busca rápida no Hiring.cafe' : 'Hiring.cafe Companion'}
                 </h2>
               </div>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                Launch Hiring.cafe pre-filtered for <span className="font-mono text-zinc-700 dark:text-zinc-200">&ldquo;{query.trim() || 'front end'}&rdquo;</span>, open any apply link, then paste it on the left (or use the Chrome Side Panel).
+                {isPt ? (
+                  <>
+                    Abre o Hiring.cafe filtrado para{' '}
+                    <span className="font-mono text-zinc-700 dark:text-zinc-200">
+                      &ldquo;{query.trim() || 'front end'}&rdquo;
+                    </span>
+                    . Ao abrir qualquer vaga lá, a extensão Chrome do VagaPilot faz o Match e o Autofill direto na página.
+                  </>
+                ) : (
+                  <>
+                    Launch Hiring.cafe pre-filtered for{' '}
+                    <span className="font-mono text-zinc-700 dark:text-zinc-200">
+                      &ldquo;{query.trim() || 'front end'}&rdquo;
+                    </span>
+                    , open any apply link, then score &amp; autofill via the Chrome Side Panel.
+                  </>
+                )}
               </p>
             </div>
 
@@ -364,7 +425,7 @@ export function ExploreJobs({
                 className="flex-1 h-9 px-3.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>Search on Hiring.cafe</span>
+                <span>{copy.explore.hiringCafeBtn}</span>
               </a>
               <button
                 type="button"
@@ -378,7 +439,7 @@ export function ExploreJobs({
                 onClick={() => setQuery(suggestedQuery)}
                 className="h-9 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 whitespace-nowrap"
               >
-                From CV
+                {isPt ? 'Do meu CV' : 'From CV'}
               </button>
             </div>
           </div>
@@ -390,10 +451,14 @@ export function ExploreJobs({
             <div>
               <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-emerald-500" />
-                <span>Explore Live Jobs with AI (Google Search Grounded)</span>
+                <span>
+                  {isPt ? 'Descobrir Vagas Abertas com IA' : 'Explore Live Jobs with AI'}
+                </span>
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Searches live ATS boards (Ashby, Greenhouse, Lever, Breezy, Gupy) tailored to your uploaded CV&apos;s real stack.
+                {isPt
+                  ? 'Busca vagas em portais reais (Ashby, Greenhouse, Lever, Gupy) alinhadas à stack real do seu currículo.'
+                  : 'Searches live ATS boards (Ashby, Greenhouse, Lever, Breezy, Gupy) tailored to your uploaded CV stack.'}
               </p>
             </div>
           </div>
@@ -401,7 +466,7 @@ export function ExploreJobs({
           <form onSubmit={handleExploreAi} className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
             <div className="md:col-span-5">
               <label htmlFor="explore-query" className="sr-only">
-                Role or keyword query
+                {copy.explore.searchPlaceholder}
               </label>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -410,7 +475,7 @@ export function ExploreJobs({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="e.g., Senior Frontend Engineer React TypeScript"
+                  placeholder={copy.explore.searchPlaceholder}
                   className="w-full h-9 pl-8 pr-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
@@ -426,9 +491,9 @@ export function ExploreJobs({
                 onChange={(e) => setMarket(e.target.value as 'Both' | 'International' | 'Brazil')}
                 className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
               >
-                <option value="Both">Intl + Brazil</option>
-                <option value="International">International</option>
-                <option value="Brazil">Brazil (PT-BR)</option>
+                <option value="Both">{copy.explore.marketBoth}</option>
+                <option value="International">{copy.explore.marketIntl}</option>
+                <option value="Brazil">{copy.explore.marketBrazil}</option>
               </select>
             </div>
 
@@ -442,9 +507,9 @@ export function ExploreJobs({
                 onChange={(e) => setWorkMode(e.target.value as 'Remote' | 'Hybrid' | 'Any')}
                 className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
               >
-                <option value="Remote">Remote</option>
-                <option value="Hybrid">Hybrid / Remote</option>
-                <option value="Any">Any location</option>
+                <option value="Remote">{copy.explore.modeRemote}</option>
+                <option value="Hybrid">{copy.explore.modeHybrid}</option>
+                <option value="Any">{copy.explore.modeAny}</option>
               </select>
             </div>
 
@@ -459,7 +524,7 @@ export function ExploreJobs({
                 ) : (
                   <Compass className="w-3.5 h-3.5" />
                 )}
-                <span>{searching ? 'Searching Web...' : 'Explore Live Jobs'}</span>
+                <span>{searching ? copy.explore.searchingAi : copy.explore.searchAiBtn}</span>
               </button>
             </div>
           </form>
@@ -478,10 +543,12 @@ export function ExploreJobs({
             <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center space-y-2">
               <Compass className="w-6 h-6 text-emerald-500 mx-auto" />
               <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                Ready to discover live openings matched to your CV
+                {isPt
+                  ? 'Pronto para descobrir vagas alinhadas ao seu currículo'
+                  : 'Ready to discover live openings matched to your CV'}
               </p>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 max-w-lg mx-auto">
-                Click &ldquo;Explore Live Jobs&rdquo; to search real ATS boards with Google Search grounding, then send any listing straight to VagaPilot Copilot for deterministic fit scoring.
+                {copy.explore.emptyHint}
               </p>
             </div>
           ) : (

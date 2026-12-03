@@ -84,38 +84,49 @@ test('buildHiringCafeUrl encodes searchState query cleanly', () => {
   );
 });
 
-test('buildChromeExtensionFiles generates valid v2.2.1 Manifest V3 Side Panel bundle and ZIP', () => {
+test('buildChromeExtensionFiles generates valid v2.4.0 Manifest V3 Side Panel bundle with bridge.js and tabId isolation', () => {
   const files = buildChromeExtensionFiles('https://vagapilot.example.com/');
-  assert.equal(files.length, 6);
+  assert.equal(files.length, 7);
 
   const manifest = JSON.parse(files.find((f) => f.filename === 'manifest.json')!.content);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.2.1');
+  assert.equal(manifest.version, '2.4.0');
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
   assert.ok(manifest.permissions.includes('scripting'));
   assert.ok(manifest.permissions.includes('storage'));
+  assert.ok(Array.isArray(manifest.content_scripts) && manifest.content_scripts[0].js.includes('bridge.js'));
 
   const html = files.find((f) => f.filename === 'sidepanel.html')!.content;
   assert.doesNotMatch(html, /<iframe/i);
 
   const bgJs = files.find((f) => f.filename === 'background.js')!.content;
   const spJs = files.find((f) => f.filename === 'sidepanel.js')!.content;
+  const bridgeJs = files.find((f) => f.filename === 'bridge.js')!.content;
 
-  // Verify both generated JS files have zero syntax errors
+  // Verify all generated JS files have zero syntax errors
   new vm.Script(bgJs, { filename: 'background.js' });
   new vm.Script(spJs, { filename: 'sidepanel.js' });
+  new vm.Script(bridgeJs, { filename: 'bridge.js' });
 
   // Regression guard: NEVER await before sidePanel.open() (breaks Chrome MV3 user gesture)
   assert.doesNotMatch(bgJs, /onClicked\.addListener\(async/);
-  // Regression guard: NEVER wipe global sidePanel enabled=false at service worker top-level
-  assert.doesNotMatch(bgJs, /setOptions\(\{\s*enabled:\s*false\s*\}\)/);
+  // OwlApply-style strict isolation: disabled globally by default, opened per-tabId only, blocks localhost/127.0.0.1/WhatsApp
+  assert.ok(bgJs.includes('setOptions({ enabled: false })'));
+  assert.ok(bgJs.includes('open({ tabId: tab.id })'));
   assert.ok(bgJs.includes('web.whatsapp.com'));
+  assert.ok(bgJs.includes('127.0.0.1'));
   assert.ok(bgJs.includes("has('gh_jid')"));
   assert.ok(spJs.includes('https://vagapilot.example.com'));
   assert.ok(spJs.includes('handleTabContextChange'));
-  assert.ok(spJs.includes('vp_scan_cache_v2'));
+  assert.ok(spJs.includes('chrome.storage.onChanged'));
+  assert.ok(spJs.includes('vagapilot_v1_active_resume_id'));
+  assert.ok(spJs.includes('vagapilot_v1_tracked_jobs'));
+  assert.ok(spJs.includes('vp_scan_cache_v3'));
+  assert.ok(spJs.includes('normalizeValidProfileUrl'));
+  assert.ok(spJs.includes('isUneditedTemplateSalary'));
   assert.ok(spJs.includes('Responsibilities Alignment'));
   assert.ok(spJs.includes('Missing Critical Must-Haves'));
+  assert.ok(bridgeJs.includes('VP_WEB_STATE_UPDATED'));
 
   const zip = createZipBytes(files);
   assert.equal(zip[0], 0x50);

@@ -73,13 +73,47 @@ const TOOLS = [
   {
     name: 'vagapilot_build_extension_bundle',
     description:
-      'Write the unpacked native Chrome Side Panel Extension v2.1 files directly into ./vagapilot-extension/ pointed at the given VagaPilot origin.',
+      'Write the unpacked native Chrome Side Panel Extension v2.4 files (including bridge.js real-time CV auto-sync) directly into ./vagapilot-extension/ pointed at the given VagaPilot origin.',
     inputSchema: {
       type: 'object',
       properties: {
         origin: {
           type: 'string',
           description: 'VagaPilot backend origin (defaults to http://localhost:3000)',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'vagapilot_sim_user_journey',
+    description:
+      'Simulate a real first-time Brazilian developer (Recife, PE / PT-BR) using VagaPilot v1.0 in Playwright Chrome (Auth Gate, real PDF upload, 4-tab v1.0 navigation, Explore Jobs, Email Apply, My Resumes, Applications Tracker) and capture screenshots + telemetry into public/qa-reports/user-sim/journey.json.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseUrl: {
+          type: 'string',
+          description: 'Optional base URL (defaults to http://127.0.0.1:3000)',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'vagapilot_critique_ux_as_user',
+    description:
+      'Send the latest Real-User Playwright screenshots and interaction trace to an independent Gemini Vision UX Critic prompted as a skeptical first-time user, returning structured P0 blockers, P1 UX/i18n frictions, and P2 polish improvements for autonomous fixing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        runFreshJourney: {
+          type: 'boolean',
+          description: 'If true, runs a fresh Playwright journey before invoking the Vision UX Critic (default: false).',
+        },
+        baseUrl: {
+          type: 'string',
+          description: 'Optional base URL (defaults to http://127.0.0.1:3000)',
         },
       },
       additionalProperties: false,
@@ -212,6 +246,39 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
         },
       ],
     };
+  }
+
+  if (name === 'vagapilot_sim_user_journey' || name === 'vagapilot_critique_ux_as_user') {
+    const baseUrl =
+      typeof args.baseUrl === 'string' && args.baseUrl.trim()
+        ? args.baseUrl.trim()
+        : 'http://127.0.0.1:3000';
+    const cliFlags =
+      name === 'vagapilot_sim_user_journey'
+        ? ['scripts/sim-user-critic.mjs', '--journey']
+        : args.runFreshJourney
+          ? ['scripts/sim-user-critic.mjs']
+          : ['scripts/sim-user-critic.mjs', '--critique'];
+    try {
+      const output = execFileSync('node', cliFlags, {
+        cwd: WORKSPACE_ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, SIM_BASE_URL: baseUrl },
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      return { content: [{ type: 'text', text: output }] };
+    } catch (err) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: e.stdout || e.stderr || e.message || 'Real-User Simulator failed',
+          },
+        ],
+      };
+    }
   }
 
   throw new Error(`Unknown tool: ${name}`);

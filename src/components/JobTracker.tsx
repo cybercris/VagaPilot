@@ -31,10 +31,14 @@ import {
   type GeminiClientOptions,
 } from '../core/geminiService';
 
+import { getUiCopy, type AppLocale } from '../core/i18n';
+
 interface JobTrackerProps {
   jobs: TrackedJob[];
   resumes: ResumeProfile[];
   activeResume: ResumeProfile;
+  locale?: AppLocale;
+  onExploreJobs?: () => void;
   onAddJob: (job: TrackedJob) => void;
   onUpdateJob: (job: TrackedJob) => void;
   onDeleteJobs: (ids: string[]) => void;
@@ -50,11 +54,15 @@ export function JobTracker({
   jobs,
   resumes,
   activeResume,
+  locale = 'pt-BR',
+  onExploreJobs,
   onAddJob,
   onUpdateJob,
   onDeleteJobs,
   geminiOptions,
 }: JobTrackerProps) {
+  const copy = getUiCopy(locale);
+  const isPt = locale === 'pt-BR';
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('createdAt');
@@ -286,21 +294,23 @@ export function JobTracker({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8">
             <div>
               <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                Total Saved
+                {isPt ? 'Total Salvas' : 'Total Saved'}
               </p>
               <p className="font-mono text-2xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
                 {funnel.totalSaved}
               </p>
             </div>
             <div>
-              <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Applied</p>
+              <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                {isPt ? 'Aplicadas' : 'Applied'}
+              </p>
               <p className="font-mono text-2xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
                 {funnel.appliedOrBeyond}
               </p>
             </div>
             <div>
               <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                Interview Rate
+                {isPt ? 'Taxa de Entrevista' : 'Interview Rate'}
               </p>
               <p className="font-mono text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {funnel.interviewRate}%
@@ -308,7 +318,7 @@ export function JobTracker({
             </div>
             <div>
               <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                Offer Rate
+                {isPt ? 'Taxa de Proposta' : 'Offer Rate'}
               </p>
               <p className="font-mono text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {funnel.offerRate}%
@@ -327,7 +337,7 @@ export function JobTracker({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter by role, company, ATS..."
+                placeholder={isPt ? 'Filtrar por cargo, empresa, ATS...' : 'Filter by role, company, ATS...'}
                 className="h-8 pl-8 pr-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -355,7 +365,7 @@ export function JobTracker({
                 }`}
               >
                 <Table2 className="w-3.5 h-3.5" />
-                <span>Table</span>
+                <span>{isPt ? 'Tabela' : 'Table'}</span>
               </button>
             </div>
 
@@ -365,7 +375,7 @@ export function JobTracker({
               className="h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Job</span>
+              <span>{isPt ? 'Adicionar Vaga' : 'Add Job'}</span>
             </button>
           </div>
         </div>
@@ -374,20 +384,49 @@ export function JobTracker({
       {/* Main Tracker Viewport */}
       <div className="flex-1 overflow-auto p-6">
         {jobs.length === 0 ? (
-          <div className="max-w-lg mx-auto my-16 p-8 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-800 text-center space-y-3">
-            <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
-              No tracked applications yet
-            </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              Bookmark jobs from the Copilot Match/Autofill drawer or click Add Job to paste any posting and auto-extract details.
-            </p>
-            <button
-              type="button"
-              onClick={() => setAddModalOpen(true)}
-              className="px-4 py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold"
-            >
-              Add First Job
-            </button>
+          <div className="max-w-xl mx-auto my-12 p-7 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 space-y-5">
+            <div className="text-center space-y-1.5">
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50">
+                {copy.tracker.emptyTitle}
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                {copy.tracker.emptyDesc}
+              </p>
+            </div>
+
+            <ul className="space-y-2.5 text-xs text-zinc-700 dark:text-zinc-300 bg-zinc-50 dark:bg-zinc-950 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4">
+              <li className="flex items-start gap-2">
+                <span className="text-emerald-500 font-bold">1.</span>
+                <span>{copy.tracker.howItConnects1}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="text-emerald-500 font-bold">2.</span>
+                <span>{copy.tracker.howItConnects2}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="text-emerald-500 font-bold">3.</span>
+                <span>{copy.tracker.howItConnects3}</span>
+              </li>
+            </ul>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {onExploreJobs && (
+                <button
+                  type="button"
+                  onClick={onExploreJobs}
+                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors"
+                >
+                  {copy.tracker.goExploreBtn}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(true)}
+                className="px-4 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 text-xs font-medium transition-colors"
+              >
+                {copy.tracker.addManualBtn}
+              </button>
+            </div>
           </div>
         ) : viewMode === 'kanban' ? (
           /* KANBAN BOARD */

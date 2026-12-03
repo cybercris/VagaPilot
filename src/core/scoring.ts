@@ -97,81 +97,189 @@ export interface InstantPreScanResult {
   estimatedSkillsPercent: number;
 }
 
-const TECH_KEYWORD_CATALOG = [
-  'TypeScript',
-  'JavaScript',
-  'React',
-  'Next.js',
-  'Node.js',
-  'GraphQL',
-  'REST',
-  'PostgreSQL',
-  'MySQL',
-  'MongoDB',
-  'DynamoDB',
-  'Redis',
-  'AWS',
-  'Lambda',
-  'Docker',
-  'Kubernetes',
-  'CI/CD',
-  'GitHub Actions',
-  'Jest',
-  'Playwright',
-  'Cypress',
-  'Tailwind',
-  'NestJS',
-  'Express',
-  'Python',
-  'Go',
-  'Rust',
-  'Java',
-  'Kafka',
-  'RabbitMQ',
-  'Micro Frontends',
-  'Microservices',
-  'Terraform',
-  'TDD',
-  'SQL',
+export interface SkillCatalogEntry {
+  label: string;
+  jdAliases: string[];
+  cvAliases: string[];
+}
+
+export const SKILL_SYNONYM_CATALOG: SkillCatalogEntry[] = [
+  { label: 'TypeScript', jdAliases: ['typescript'], cvAliases: ['typescript'] },
+  { label: 'JavaScript', jdAliases: ['javascript'], cvAliases: ['javascript'] },
+  { label: 'React', jdAliases: ['react', 'react.js', 'reactjs'], cvAliases: ['react', 'react.js', 'reactjs'] },
+  { label: 'Next.js', jdAliases: ['next.js', 'nextjs'], cvAliases: ['next.js', 'nextjs'] },
+  { label: 'Node.js', jdAliases: ['node.js', 'nodejs'], cvAliases: ['node.js', 'nodejs'] },
+  { label: 'GraphQL', jdAliases: ['graphql'], cvAliases: ['graphql', 'apollo'] },
+  { label: 'REST APIs', jdAliases: ['rest apis', 'rest api', 'restful', 'rest'], cvAliases: ['rest', 'rest apis', 'rest api', 'restful'] },
+  {
+    label: 'Event-driven architectures',
+    jdAliases: ['event-driven architectures', 'event-driven architecture', 'event driven architectures', 'event driven architecture', 'event-driven', 'event driven'],
+    cvAliases: ['event-driven', 'event driven', 'kafka', 'rabbitmq', 'sqs', 'sns'],
+  },
+  {
+    label: 'Micro Frontends',
+    jdAliases: ['micro frontends', 'micro-frontends', 'microfrontend', 'microfrontends', 'mfe'],
+    cvAliases: ['micro frontends', 'micro-frontends', 'microfrontend', 'microfrontends', 'mfe'],
+  },
+  {
+    label: 'Microservices',
+    jdAliases: ['microservices', 'micro-services', 'microsserviços'],
+    cvAliases: ['microservices', 'micro-services', 'microsserviços'],
+  },
+  {
+    label: 'Serverless',
+    jdAliases: ['serverless'],
+    cvAliases: ['serverless', 'aws lambda', 'lambda', 'cloud functions', 'azure functions'],
+  },
+  {
+    label: 'MUI / Material UI',
+    jdAliases: ['mui', 'material ui', 'material-ui'],
+    cvAliases: ['mui', 'material ui', 'material-ui'],
+  },
+  {
+    label: 'Ant Design',
+    jdAliases: ['ant design', 'antd'],
+    cvAliases: ['ant design', 'antd'],
+  },
+  {
+    label: 'TanStack',
+    jdAliases: ['tanstack', 'tanstack query', 'tanstack table', 'tanstack router'],
+    cvAliases: ['tanstack', 'tanstack query', 'tanstack table', 'tanstack router', 'react query'],
+  },
+  { label: 'AWS', jdAliases: ['aws', 'amazon web services'], cvAliases: ['aws', 'amazon web services'] },
+  { label: 'AWS Lambda', jdAliases: ['aws lambda', 'lambda'], cvAliases: ['aws lambda', 'lambda'] },
+  { label: 'API Gateway', jdAliases: ['api gateway'], cvAliases: ['api gateway', 'apim'] },
+  { label: 'Amazon S3', jdAliases: ['amazon s3', 'aws s3', 's3'], cvAliases: ['s3', 'amazon s3', 'aws s3'] },
+  { label: 'DynamoDB', jdAliases: ['dynamodb'], cvAliases: ['dynamodb'] },
+  { label: 'PostgreSQL', jdAliases: ['postgresql', 'postgres', 'rds/aurora', 'aurora'], cvAliases: ['postgresql', 'postgres'] },
+  { label: 'MySQL', jdAliases: ['mysql'], cvAliases: ['mysql'] },
+  { label: 'MongoDB', jdAliases: ['mongodb'], cvAliases: ['mongodb'] },
+  { label: 'NoSQL', jdAliases: ['nosql'], cvAliases: ['nosql', 'mongodb', 'dynamodb', 'firebase', 'redis'] },
+  { label: 'Redis', jdAliases: ['redis'], cvAliases: ['redis'] },
+  { label: 'Docker', jdAliases: ['docker'], cvAliases: ['docker'] },
+  { label: 'Kubernetes', jdAliases: ['kubernetes', 'k8s'], cvAliases: ['kubernetes', 'k8s'] },
+  { label: 'CI/CD', jdAliases: ['ci/cd', 'ci cd', 'github actions', 'azure devops'], cvAliases: ['ci/cd', 'ci cd', 'github actions', 'azure devops'] },
+  { label: 'GitHub Actions', jdAliases: ['github actions'], cvAliases: ['github actions'] },
+  { label: 'Jest', jdAliases: ['jest'], cvAliases: ['jest'] },
+  { label: 'React Testing Library', jdAliases: ['react testing library'], cvAliases: ['react testing library'] },
+  { label: 'Vitest', jdAliases: ['vitest'], cvAliases: ['vitest'] },
+  { label: 'Playwright', jdAliases: ['playwright'], cvAliases: ['playwright'] },
+  { label: 'Cypress', jdAliases: ['cypress'], cvAliases: ['cypress'] },
+  { label: 'TDD', jdAliases: ['tdd', 'test-driven development'], cvAliases: ['tdd', 'test-driven development', 'unit testing', 'unit, integration'] },
+  {
+    label: 'AI-assisted development',
+    jdAliases: ['ai-assisted', 'ai assisted', 'claude code', 'github copilot', 'amazon q', 'mcp'],
+    cvAliases: ['ai-assisted', 'ai assisted', 'claude', 'cursor', 'github copilot', 'copilot', 'mcp', 'llm'],
+  },
+  { label: 'Tailwind CSS', jdAliases: ['tailwind', 'tailwind css'], cvAliases: ['tailwind', 'tailwind css'] },
+  { label: 'NestJS', jdAliases: ['nestjs'], cvAliases: ['nestjs'] },
+  { label: 'Express', jdAliases: ['express', 'express.js'], cvAliases: ['express', 'express.js'] },
+  { label: 'Python', jdAliases: ['python'], cvAliases: ['python'] },
+  { label: 'Go', jdAliases: ['golang', 'go'], cvAliases: ['golang', 'go'] },
+  { label: 'Rust', jdAliases: ['rust'], cvAliases: ['rust'] },
+  { label: 'Java', jdAliases: ['java'], cvAliases: ['java'] },
+  { label: '.NET / C#', jdAliases: ['.net', 'c#', 'asp.net'], cvAliases: ['.net', 'c#', 'asp.net'] },
+  { label: 'Kafka', jdAliases: ['kafka'], cvAliases: ['kafka'] },
+  { label: 'RabbitMQ', jdAliases: ['rabbitmq'], cvAliases: ['rabbitmq'] },
+  { label: 'Terraform', jdAliases: ['terraform'], cvAliases: ['terraform'] },
+  { label: 'SQL', jdAliases: ['sql'], cvAliases: ['sql', 'postgresql', 'mysql'] },
 ];
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export function normalizeSkillText(input: string): string {
+  return String(input || '')
+    .replace(/[\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-')
+    .replace(/([A-Za-zÀ-ÿ])\uFFFD([A-Za-zÀ-ÿ])/g, '$1-$2')
+    .replace(/([A-Za-zÀ-ÿ])-\s+([A-Za-zÀ-ÿ])/g, '$1-$2')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
 function textContainsSkill(haystack: string, skill: string): boolean {
-  const escaped = escapeRegExp(skill.toLowerCase());
-  const rx = new RegExp(`(^|[^a-z0-9+#.])${escaped}([^a-z0-9+#.]|$)`, 'i');
-  return rx.test(haystack);
+  const normalizedHaystack = normalizeSkillText(haystack);
+  const normalizedSkill = normalizeSkillText(skill);
+  const escaped = escapeRegExp(normalizedSkill).replace(/-/g, '[-\\s]?');
+  const leftBoundary = normalizedSkill.startsWith('.') ? '(^|[^a-z0-9+#])' : '(^|[^a-z0-9+#.])';
+  const rx = new RegExp(`${leftBoundary}${escaped}(?=$|[^a-z0-9+#.]|\\.(?!\\w))`, 'i');
+  return rx.test(normalizedHaystack);
+}
+
+function textMatchesAnyAlias(haystack: string, aliases: string[]): boolean {
+  return aliases.some((alias) => textContainsSkill(haystack, alias));
 }
 
 /**
- * 0ms deterministic pre-scan run locally before Gemini 4 Hydrogen finishes the deep audit.
- * Gives immediate visual feedback of matched/missing tech stack without waiting on the LLM.
+ * Extracts canonical technical skills detected in a job description (0ms deterministic).
+ * Used both for 0ms pre-scan and as a recall checklist hint for /api/ai/match so
+ * architectural patterns (Event-driven) and UI library groups (MUI / Ant Design / TanStack) are never omitted.
+ */
+export function extractJdCatalogSkills(jobDescription: string, maxCount = 20): string[] {
+  const jd = normalizeSkillText(jobDescription);
+  if (!jd) return [];
+  const found: string[] = [];
+  for (const entry of SKILL_SYNONYM_CATALOG) {
+    if (textMatchesAnyAlias(jd, entry.jdAliases)) {
+      found.push(entry.label);
+      if (found.length >= maxCount) break;
+    }
+  }
+  return found;
+}
+
+/**
+ * 0ms deterministic pre-scan run locally before Gemini finishes the reasoning pass.
+ * Gives immediate visual feedback of matched/missing tech stack with synonym & hyphen normalization.
  */
 export function computeInstantLocalPreScan(
   resumeSkills: string[],
   resumeTextBlob: string,
   jobDescription: string
 ): InstantPreScanResult {
-  const jd = (jobDescription || '').toLowerCase();
-  const cvBlob = `${resumeSkills.join(' ')} ${resumeTextBlob || ''}`.toLowerCase();
-
-  const candidatePool = Array.from(
-    new Set([...TECH_KEYWORD_CATALOG, ...resumeSkills.filter((s) => s.length >= 2 && s.length <= 28)])
-  );
+  const jd = normalizeSkillText(jobDescription || '');
+  const cvBlob = normalizeSkillText(`${resumeSkills.join(' ')} ${resumeTextBlob || ''}`);
 
   const matchedSkills: string[] = [];
   const missingSkills: string[] = [];
+  const seenLabels = new Set<string>();
 
-  for (const skill of candidatePool) {
-    if (!textContainsSkill(jd, skill)) continue;
-    if (textContainsSkill(cvBlob, skill)) {
-      matchedSkills.push(skill);
+  for (const entry of SKILL_SYNONYM_CATALOG) {
+    if (!textMatchesAnyAlias(jd, entry.jdAliases)) continue;
+    const key = entry.label.toLowerCase();
+    if (seenLabels.has(key)) continue;
+    seenLabels.add(key);
+
+    if (textMatchesAnyAlias(cvBlob, entry.cvAliases)) {
+      matchedSkills.push(entry.label);
     } else {
-      missingSkills.push(skill);
+      missingSkills.push(entry.label);
     }
-    if (matchedSkills.length + missingSkills.length >= 12) break;
+    if (matchedSkills.length + missingSkills.length >= 18) break;
+  }
+
+  // Also check any custom resume skills explicitly mentioned in the JD
+  for (const rawSkill of resumeSkills) {
+    if (matchedSkills.length + missingSkills.length >= 18) break;
+    const trimmed = String(rawSkill || '').trim();
+    if (trimmed.length < 2 || trimmed.length > 32) continue;
+    const lower = trimmed.toLowerCase();
+    if (
+      seenLabels.has(lower) ||
+      SKILL_SYNONYM_CATALOG.some(
+        (e) =>
+          e.label.toLowerCase() === lower ||
+          e.jdAliases.includes(lower) ||
+          e.cvAliases.includes(lower)
+      )
+    ) {
+      continue;
+    }
+    if (textContainsSkill(jd, trimmed)) {
+      seenLabels.add(lower);
+      matchedSkills.push(trimmed);
+    }
   }
 
   const total = matchedSkills.length + missingSkills.length;

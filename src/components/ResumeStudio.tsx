@@ -32,6 +32,7 @@ import {
   type GeminiClientOptions,
 } from '../core/geminiService';
 import { ResumePreview } from './ResumePreview';
+import { getUiCopy, type AppLocale } from '../core/i18n';
 
 export type ResumeStudioTab = 'editor' | 'ats' | 'tailor' | 'translate';
 
@@ -39,6 +40,7 @@ interface ResumeStudioProps {
   resumes: ResumeProfile[];
   activeResume: ResumeProfile;
   activeJob: JobPosting;
+  locale?: AppLocale;
   initialSubTab?: ResumeStudioTab;
   tailorMissingKeywords?: string[];
   onSelectResume: (id: string) => void;
@@ -62,6 +64,7 @@ export function ResumeStudio({
   resumes,
   activeResume,
   activeJob,
+  locale = 'pt-BR',
   initialSubTab = 'editor',
   tailorMissingKeywords = [],
   onSelectResume,
@@ -71,6 +74,8 @@ export function ResumeStudio({
   onPrintResume,
   geminiOptions,
 }: ResumeStudioProps) {
+  const copy = getUiCopy(locale);
+  const isPt = locale === 'pt-BR';
   const [subTab, setSubTab] = useState<ResumeStudioTab>(initialSubTab);
 
   // Sync subTab when parent jumps user here from "Tailor CV to This Job"
@@ -361,10 +366,10 @@ export function ResumeStudio({
         <div className="flex items-center gap-1 p-1 rounded-lg bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 overflow-x-auto">
           {(
             [
-              { id: 'editor', label: 'Structured Editor & Templates' },
-              { id: 'ats', label: 'ATS Resume Checker' },
-              { id: 'tailor', label: 'AI Tailor & Optimizer' },
-              { id: 'translate', label: 'Non-Destructive Translator' },
+              { id: 'editor', label: copy.resume.tabEditor },
+              { id: 'ats', label: copy.resume.tabAts },
+              { id: 'tailor', label: copy.resume.tabTailor },
+              { id: 'translate', label: copy.resume.tabTranslate },
             ] as const
           ).map((t) => (
             <button
@@ -396,7 +401,7 @@ export function ResumeStudio({
             className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5 whitespace-nowrap"
           >
             <FileUp className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Import PDF / Paste CV</span>
+            <span>{copy.resume.uploadPdf}</span>
           </button>
           <button
             type="button"
@@ -404,7 +409,7 @@ export function ResumeStudio({
             className="h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Print / Save PDF</span>
+            <span>{copy.resume.printPdf}</span>
           </button>
         </div>
       </div>
@@ -490,10 +495,10 @@ export function ResumeStudio({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                    Your Resumes ({resumes.length})
+                    {copy.resume.myResumes} ({resumes.length})
                   </h2>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Keep separate English &amp; PT-BR versions — select one to score jobs or upload a PDF.
+                    {copy.resume.sidePanelSyncedNote}
                   </p>
                 </div>
               </div>

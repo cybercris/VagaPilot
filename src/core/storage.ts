@@ -80,8 +80,8 @@ export const storage: StorageAdapter = new LocalStorageAdapter();
 
 export const DEFAULT_SETTINGS: UserSettings = {
   contractType: 'Both',
-  salaryBrlMonthly: 'R$ 18.000/mês (CLT) ou R$ 22.000/mês (PJ)',
-  salaryUsdYearly: '$145,000 USD/year',
+  salaryBrlMonthly: '',
+  salaryUsdYearly: '',
   noticePeriod: '30 days (negotiable to 15 days)',
   workAuthorization: 'Authorized to work in Brazil; Remote contractor (PJ / EOR) for US & EU companies',
   defaultLanguages: 'Portuguese (Native), English (Fluent / C1)',

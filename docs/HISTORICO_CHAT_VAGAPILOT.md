@@ -93,6 +93,30 @@
 
 ---
 
+### `v2.3.1` — Recall Completo de Skills da Vaga, Sinônimos (MUI/Event-Driven/TanStack), Parser PDF Exaustivo & DOM Limpo na AssureSoft *(Versão Atual)*
+- **Prompt-chave:**
+  - Bug relatado ao navegar para `https://www.assuresoft.com/careers/open-positions/jobs/e_board/4730866006?gh_jid=4730866006` com `Cristiano_Soares_ENG.pdf` e `Cristiano_Soares_PTBR.pdf`: VagaPilot retornou `9/9` skills sem capturar **`Event-driven architectures`** nem **`Frontend UI libraries (MUI / Ant Design / TanStack)`** (além de exibir o título genérico `Details | AssureSoft @ assuresoft`).
+- **Causas-raiz identificadas e corrigidas:**
+  1. **Viés de seleção positiva + limite baixo (`8–12`) em `/api/ai/match` (`server.ts`):** ampliado para `10–18` skills abrangendo Required + Nice-to-Have com checklist determinístico 0ms (`extractJdCatalogSkills`) injetado no prompt, matching por sinônimos (`MUI`↔`Material UI`, `Event-Driven`/`Kafka`/`RabbitMQ`, `TanStack`↔`TanStack Query`, `Micro-Frontends`) e cache bumped para `v3`.
+  2. **Truncamento do JD + ruído de `<form>`/`<select>` na extensão (`chromeExtensionBuilder.ts` v2.3.1):** novo walker limpa `<form>`, `<select>`, `<nav>`, `<footer>` antes do corte ampliado (`14.000` chars na extensão / `12.000` no servidor), detecta o título real da vaga (pulando `<h1>Details</h1>`), atualiza o pre-scan local com sinônimos e avança `SCAN_CACHE_KEY` para `vp_scan_cache_v3`.
+  3. **Truncamento de currículos densos (`server.ts` & `atsParser.ts`):** `compactResumeForMatch` ampliado (`summary` 1800, 10 experiências × 10 bullets × 350 chars), `/api/ai/parse-resume` promovido para `ThinkingLevel.LOW` com extração exaustiva de todas as categorias de skills e `normalizeExtractedResumeText()` reparando hífens quebrados de PDF (`Event- Driven`, `Event\uFFFDDriven`).
+  4. **Calibração Salarial Realista de Mercado + Anti-Invenção + Extração de Hiperlinks de PDF (`autofillEngine.ts`, `atsParser.ts`, `server.ts`, `chromeExtensionBuilder.ts`, `storage.ts`, `SettingsLgpd.tsx`):**
+     - Eliminado o preenchimento cego do placeholder legado `$145,000` → `$12,100 USD/month` via `isUneditedTemplateSalary()` e `DEFAULT_SETTINGS` em modo **Auto (Market-Calibrated)**.
+     - Novo motor `estimateRealisticMarketSalary()` cruzando **CV (anos, senioridade, inglês, fit de skills) × tipo de empresa (LATAM nearshore como AssureSoft vs produto US/EU direto vs Brasil CLT/PJ) × localização × cargo × faixa da vaga**, servindo de âncora real para `/api/ai/autofill` (`ThinkingLevel.LOW`) com justificativa (`reasoning`) visível em cada campo preenchido.
+     - Extração real de hiperlinks embutidos no PDF via `page.getAnnotations()` (capturando `https://www.linkedin.com/in/cybercris/` e `https://github.com/cybercris`) + `normalizeValidProfileUrl()` bloqueando strings literais como `"LinkedIn"` em campos de URL.
+
+---
+
+### `v2.4` — Pivot Real-User v1.0, PT-BR Automático, Extensão Nível OwlApply (`bridge.js`), Onboarding Limpo & MCP Simulador de Usuário Real *(Versão Atual)*
+- **Prompt-chave:**
+  - Revisão crítica na visão de usuário real: esconder abas desnecessárias para v1.0 sem apagá-las (`Copilot`, `QA & Drive`, `Mock Interview`, `Settings`), remover pré-preenchimento do Lucas Ferreira exigindo entrada + upload do CV real, traduzir automaticamente para **PT-BR** (Recife/Brasil), eliminar jargões (*"Non-Destructive Tailor"*), corrigir auto-sync de CV para o Side Panel aberto, impedir o Side Panel de abrir no `localhost:3000`, explicar/tratar `auth/unauthorized-domain`, e construir um **MCP Playwright simulador de usuário real + IA crítica de UX**.
+- **Estado entregue & verificado:**
+  - **Superfície v1.0 limpa (`src/core/featureFlags.ts` + `src/core/i18n.ts` + `OnboardingGate.tsx` + `TopNav.tsx`):** apenas 4 abas core em PT-BR (**Explorar Vagas**, **Candidatura por E-mail**, **Meus Currículos**, **Minhas Candidaturas**), menu consolidado **Conta & Preferências**, onboarding 1-passo com upload real de PDF (zero Lucas Ferreira) e recuperação amigável do `auth/unauthorized-domain`.
+  - **Extensão Chrome `v2.4.0` (`chromeExtensionBuilder.ts`):** `setOptions({ enabled: false })` global + abertura estrita por `tabId` (nunca abre em `localhost`/`127.0.0.1`/WhatsApp), correção das chaves `vagapilot_v1_active_resume_id` e `vagapilot_v1_tracked_jobs`, e `bridge.js` + `chrome.storage.onChanged` atualizando o Side Panel aberto em `0ms` ao subir um novo CV.
+  - **MCP Simulador de Usuário Real + IA Crítica (`scripts/sim-user-critic.mjs` + `mcp/vagapilot-mcp-server.ts`):** ferramentas `vagapilot_sim_user_journey` e `vagapilot_critique_ux_as_user` + `npm run sim:user` + guia de produto em `docs/GUIA_PRODUTO_V1.md`.
+
+---
+
 ## O Que Fazer Agora no Google Antigravity (Onde Paramos)
 
 1. **Inicializar Git local:** `git init && git add . && git commit -m "chore: import VagaPilot v2.3 from AI Studio"` (a partir daqui, vincule cada nova feature/versão `v2.4+` ao hash do commit neste arquivo).

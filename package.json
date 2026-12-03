@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test src/core/scoring.test.ts src/core/piiSanitizer.test.ts src/core/autofillEngine.test.ts src/core/urlUtils.test.ts src/core/gmailService.test.ts firestore.rules.test.ts",
     "qa": "node scripts/qa-agent.mjs",
+    "sim:user": "node scripts/sim-user-critic.mjs",
     "mcp": "tsx mcp/vagapilot-mcp-server.ts",
     "build:extension": "tsx scripts/export-extension.ts"
   },
@@ -38,7 +39,8 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.0",
+    "playwright-core": "^1.65.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",

@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeMatchScore, computeInstantLocalPreScan } from './scoring';
+import {
+  computeMatchScore,
+  computeInstantLocalPreScan,
+  extractJdCatalogSkills,
+} from './scoring';
+import { normalizeExtractedResumeText } from './atsParser';
 import type { MatchEvidence } from './types';
 
 test('computes deterministic weighted match score with 2x critical requirements', () => {
@@ -137,5 +142,74 @@ test('computeInstantLocalPreScan extracts matched and missing JD stack in 0ms', 
   assert.ok(pre.missingSkills.includes('Kubernetes'));
   assert.equal(pre.estimatedSkillsPercent, Math.round((4 / 6) * 100));
 });
+
+test('extractJdCatalogSkills and pre-scan detect Event-driven and MUI/Ant Design/TanStack with synonym matching (AssureSoft regression)', () => {
+  const assuresoftJd = `
+    Senior Tech Lead — AssureSoft
+    Requirements:
+    - 7+ years of backend development experience with Node.js, microservices and serverless architectures.
+    - Strong fullstack development experience with React and TypeScript on the frontend and Node.js and GraphQL on the backend.
+    - Solid expertise in GraphQL APIs, REST APIs, event-driven architectures, and Micro Frontends.
+    - Strong hands-on experience with AWS services, including Lambda, API Gateway, S3, DynamoDB, and RDS/Aurora.
+    - Experience with NoSQL databases (DynamoDB) and relational databases (PostgreSQL on RDS/Aurora).
+    - Strong experience with unit testing using Jest and React Testing Library, TDD, CI/CD pipelines.
+    - Experience evaluating and leveraging AI-assisted coding tools, including Claude Code, Amazon Q, GitHub Copilot, and MCP.
+    Nice to have:
+    - Experience with Frontend UI libraries (MUI / Ant Design / TanStack).
+  `;
+
+  const detected = extractJdCatalogSkills(assuresoftJd, 25);
+  assert.ok(detected.includes('Event-driven architectures'));
+  assert.ok(detected.includes('MUI / Material UI'));
+  assert.ok(detected.includes('Ant Design'));
+  assert.ok(detected.includes('TanStack'));
+  assert.ok(detected.includes('Micro Frontends'));
+  assert.ok(detected.includes('DynamoDB'));
+  assert.ok(detected.includes('AWS Lambda'));
+
+  const pre = computeInstantLocalPreScan(
+    [
+      'React',
+      'TypeScript',
+      'Micro-Frontends',
+      'Material UI',
+      'Ant Design',
+      'TanStack Query',
+      'Node.js',
+      'GraphQL',
+      'REST',
+      'Kafka',
+      'RabbitMQ',
+      'Event-Driven',
+      'PostgreSQL',
+      'Jest',
+      'CI/CD',
+      'AWS (ECS, S3, CloudFront, SQS, SNS, CloudWatch)',
+    ],
+    'Daily use of Claude, Cursor and GitHub Copilot, MCP, microservices.',
+    assuresoftJd
+  );
+
+  // Must match via synonym & hyphen normalization
+  assert.ok(pre.matchedSkills.includes('Event-driven architectures'));
+  assert.ok(pre.matchedSkills.includes('MUI / Material UI'));
+  assert.ok(pre.matchedSkills.includes('Ant Design'));
+  assert.ok(pre.matchedSkills.includes('TanStack'));
+  assert.ok(pre.matchedSkills.includes('Micro Frontends'));
+  assert.ok(pre.matchedSkills.includes('AWS'));
+
+  // Must honestly flag real sub-service gaps not present in the CV
+  assert.ok(pre.missingSkills.includes('DynamoDB'));
+  assert.ok(pre.missingSkills.includes('AWS Lambda'));
+});
+
+test('normalizeExtractedResumeText repairs broken PDF hyphens and replacement characters', () => {
+  const broken = 'Backend: Kafka, RabbitMQ, Event\uFFFDDriven, Micro-\nFrontends, Event- Driven, AWS\u2013S3';
+  const cleaned = normalizeExtractedResumeText(broken);
+  assert.ok(cleaned.includes('Event-Driven'));
+  assert.ok(cleaned.includes('Micro-Frontends'));
+  assert.ok(cleaned.includes('AWS-S3'));
+});
+
 
 

@@ -124,17 +124,21 @@ export function SettingsLgpd({
                 htmlFor="set-brl"
                 className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
               >
-                Salary Expectation (BRL / month)
+                Salary Expectation (BRL / month) — Optional Override
               </label>
               <input
                 id="set-brl"
                 type="text"
                 value={settings.salaryBrlMonthly}
+                placeholder="Auto (Market-Calibrated: CV × Company × Role)"
                 onChange={(e) =>
                   onUpdateSettings({ ...settings, salaryBrlMonthly: e.target.value })
                 }
                 className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm font-mono text-zinc-900 dark:text-zinc-100"
               />
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                Leave blank for realistic AI market calibration per job, or enter a fixed value to override.
+              </p>
             </div>
 
             <div>
@@ -142,17 +146,21 @@ export function SettingsLgpd({
                 htmlFor="set-usd"
                 className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1"
               >
-                Salary Expectation (USD / year)
+                Salary Expectation (USD) — Optional Override
               </label>
               <input
                 id="set-usd"
                 type="text"
                 value={settings.salaryUsdYearly}
+                placeholder="Auto (Market-Calibrated: CV × Company × LATAM/US)"
                 onChange={(e) =>
                   onUpdateSettings({ ...settings, salaryUsdYearly: e.target.value })
                 }
                 className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm font-mono text-zinc-900 dark:text-zinc-100"
               />
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                Leave blank to auto-calibrate realistic LATAM nearshore vs direct US/EU remote bands.
+              </p>
             </div>
 
             <div className="sm:col-span-2">

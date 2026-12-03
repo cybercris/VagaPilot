@@ -28,8 +28,8 @@ export function buildNativeChromeExtensionFiles(
     activeResumeId: options.activeResumeId || options.resumes?.[0]?.id || '',
     settings: options.settings || {
       contractType: 'Both',
-      salaryBrlMonthly: 'R$ 18.000',
-      salaryUsdYearly: '$120,000',
+      salaryBrlMonthly: '',
+      salaryUsdYearly: '',
       noticePeriod: '2 weeks',
       workAuthorization: 'Remote contractor / Brazil',
       defaultLanguages: 'Portuguese (Native), English (Fluent)',
@@ -40,12 +40,27 @@ export function buildNativeChromeExtensionFiles(
     },
   };
 
+  let safeOriginHost = '';
+  try {
+    safeOriginHost = new URL(safeOrigin).hostname.toLowerCase();
+  } catch {
+    safeOriginHost = '';
+  }
+
+  const bridgeMatches = Array.from(
+    new Set([
+      'http://localhost:3000/*',
+      'http://127.0.0.1:3000/*',
+      ...(safeOrigin.startsWith('http') ? [`${safeOrigin}/*`] : []),
+    ])
+  );
+
   const manifest = {
     manifest_version: 3,
     name: 'VagaPilot Copilot Side Panel',
-    version: '2.2.1',
+    version: '2.4.0',
     description:
-      'Job-site-aware Chrome Side Panel for VagaPilot: auto-hides on non-job sites (e.g. WhatsApp), auto-refreshes & caches job match scores per URL, autofills ATS forms, drafts cover letters, and chats with your CV.',
+      'Job-site-aware Chrome Side Panel for VagaPilot: never opens on localhost/WhatsApp/non-job sites, isolates state per tab, auto-syncs uploaded CVs in real time, and autofills ATS forms.',
     permissions: ['sidePanel', 'activeTab', 'tabs', 'scripting', 'storage'],
     host_permissions: ['<all_urls>'],
     action: {
@@ -56,25 +71,96 @@ export function buildNativeChromeExtensionFiles(
         suggested_key: {
           default: 'Alt+Shift+V',
         },
-        description: 'Toggle VagaPilot Copilot Side Panel on the current tab',
+        description: 'Toggle VagaPilot Copilot Side Panel on the current job tab',
       },
     },
     background: {
       service_worker: 'background.js',
     },
+    content_scripts: [
+      {
+        matches: bridgeMatches,
+        js: ['bridge.js'],
+        run_at: 'document_idle',
+      },
+    ],
     side_panel: {
       default_path: 'sidepanel.html',
     },
   };
 
-  const backgroundJs = `const NON_JOB_HOSTS = [
+  const bridgeJs = `// Real-time bridge between the open VagaPilot Web App and the Chrome Extension storage.
+// Runs ONLY on VagaPilot web app origins (localhost:3000 / configured appOrigin).
+(function () {
+  function syncLocalStorageToExtension() {
+    try {
+      const rawResumes = localStorage.getItem('vagapilot_v1_resumes');
+      const rawActiveId = localStorage.getItem('vagapilot_v1_active_resume_id');
+      const rawSettings = localStorage.getItem('vagapilot_v1_settings');
+      const resumes = rawResumes ? JSON.parse(rawResumes) : [];
+      const activeResumeId = rawActiveId ? JSON.parse(rawActiveId) : '';
+      const settings = rawSettings ? JSON.parse(rawSettings) : null;
+      const payload = {};
+      if (Array.isArray(resumes)) {
+        payload.vp_resumes = resumes;
+        payload.vp_activeResumeId = activeResumeId || (resumes[0] && resumes[0].id) || '';
+      }
+      if (settings && typeof settings === 'object') {
+        payload.vp_settings = settings;
+      }
+      if (Object.keys(payload).length > 0) {
+        chrome.storage.local.set(payload).catch(() => {});
+      }
+    } catch {
+      // Ignore parse errors
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || !event.data || typeof event.data !== 'object') return;
+    if (event.data.type === 'VP_WEB_STATE_UPDATED') {
+      const payload = {};
+      if (Array.isArray(event.data.resumes)) {
+        payload.vp_resumes = event.data.resumes;
+        payload.vp_activeResumeId =
+          event.data.activeResumeId ||
+          (event.data.resumes[0] && event.data.resumes[0].id) ||
+          '';
+      }
+      if (event.data.settings && typeof event.data.settings === 'object') {
+        payload.vp_settings = event.data.settings;
+      }
+      if (Object.keys(payload).length > 0) {
+        chrome.storage.local.set(payload).catch(() => {});
+      }
+    }
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (
+      event.key === 'vagapilot_v1_resumes' ||
+      event.key === 'vagapilot_v1_active_resume_id' ||
+      event.key === 'vagapilot_v1_settings'
+    ) {
+      syncLocalStorageToExtension();
+    }
+  });
+
+  syncLocalStorageToExtension();
+  window.postMessage({ type: 'VP_EXTENSION_REQUEST_STATE' }, window.location.origin);
+})();
+`;
+
+  const backgroundJs = `const VAGAPILOT_APP_HOST = ${JSON.stringify(safeOriginHost)};
+const NON_JOB_HOSTS = [
   'web.whatsapp.com', 'whatsapp.com', 'mail.google.com', 'gmail.com',
   'calendar.google.com', 'docs.google.com', 'drive.google.com', 'meet.google.com',
   'youtube.com', 'www.youtube.com', 'netflix.com', 'spotify.com', 'open.spotify.com',
   'discord.com', 'slack.com', 'app.slack.com', 'twitter.com', 'x.com',
   'instagram.com', 'facebook.com', 'reddit.com', 'github.com',
-  'chatgpt.com', 'claude.ai', 'aistudio.google.com', 'localhost'
-];
+  'chatgpt.com', 'claude.ai', 'aistudio.google.com',
+  'localhost', '127.0.0.1', '0.0.0.0', '::1'
+].concat(VAGAPILOT_APP_HOST ? [VAGAPILOT_APP_HOST] : []);
 
 const JOB_ATS_HOST_PATTERNS = [
   /(^|\\.)ashbyhq\\.com$/i,
@@ -195,10 +281,10 @@ function syncAllOpenTabs() {
 }
 
 function initExtensionSidePanel() {
-  // Ensure global side panel is enabled (clears any stale v2.2.0 global disabled state)
-  // so window-level open({ windowId }) works, then immediately disable non-job tabs per-tab.
+  // OwlApply-style strict isolation: disable Side Panel globally by default so it NEVER flashes or opens
+  // on localhost:3000, WhatsApp, Gmail, or non-job tabs; enable strictly per-tabId on real job pages.
   chrome.sidePanel
-    .setOptions({ path: 'sidepanel.html', enabled: true })
+    .setOptions({ enabled: false })
     .catch(() => {})
     .finally(syncAllOpenTabs);
 }
@@ -207,8 +293,8 @@ chrome.runtime.onInstalled.addListener(initExtensionSidePanel);
 chrome.runtime.onStartup.addListener(initExtensionSidePanel);
 
 // CRITICAL MV3 RULE: NEVER use \`await\` before chrome.sidePanel.open(), or Chrome drops the user gesture!
-// Queue setOptions() synchronously, then immediately call open({ windowId }) so the panel opens
-// AND automatically stays visible across all job tabs while auto-hiding on WhatsApp/non-job tabs.
+// Queue tab-scoped setOptions() synchronously, then open strictly for { tabId } so switching to localhost
+// or WhatsApp automatically hides the Side Panel while preserving independent job tab state.
 chrome.action.onClicked.addListener((tab) => {
   if (!tab || !tab.id) return;
   if (isBlockedNonJobUrl(tab.url || '')) {
@@ -220,15 +306,8 @@ chrome.action.onClicked.addListener((tab) => {
     .setOptions({ tabId: tab.id, path: 'sidepanel.html', enabled: true })
     .catch(() => {});
 
-  const openPromise =
-    typeof tab.windowId === 'number'
-      ? chrome.sidePanel.open({ windowId: tab.windowId })
-      : chrome.sidePanel.open({ tabId: tab.id });
-
-  openPromise.catch(() => {
-    chrome.sidePanel.open({ tabId: tab.id }).catch((err) => {
-      console.error('VagaPilot sidePanel.open error:', err);
-    });
+  chrome.sidePanel.open({ tabId: tab.id }).catch((err) => {
+    console.error('VagaPilot sidePanel.open error:', err);
   });
 });
 
@@ -750,7 +829,7 @@ button, select, input, textarea {
 `;
 
   const sidepanelJs = `const DEFAULT_API_ORIGIN = ${JSON.stringify(safeOrigin)};
-const SCAN_CACHE_KEY = 'vp_scan_cache_v2';
+const SCAN_CACHE_KEY = 'vp_scan_cache_v3';
 const SCAN_CACHE_MAX = 150;
 
 const NON_JOB_HOSTS = [
@@ -851,8 +930,8 @@ const state = {
   activeResumeId: '',
   settings: {
     contractType: 'Both',
-    salaryBrlMonthly: 'R$ 18.000',
-    salaryUsdYearly: '$120,000',
+    salaryBrlMonthly: '',
+    salaryUsdYearly: '',
     noticePeriod: '2 weeks',
     workAuthorization: 'Remote contractor / Brazil',
     defaultLanguages: 'Portuguese (Native), English (Fluent)',
@@ -975,31 +1054,91 @@ function saveCurrentSessionSnapshot() {
   };
 }
 
+function normalizeSkillText(input) {
+  return String(input || '')
+    .replace(/[\\u00AD\\u2010-\\u2014\\u2212]/g, '-')
+    .replace(/([A-Za-zÀ-ÿ])\\uFFFD([A-Za-zÀ-ÿ])/g, '$1-$2')
+    .replace(/([A-Za-zÀ-ÿ])-\\s+([A-Za-zÀ-ÿ])/g, '$1-$2')
+    .replace(/\\s+/g, ' ')
+    .toLowerCase();
+}
+
+function textHasSkillAlias(haystack, alias) {
+  const norm = normalizeSkillText(alias);
+  const esc = norm.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/-/g, '[-\\\\s]?');
+  const left = norm.startsWith('.') ? '(^|[^a-z0-9+#])' : '(^|[^a-z0-9+#.])';
+  const rx = new RegExp(left + esc + '(?=$|[^a-z0-9+#.]|\\\\.(?!\\\\w))', 'i');
+  return rx.test(haystack);
+}
+
 function computeLocalPreScan(cv, jobText) {
   if (!cv || !jobText) return null;
   const catalog = [
-    'TypeScript', 'JavaScript', 'React', 'Next.js', 'Node.js', 'GraphQL', 'REST',
-    'PostgreSQL', 'MySQL', 'MongoDB', 'DynamoDB', 'Redis', 'AWS', 'Lambda',
-    'Docker', 'Kubernetes', 'CI/CD', 'GitHub Actions', 'Jest', 'Playwright',
-    'Tailwind', 'NestJS', 'Express', 'Python', 'Go', 'Rust', 'Java', 'Kafka',
-    'Micro Frontends', 'Microservices', 'TDD', 'SQL'
+    { label: 'TypeScript', jd: ['typescript'], cv: ['typescript'] },
+    { label: 'JavaScript', jd: ['javascript'], cv: ['javascript'] },
+    { label: 'React', jd: ['react', 'react.js', 'reactjs'], cv: ['react', 'react.js', 'reactjs'] },
+    { label: 'Next.js', jd: ['next.js', 'nextjs'], cv: ['next.js', 'nextjs'] },
+    { label: 'Node.js', jd: ['node.js', 'nodejs'], cv: ['node.js', 'nodejs'] },
+    { label: 'GraphQL', jd: ['graphql'], cv: ['graphql', 'apollo'] },
+    { label: 'REST APIs', jd: ['rest apis', 'rest api', 'restful', 'rest'], cv: ['rest', 'rest apis', 'rest api', 'restful'] },
+    { label: 'Event-driven architectures', jd: ['event-driven architectures', 'event-driven architecture', 'event-driven', 'event driven'], cv: ['event-driven', 'event driven', 'kafka', 'rabbitmq', 'sqs', 'sns'] },
+    { label: 'Micro Frontends', jd: ['micro frontends', 'micro-frontends', 'microfrontend', 'mfe'], cv: ['micro frontends', 'micro-frontends', 'microfrontend', 'mfe'] },
+    { label: 'Microservices', jd: ['microservices', 'micro-services', 'microsserviços'], cv: ['microservices', 'micro-services', 'microsserviços'] },
+    { label: 'Serverless', jd: ['serverless'], cv: ['serverless', 'aws lambda', 'lambda'] },
+    { label: 'MUI / Material UI', jd: ['mui', 'material ui', 'material-ui'], cv: ['mui', 'material ui', 'material-ui'] },
+    { label: 'Ant Design', jd: ['ant design', 'antd'], cv: ['ant design', 'antd'] },
+    { label: 'TanStack', jd: ['tanstack', 'tanstack query', 'tanstack table'], cv: ['tanstack', 'tanstack query', 'tanstack table', 'react query'] },
+    { label: 'AWS', jd: ['aws', 'amazon web services'], cv: ['aws', 'amazon web services'] },
+    { label: 'AWS Lambda', jd: ['aws lambda', 'lambda'], cv: ['aws lambda', 'lambda'] },
+    { label: 'DynamoDB', jd: ['dynamodb'], cv: ['dynamodb'] },
+    { label: 'PostgreSQL', jd: ['postgresql', 'postgres', 'rds/aurora', 'aurora'], cv: ['postgresql', 'postgres'] },
+    { label: 'MongoDB', jd: ['mongodb'], cv: ['mongodb'] },
+    { label: 'Redis', jd: ['redis'], cv: ['redis'] },
+    { label: 'Docker', jd: ['docker'], cv: ['docker'] },
+    { label: 'Kubernetes', jd: ['kubernetes', 'k8s'], cv: ['kubernetes', 'k8s'] },
+    { label: 'CI/CD', jd: ['ci/cd', 'ci cd', 'github actions', 'azure devops'], cv: ['ci/cd', 'ci cd', 'github actions', 'azure devops'] },
+    { label: 'Jest', jd: ['jest'], cv: ['jest'] },
+    { label: 'Playwright', jd: ['playwright'], cv: ['playwright'] },
+    { label: 'TDD', jd: ['tdd', 'test-driven development'], cv: ['tdd', 'test-driven development', 'unit testing'] },
+    { label: 'AI-assisted development', jd: ['ai-assisted', 'ai assisted', 'claude code', 'github copilot', 'amazon q', 'mcp'], cv: ['ai-assisted', 'ai assisted', 'claude', 'cursor', 'github copilot', 'copilot', 'mcp', 'llm'] },
+    { label: 'Tailwind CSS', jd: ['tailwind', 'tailwind css'], cv: ['tailwind', 'tailwind css'] },
+    { label: 'NestJS', jd: ['nestjs'], cv: ['nestjs'] },
+    { label: 'Express', jd: ['express', 'express.js'], cv: ['express', 'express.js'] },
+    { label: 'Python', jd: ['python'], cv: ['python'] },
+    { label: 'Go', jd: ['golang', 'go'], cv: ['golang', 'go'] },
+    { label: 'Rust', jd: ['rust'], cv: ['rust'] },
+    { label: 'Java', jd: ['java'], cv: ['java'] },
+    { label: '.NET / C#', jd: ['.net', 'c#', 'asp.net'], cv: ['.net', 'c#', 'asp.net'] },
+    { label: 'Kafka', jd: ['kafka'], cv: ['kafka'] },
+    { label: 'RabbitMQ', jd: ['rabbitmq'], cv: ['rabbitmq'] },
+    { label: 'SQL', jd: ['sql'], cv: ['sql', 'postgresql', 'mysql'] },
   ];
   const skills = Array.isArray(cv.skills) ? cv.skills : [];
   const expText = Array.isArray(cv.experiences)
     ? cv.experiences.map((e) => (e.role || '') + ' ' + (e.bullets || []).join(' ')).join(' ')
     : '';
-  const cvBlob = (skills.join(' ') + ' ' + (cv.summary || '') + ' ' + expText).toLowerCase();
-  const jdBlob = jobText.toLowerCase();
-  const pool = Array.from(new Set(catalog.concat(skills.filter((s) => s && s.length >= 2 && s.length <= 28))));
+  const cvBlob = normalizeSkillText(skills.join(' ') + ' ' + (cv.summary || '') + ' ' + expText);
+  const jdBlob = normalizeSkillText(jobText);
   const matched = [];
   const missing = [];
-  for (const sk of pool) {
-    const esc = sk.toLowerCase().replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
-    const rx = new RegExp('(^|[^a-z0-9+#.])' + esc + '([^a-z0-9+#.]|$)', 'i');
-    if (!rx.test(jdBlob)) continue;
-    if (rx.test(cvBlob)) matched.push(sk);
-    else missing.push(sk);
-    if (matched.length + missing.length >= 12) break;
+  const seen = new Set();
+  for (const entry of catalog) {
+    if (!entry.jd.some((a) => textHasSkillAlias(jdBlob, a))) continue;
+    seen.add(entry.label.toLowerCase());
+    if (entry.cv.some((a) => textHasSkillAlias(cvBlob, a))) matched.push(entry.label);
+    else missing.push(entry.label);
+    if (matched.length + missing.length >= 18) break;
+  }
+  for (const sk of skills) {
+    if (matched.length + missing.length >= 18) break;
+    const t = String(sk || '').trim();
+    if (t.length < 2 || t.length > 32) continue;
+    const low = t.toLowerCase();
+    if (seen.has(low) || catalog.some((e) => e.label.toLowerCase() === low || e.jd.includes(low) || e.cv.includes(low))) continue;
+    if (textHasSkillAlias(jdBlob, t)) {
+      seen.add(low);
+      matched.push(t);
+    }
   }
   const total = matched.length + missing.length;
   return {
@@ -1196,6 +1335,48 @@ function matchSelectOption(options, candidates) {
   return null;
 }
 
+const LEGACY_TEMPLATE_SALARIES = new Set([
+  '',
+  'auto',
+  'auto (market-calibrated)',
+  '$145,000 usd/year',
+  '$145,000',
+  '$120,000',
+  '$120,000 usd/year',
+  'r$ 18.000/mês (clt) ou r$ 22.000/mês (pj)',
+  'r$ 18.000',
+]);
+
+function isUneditedTemplateSalary(raw) {
+  return LEGACY_TEMPLATE_SALARIES.has(String(raw || '').trim().toLowerCase());
+}
+
+function normalizeValidProfileUrl(raw, expectedKind) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length < 6) return null;
+  if (/^(linkedin|github|portfolio|website|n\\/a|none|-)$/i.test(trimmed)) return null;
+  if (/\\s/.test(trimmed)) return null;
+  const candidate = /^https?:\\/\\//i.test(trimmed)
+    ? trimmed
+    : /^[a-z0-9-]+(\\.[a-z0-9-]+)+(\\/.*)?$/i.test(trimmed)
+      ? 'https://' + trimmed
+      : '';
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    if (!parsed.hostname.includes('.')) return null;
+    if (expectedKind === 'linkedin') {
+      if (!/(^|\\.)linkedin\\.com$/i.test(parsed.hostname) || parsed.pathname.length < 3) return null;
+    }
+    if (expectedKind === 'github') {
+      if (/(^|\\.)github\\.com$/i.test(parsed.hostname) && parsed.pathname.length < 2) return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function runHeuristics(fields, resume, settings, job) {
   const resolved = [];
   const unresolved = [];
@@ -1214,11 +1395,12 @@ function runHeuristics(fields, resume, settings, job) {
     }
     if (f.type === 'file' || /\\b(resume|curr[ií]culo|cv)\\b/.test(haystack)) {
       const pdfName = resume.sourcePdfName || ((resume.basics?.fullName || 'Candidate').trim().replace(/\\s+/g, '_') + '_CV.pdf');
-      resolved.push({ fieldId: f.id, label: f.label || 'Resume / CV', value: pdfName, source: 'file', fieldType: 'file' });
+      resolved.push({ fieldId: f.id, label: f.label || 'Resume / CV', value: pdfName, source: 'file', fieldType: 'file', reasoning: 'Attached active resume PDF' });
       continue;
     }
 
     let val = null;
+    let reasoning = '';
     if (/first.?name|primeiro.?nome/.test(haystack)) {
       val = nameParts[0] || '';
     } else if (/last.?name|sobrenome|surname/.test(haystack)) {
@@ -1230,14 +1412,18 @@ function runHeuristics(fields, resume, settings, job) {
     } else if (f.type === 'tel' || /phone|telefone|celular|whatsapp/.test(haystack)) {
       val = resume.basics?.phone || '';
     } else if (/linkedin/.test(haystack)) {
-      val = resume.basics?.linkedin || '';
+      val = normalizeValidProfileUrl(resume.basics?.linkedin, 'linkedin');
+      if (val) reasoning = 'Verified LinkedIn URL from Resume Basics';
     } else if (/github/.test(haystack)) {
-      val = resume.basics?.github || '';
+      val = normalizeValidProfileUrl(resume.basics?.github, 'github');
+      if (val) reasoning = 'Verified GitHub URL from Resume Basics';
     } else if (/portfolio|website|site/.test(haystack)) {
-      val = resume.basics?.portfolio || '';
+      val = normalizeValidProfileUrl(resume.basics?.portfolio, 'any');
+      if (val) reasoning = 'Verified Portfolio URL from Resume Basics';
     } else if (/\\bcountry\\b|residence|pa[ií]s|resid[êe]ncia/.test(haystack)) {
       const country = extractCountry(resume.basics?.location, isPt);
       val = f.type === 'select' ? (matchSelectOption(f.options, [country, 'Brazil', 'Brasil']) || country) : country;
+      reasoning = 'Extracted Country of Residence from Resume Location';
     } else if (/location|city|cidade|endere/.test(haystack)) {
       val = resume.basics?.location || '';
     } else if (/english|ingl[êe]s/.test(haystack)) {
@@ -1251,6 +1437,7 @@ function runHeuristics(fields, resume, settings, job) {
         ? ['C1', 'B2', 'Advanced', 'Avançado']
         : ['B1', 'B2', 'Intermediate', 'Intermediário'];
       val = f.type === 'select' ? matchSelectOption(f.options, cands) : (eng?.proficiency || 'C1');
+      reasoning = 'Matched English proficiency from Resume Languages';
     } else if (/clt|pj|contrata|engagement|contract/.test(haystack)) {
       const pref = settings.contractType || 'Both';
       const cands = pref === 'CLT' ? ['CLT', 'EOR'] : pref === 'PJ' ? ['PJ', 'Contractor'] : ['Open', 'Aceito', 'CLT', 'Contractor'];
@@ -1259,17 +1446,29 @@ function runHeuristics(fields, resume, settings, job) {
       const wantsBrl = /\\bbrl\\b|r\\$|reais|real/.test(haystack);
       const wantsUsd = !wantsBrl && /\\busd\\b|\\$|dollar|d[oó]lar/.test(haystack);
       const wantsMonthly = /month|mensal|\\/m[eê]s|per\\s*month/.test(haystack);
-      if (wantsUsd && wantsMonthly) {
-        const m = String(settings.salaryUsdYearly || '').replace(/,/g, '').match(/\\d{4,6}/);
-        if (m) {
-          const yr = Number(m[0]);
-          const mo = yr > 25000 ? Math.round(yr / 12 / 100) * 100 : yr;
-          val = '$' + mo.toLocaleString('en-US') + ' USD/month';
+      const hasCustomUsd = !isUneditedTemplateSalary(settings.salaryUsdYearly);
+      const hasCustomBrl = !isUneditedTemplateSalary(settings.salaryBrlMonthly);
+      if (wantsUsd && hasCustomUsd) {
+        if (wantsMonthly) {
+          const m = String(settings.salaryUsdYearly || '').replace(/,/g, '').match(/\\d{3,6}/);
+          if (m) {
+            const rawNum = Number(m[0]);
+            const mo = rawNum > 25000 ? Math.round(rawNum / 12 / 100) * 100 : rawNum;
+            val = '$' + mo.toLocaleString('en-US') + ' USD/month';
+            reasoning = 'Converted your custom Settings USD expectation to Monthly USD';
+          }
+        } else {
+          val = settings.salaryUsdYearly;
+          reasoning = 'Matched your custom Settings USD target';
         }
+      } else if ((wantsBrl || (isPt && !wantsUsd)) && hasCustomBrl) {
+        val = settings.salaryBrlMonthly;
+        reasoning = 'Matched your custom Settings BRL/month target';
+      } else if (!wantsBrl && !isPt && hasCustomUsd) {
+        val = settings.salaryUsdYearly;
+        reasoning = 'Matched your custom Settings USD target';
       }
-      if (!val) {
-        val = (wantsBrl || (isPt && !wantsUsd)) ? settings.salaryBrlMonthly : settings.salaryUsdYearly;
-      }
+      // If no custom override is locked, leave val=null so Stage 2 AI calibrates realistically (CV × Employer × Location × Role)!
     } else if (/notice|disponibilidade|in[ií]cio|start.?date/.test(haystack)) {
       val = f.type === 'select'
         ? matchSelectOption(f.options, [settings.noticePeriod, '30 dias', '30 days', 'Imediata'])
@@ -1277,7 +1476,7 @@ function runHeuristics(fields, resume, settings, job) {
     }
 
     if (val) {
-      resolved.push({ fieldId: f.id, label: f.label || f.name, value: val, source: 'heuristic', fieldType: f.type });
+      resolved.push({ fieldId: f.id, label: f.label || f.name, value: val, source: 'heuristic', fieldType: f.type, reasoning });
     } else {
       unresolved.push(f);
     }
@@ -1453,20 +1652,74 @@ async function readActiveTabDom() {
   const results = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: () => {
-      const h1 = document.querySelector('h1')?.textContent?.trim() || '';
       const docTitle = document.title || '';
-      const title = h1 || docTitle || 'Job Posting';
       const metaSite = document.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || '';
 
-      // Prefer semantic main job container to drop nav/footer noise and speed up Gemini by 50%+
+      // Prefer ATS-specific job description container first, then semantic main container
       const mainContainer =
-        document.querySelector('main, article, [role="main"], .ashby-job-posting-brief-description, #content') ||
-        document.body;
-      const rawText = (mainContainer?.innerText || document.body?.innerText || '')
+        document.querySelector(
+          '#grnhse_app, .job-post-content, .job-description, [data-testid="job-description"], .ashby-job-posting-brief-description, .posting-page, main, article, [role="main"], #content'
+        ) || document.body;
+
+      // Pick the real job role heading, skipping generic wrapper headings like "Details" on AssureSoft/Drupal
+      const isGenericHeading = (t) => {
+        const clean = String(t || '').trim();
+        if (!clean || clean.length < 3 || clean.length > 110) return true;
+        if (/^(details(\\s*\\|.*)?|careers|jobs|open positions|job details|apply|apply now|overview|description|about us)$/i.test(clean)) return true;
+        if (metaSite && clean.toLowerCase() === metaSite.trim().toLowerCase()) return true;
+        return false;
+      };
+      const headingCandidates = Array.from(
+        (mainContainer || document).querySelectorAll('h1, h2')
+      )
+        .map((n) => (n.textContent || '').replace(/\\s+/g, ' ').trim())
+        .filter((t) => !isGenericHeading(t));
+      const fallbackH1 = document.querySelector('h1')?.textContent?.trim() || '';
+      const title = headingCandidates[0] || (!isGenericHeading(fallbackH1) ? fallbackH1 : '') || docTitle || 'Job Posting';
+
+      // Extract clean job posting text while stripping form/select/nav/footer bloat so Nice-to-Have sections never get truncated
+      const SKIP_TAGS = new Set(['FORM', 'SELECT', 'OPTION', 'NAV', 'FOOTER', 'HEADER', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG']);
+      const BLOCK_TAGS = new Set(['P', 'LI', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BR', 'SECTION', 'ARTICLE', 'TR', 'UL', 'OL']);
+      const parts = [];
+      const walkJobText = (node) => {
+        if (!node) return;
+        if (node.nodeType === 3) {
+          const v = (node.nodeValue || '').replace(/\\s+/g, ' ');
+          if (v.trim()) parts.push(v);
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        const tag = node.tagName;
+        if (SKIP_TAGS.has(tag)) return;
+        if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return;
+        try {
+          const st = window.getComputedStyle(node);
+          if (st.display === 'none' || st.visibility === 'hidden') return;
+        } catch {
+          // Ignore computed style failure
+        }
+        const isBlock = BLOCK_TAGS.has(tag);
+        if (isBlock) parts.push('\\n');
+        for (let child = node.firstChild; child; child = child.nextSibling) {
+          walkJobText(child);
+        }
+        if (isBlock) parts.push('\\n');
+      };
+      walkJobText(mainContainer || document.body);
+      let rawText = parts
+        .join('')
         .replace(/\\r/g, '')
+        .replace(/[ \\t]+\\n/g, '\\n')
+        .replace(/\\n[ \\t]+/g, '\\n')
         .replace(/\\n{3,}/g, '\\n\\n')
-        .trim()
-        .slice(0, 7500);
+        .trim();
+      if (rawText.length < 120) {
+        rawText = (mainContainer?.innerText || document.body?.innerText || '')
+          .replace(/\\r/g, '')
+          .replace(/\\n{3,}/g, '\\n\\n')
+          .trim();
+      }
+      rawText = rawText.slice(0, 14000);
 
       const fields = [];
       const nodes = document.querySelectorAll('input, textarea, select, [role="combobox"]');
@@ -1721,7 +1974,9 @@ async function syncFromOpenVagaPilotTab() {
       target: { tabId: vpTab.id },
       func: () => ({
         resumes: localStorage.getItem('vagapilot_v1_resumes'),
-        activeResumeId: localStorage.getItem('vagapilot_v1_active_resume'),
+        activeResumeId:
+          localStorage.getItem('vagapilot_v1_active_resume_id') ||
+          localStorage.getItem('vagapilot_v1_active_resume'),
         settings: localStorage.getItem('vagapilot_v1_settings'),
       }),
     });
@@ -1732,8 +1987,15 @@ async function syncFromOpenVagaPilotTab() {
       throw new Error('No saved CVs found in the open VagaPilot tab yet.');
     }
 
+    let parsedActiveId = '';
+    try {
+      parsedActiveId = data.activeResumeId ? JSON.parse(data.activeResumeId) : '';
+    } catch {
+      parsedActiveId = String(data.activeResumeId || '');
+    }
+
     state.resumes = parsedResumes;
-    state.activeResumeId = data.activeResumeId || parsedResumes[0].id;
+    state.activeResumeId = parsedActiveId || parsedResumes[0].id;
     if (data.settings) {
       state.settings = { ...state.settings, ...JSON.parse(data.settings) };
     }
@@ -1787,7 +2049,9 @@ async function handleSaveJobToTracker() {
         description: state.pageJob.description || '',
         stage: 'Bookmarked',
         matchScore: score.overallScore,
-        savedAt: new Date().toISOString(),
+        resumeIdUsed: cv?.id || '',
+        resumeLabelUsed: cv?.sourcePdfName || cv?.label || '',
+        createdAt: new Date().toISOString(),
         notes: 'Saved from VagaPilot Chrome Side Panel (' + score.overallScore + '% match).',
         matchEvidence: state.matchEvidence,
       };
@@ -1795,7 +2059,7 @@ async function handleSaveJobToTracker() {
         target: { tabId: vpTab.id },
         args: [trackedJob],
         func: (newJob) => {
-          const key = 'vagapilot_v1_jobs';
+          const key = 'vagapilot_v1_tracked_jobs';
           const existing = JSON.parse(localStorage.getItem(key) || '[]');
           const idx = existing.findIndex((j) => j.url && newJob.url && j.url === newJob.url);
           if (idx >= 0) {
@@ -1804,6 +2068,7 @@ async function handleSaveJobToTracker() {
             existing.unshift(newJob);
           }
           localStorage.setItem(key, JSON.stringify(existing));
+          window.postMessage({ type: 'VP_EXTENSION_JOB_SAVED', job: newJob }, window.location.origin);
         },
       });
       state.statusMsg = 'Saved to VagaPilot Job Tracker & cached locally.';
@@ -1950,6 +2215,7 @@ async function handleResolveAiFields(silentInject = false) {
       value: m.value,
       source: 'ai',
       fieldType: fieldMap.get(m.fieldId)?.type || 'text',
+      reasoning: m.reasoning || '',
     }));
     if (state.currentNormalizedUrl === targetUrl) {
       state.autofillMappings = [
@@ -2142,7 +2408,9 @@ function render() {
       + '<div class="spinner"></div>'
       + '<div style="min-width:0; flex:1;">'
       + '<div style="font-weight:700; font-size:12px; color:#f4f4f5;" id="vp-scan-stage">' + escapeHtml(state.loadingStage || 'Scanning job page...') + '</div>'
-      + '<div class="muted">Gemini 4 Hydrogen (high accuracy) · <span id="vp-scan-timer">' + state.loadingSec + 's</span></div>'
+      + '<div class="muted">'
+      + (/hydrogen/i.test(state.loadingStage || '') ? 'Gemini 4 Hydrogen (deep audit)' : 'Gemini 3.1 Flash-Lite (fast reasoning)')
+      + ' · <span id="vp-scan-timer">' + state.loadingSec + 's</span></div>'
       + '</div></div>';
     if (state.activeTab === 'match' && state.instantPreScan && (state.instantPreScan.matchedSkills.length + state.instantPreScan.missingSkills.length > 0)) {
       html += '<div class="card">'
@@ -2288,6 +2556,7 @@ function render() {
           + '<div class="row" style="justify-content:space-between;"><strong style="font-size:11px;">' + escapeHtml(m.label) + '</strong>'
           + '<span class="muted" style="text-transform:uppercase;">' + escapeHtml(m.source) + '</span></div>'
           + '<textarea class="input af-input" data-field-id="' + escapeHtml(m.fieldId) + '" rows="' + (m.value.length > 70 ? 3 : 1) + '">' + escapeHtml(m.value) + '</textarea>'
+          + (m.reasoning ? '<div class="muted" style="font-size:10px;line-height:1.35;">' + escapeHtml(m.reasoning) + '</div>' : '')
           + '</div>';
       }
     }
@@ -2592,6 +2861,49 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
+// Real-time auto-sync: whenever the user uploads, edits, or switches a CV in VagaPilot Web App,
+// bridge.js writes to chrome.storage.local and this listener updates the open Side Panel in 0ms!
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local') return;
+  let cvChanged = false;
+  if (changes.vp_resumes && Array.isArray(changes.vp_resumes.newValue)) {
+    state.resumes = changes.vp_resumes.newValue;
+    cvChanged = true;
+  }
+  if (changes.vp_activeResumeId && typeof changes.vp_activeResumeId.newValue === 'string') {
+    state.activeResumeId = changes.vp_activeResumeId.newValue;
+    cvChanged = true;
+  }
+  if (changes.vp_settings && changes.vp_settings.newValue && typeof changes.vp_settings.newValue === 'object') {
+    state.settings = { ...state.settings, ...changes.vp_settings.newValue };
+  }
+  if (cvChanged) {
+    if (!state.resumes.some((r) => r.id === state.activeResumeId)) {
+      state.activeResumeId = state.resumes[0]?.id || '';
+    }
+    renderCvSelect();
+    const activeCv = getActiveResume();
+    if (activeCv && state.pageJob) {
+      state.instantPreScan = computeLocalPreScan(activeCv, state.pageJob.description || '');
+      const cacheKey = getCacheKey(state.currentNormalizedUrl, activeCv.id);
+      if (state.scanCache[cacheKey]) {
+        state.matchEvidence = state.scanCache[cacheKey].evidence;
+        state.cachedScanMeta = { cached: true, savedAt: state.scanCache[cacheKey].savedAt };
+      } else {
+        state.matchEvidence = null;
+        state.cachedScanMeta = null;
+      }
+      const heur = runHeuristics(state.pageFields || [], activeCv, state.settings, state.pageJob);
+      state.autofillMappings = heur.resolved;
+      state.unresolvedFields = heur.unresolved;
+    }
+    state.statusMsg = activeCv
+      ? 'CV sincronizado automaticamente: ' + (activeCv.sourcePdfName || activeCv.label)
+      : 'CVs sincronizados.';
+    render();
+  }
+});
+
 async function bootstrap() {
   const stored = await chrome.storage.local.get([
     'vp_apiOrigin',
@@ -2652,6 +2964,11 @@ bootstrap();
       filename: 'background.js',
       mimeType: 'application/javascript',
       content: backgroundJs,
+    },
+    {
+      filename: 'bridge.js',
+      mimeType: 'application/javascript',
+      content: bridgeJs,
     },
     {
       filename: 'sidepanel.html',

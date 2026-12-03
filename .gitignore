@@ -8,3 +8,5 @@ coverage/
 !.env.example
 qa-artifacts/
 vagapilot-extension/
+public/Cristiano_Soares_*.pdf
+public/qa-reports/user-sim/

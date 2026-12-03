@@ -61,6 +61,22 @@ export function generateAtsPlainText(resume: ResumeProfile): string {
 }
 
 /**
+ * Normalizes extracted PDF / pasted resume text so soft hyphens, Unicode dashes,
+ * replacement characters (e.g., "Event\uFFFDDriven"), and line-wrapped hyphenated skills
+ * ("Event- Driven", "Micro- Frontends") are preserved cleanly for parsing & matching.
+ */
+export function normalizeExtractedResumeText(raw: string): string {
+  return String(raw || '')
+    .replace(/\r/g, '')
+    .replace(/([A-Za-zÀ-ÿ])\uFFFD([A-Za-zÀ-ÿ])/g, '$1-$2')
+    .replace(/[\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-')
+    .replace(/([A-Za-zÀ-ÿ])-\s*\n\s*([A-Za-zÀ-ÿ])/g, '$1-$2')
+    .replace(/\b(Event|Micro|Full|Front|Back|Server|Test|AI)-\s+([A-Za-zÀ-ÿ]+)/gi, '$1-$2')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+/**
  * Extracts raw text from a user-uploaded PDF completely client-side via pdfjs-dist.
  * No file bytes ever leave the browser before text extraction and LGPD PII redaction.
  */
@@ -74,6 +90,7 @@ export async function extractTextFromPdfFile(file: File): Promise<string> {
   const pdf = await loadingTask.promise;
 
   const pageTexts: string[] = [];
+  const extractedLinks = new Set<string>();
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
@@ -81,9 +98,24 @@ export async function extractTextFromPdfFile(file: File): Promise<string> {
       .map((item) => ('str' in item ? item.str : ''))
       .filter((s) => s.length > 0);
     pageTexts.push(strings.join(' '));
+
+    try {
+      const annotations = await page.getAnnotations();
+      for (const annot of annotations as Array<{ url?: string; unsafeUrl?: string }>) {
+        const href = String(annot?.url || annot?.unsafeUrl || '').trim();
+        if (/^https?:\/\//i.test(href) && href.length <= 500) {
+          extractedLinks.add(href);
+        }
+      }
+    } catch {
+      // Optional link annotation extraction
+    }
   }
 
-  const combined = pageTexts.join('\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+  let combined = normalizeExtractedResumeText(pageTexts.join('\n\n'));
+  if (extractedLinks.size > 0) {
+    combined = `${combined}\n\nEXTRACTED PDF HYPERLINKS:\n${Array.from(extractedLinks).join('\n')}`;
+  }
   if (!combined) {
     throw new Error(
       'No selectable text found in this PDF (it may be a scanned image). Please paste your resume text below.'
