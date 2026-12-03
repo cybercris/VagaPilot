@@ -43,7 +43,24 @@ import {
   SIMULATOR_JOBS,
 } from './core/sampleData';
 import { fetchJobFromUrl, type GeminiClientOptions } from './core/geminiService';
-import { validatePublicJobUrl } from './core/urlUtils';
+import {
+  buildChromeExtensionFiles,
+  createZipBytes,
+  validatePublicJobUrl,
+} from './core/urlUtils';
+import {
+  getFeatureFlags,
+  getVisibleWorkspaceTabs,
+  isDevModeEnabled,
+  setDevModeEnabled,
+} from './core/featureFlags';
+import {
+  detectInitialLocale,
+  getUiCopy,
+  saveLocalePreference,
+  type AppLocale,
+} from './core/i18n';
+import { OnboardingGate } from './components/OnboardingGate';
 import {
   clearGmailAccessToken,
   connectGmailAccess,
@@ -94,29 +111,91 @@ const INITIAL_PASTED_JOB: JobPosting = {
   isSimulator: false,
 };
 
+const LOCAL_SESSION_KEY = 'vagapilot_v1_local_session';
+const ONBOARDING_SKIPPED_KEY = 'vagapilot_v1_onboarding_skipped';
+
+const EMPTY_RESUME_PLACEHOLDER: ResumeProfile = {
+  id: 'cv-empty-draft',
+  label: 'Novo Currículo',
+  language: 'pt-BR',
+  template: 'modern',
+  updatedAt: new Date(0).toISOString(),
+  basics: {
+    fullName: '',
+    headline: '',
+    email: '',
+    phone: '',
+    location: '',
+    linkedin: '',
+    github: '',
+    portfolio: '',
+  },
+  summary: '',
+  experiences: [],
+  skills: [],
+  education: [],
+  languages: [],
+};
+
 export default function App() {
-  // Firebase Auth & in-memory Gmail OAuth state
+  // Feature flags (?dev=1) & auto-detected PT-BR/EN locale
+  const [devMode, setDevMode] = useState<boolean>(() => isDevModeEnabled());
+  const [locale, setLocale] = useState<AppLocale>(() => detectInitialLocale());
+  const featureFlags = useMemo(() => getFeatureFlags(devMode), [devMode]);
+  const visibleTabs = useMemo(() => getVisibleWorkspaceTabs(devMode), [devMode]);
+  const copy = useMemo(() => getUiCopy(locale), [locale]);
+
+  // Firebase Auth, friendly auth error & local session fallback (zero fake pre-filled data)
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [localSessionActive, setLocalSessionActive] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(LOCAL_SESSION_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [onboardingSkipped, setOnboardingSkipped] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(ONBOARDING_SKIPPED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [gmailAccessToken, setGmailAccessToken] = useState<string | null>(null);
   const [gmailConnecting, setGmailConnecting] = useState<boolean>(false);
   const seededCloudForUidRef = useRef<string | null>(null);
 
-  // Persisted core domain state (local-first with optional Firestore sync)
+  // Persisted core domain state: clean empty start for v1.0 real users (sample data ONLY in ?dev=1)
   const [resumes, setResumes] = useState<ResumeProfile[]>(() => {
-    const fallback = [createSampleSeniorFullStackResume()];
-    const loaded = loadResumes(fallback);
-    return loaded.length > 0 ? loaded : fallback;
+    const dev = isDevModeEnabled();
+    const loaded = loadResumes([]);
+    if (dev) {
+      return loaded.length > 0 ? loaded : [createSampleSeniorFullStackResume()];
+    }
+    // Filter out untouched legacy Lucas Ferreira demo CV for real v1.0 users
+    return loaded.filter((r) => r.id !== 'cv-sample-senior-en');
   });
 
-  const [activeResumeId, setActiveResumeId] = useState<string>(() =>
-    loadActiveResumeId('cv-sample-senior-en')
-  );
+  const [activeResumeId, setActiveResumeId] = useState<string>(() => {
+    const dev = isDevModeEnabled();
+    const saved = loadActiveResumeId('');
+    if (!dev && saved === 'cv-sample-senior-en') return '';
+    return saved;
+  });
 
-  const [trackedJobs, setTrackedJobs] = useState<TrackedJob[]>(() =>
-    loadTrackedJobs(createStarterTrackedJobs())
-  );
+  const [trackedJobs, setTrackedJobs] = useState<TrackedJob[]>(() => {
+    const dev = isDevModeEnabled();
+    const loaded = loadTrackedJobs([]);
+    if (dev) {
+      return loaded.length > 0 ? loaded : createStarterTrackedJobs();
+    }
+    return loaded.filter((j) => !j.id.startsWith('job-starter-'));
+  });
 
   const [interviewHistory, setInterviewHistory] = useState<InterviewReport[]>(() =>
     loadInterviewHistory()
@@ -140,10 +219,12 @@ export default function App() {
     settings,
   };
 
-  // Navigation & UI state (collapse side drawer by default on mobile viewports)
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('copilot');
+  // Navigation & UI state (v1.0 defaults to Explore Jobs; devMode defaults to Copilot)
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() =>
+    isDevModeEnabled() ? 'copilot' : 'explore'
+  );
   const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+    typeof window !== 'undefined' ? isDevModeEnabled() && window.innerWidth >= 1024 : false
   );
   const [resumeSubTab, setResumeSubTab] = useState<ResumeStudioTab>('editor');
   const [tailorMissingKeywords, setTailorMissingKeywords] = useState<string[]>([]);
@@ -185,11 +266,68 @@ export default function App() {
     }, 3400);
   }, []);
 
-  // Ensure activeResume always resolves
+  // Ensure activeResume always resolves cleanly without falling back to fake Lucas Ferreira data
   const activeResume = useMemo(
-    () => resumes.find((r) => r.id === activeResumeId) || resumes[0],
+    () => resumes.find((r) => r.id === activeResumeId) || resumes[0] || EMPTY_RESUME_PLACEHOLDER,
     [resumes, activeResumeId]
   );
+
+  // Real-time auto-sync broadcast to the Chrome Extension bridge.js whenever CVs/settings change
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const broadcastState = () => {
+      window.postMessage(
+        {
+          type: 'VP_WEB_STATE_UPDATED',
+          resumes,
+          activeResumeId: resumes.length > 0 ? activeResume.id : '',
+          settings,
+          locale,
+        },
+        window.location.origin
+      );
+    };
+    broadcastState();
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || !event.data || typeof event.data !== 'object') {
+        return;
+      }
+      if (event.data.type === 'VP_EXTENSION_REQUEST_STATE') {
+        broadcastState();
+      } else if (event.data.type === 'VP_EXTENSION_JOB_SAVED' && event.data.job) {
+        const incoming = event.data.job as TrackedJob;
+        setTrackedJobs((prev) => {
+          const idx = prev.findIndex((j) => j.url && incoming.url && j.url === incoming.url);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...incoming };
+            return next;
+          }
+          return [incoming, ...prev];
+        });
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [resumes, activeResume.id, settings, locale]);
+
+  // Also sync when the Chrome Extension updates vagapilot_v1_tracked_jobs in localStorage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'vagapilot_v1_tracked_jobs' && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) setTrackedJobs(parsed);
+        } catch {
+          // Ignore malformed storage payload
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // Active job context shared with Copilot Drawer and Resume Studio
   const activeJob: JobPosting = useMemo(() => {
@@ -394,17 +532,79 @@ export default function App() {
   // Auth handlers
   const handleSignInGoogle = async () => {
     setAuthBusy(true);
+    setAuthError(null);
     try {
       const signedInUser = await signInWithGoogle();
-      showToast(`Signed in as ${signedInUser.email || signedInUser.displayName || 'Google User'}. Cloud Sync active.`);
+      showToast(
+        locale === 'pt-BR'
+          ? `Conectado como ${signedInUser.email || signedInUser.displayName || 'Google'}. Sincronização na nuvem ativa.`
+          : `Signed in as ${signedInUser.email || signedInUser.displayName || 'Google User'}. Cloud Sync active.`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
       if (!msg.includes('popup-closed-by-user')) {
-        showToast(msg);
+        setAuthError(msg);
+        showToast(
+          /unauthorized-domain/i.test(msg)
+            ? locale === 'pt-BR'
+              ? 'Domínio localhost não autorizado no Firebase. Adicione "localhost" em Authentication → Authorized domains ou use o Modo Local.'
+              : 'localhost is not in Firebase Authorized domains. Add "localhost" in Firebase Console or continue in Local Mode.'
+            : msg
+        );
       }
     } finally {
       setAuthBusy(false);
     }
+  };
+
+  const handleContinueLocal = () => {
+    try {
+      window.localStorage.setItem(LOCAL_SESSION_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
+    setLocalSessionActive(true);
+    setAuthError(null);
+  };
+
+  const handleChangeLocale = (next: AppLocale) => {
+    setLocale(next);
+    saveLocalePreference(next);
+  };
+
+  const handleToggleDevMode = (enabled: boolean) => {
+    setDevModeEnabled(enabled);
+    setDevMode(enabled);
+    if (!enabled && !['explore', 'email-apply', 'resume', 'tracker'].includes(activeTab)) {
+      setActiveTab('explore');
+      setDrawerOpen(false);
+    }
+  };
+
+  const handleDownloadExtensionZip = () => {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost:3000';
+    const files = buildChromeExtensionFiles({
+      appOrigin: origin,
+      resumes,
+      activeResumeId: resumes.length > 0 ? activeResume.id : '',
+      settings,
+    });
+    const zipBytes = createZipBytes(files);
+    const blob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vagapilot-chrome-extension-v2.4.zip';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(
+      locale === 'pt-BR'
+        ? 'Extensão Chrome v2.4 baixada! Descompacte e carregue em chrome://extensions.'
+        : 'Chrome Extension v2.4 downloaded! Unzip and load in chrome://extensions.'
+    );
   };
 
   const handleConnectGmail = useCallback(async (): Promise<string | null> => {
@@ -547,16 +747,22 @@ export default function App() {
     [activeJob, activeResume, user]
   );
 
-  // Open an explored/fetched job in Copilot Live Mode
+  // Open an explored/fetched job: in v1.0 open the Match Drawer cleanly over Explore (no jump to hidden Copilot tab)
   const handleOpenExploredJobInCopilot = useCallback(
     (job: JobPosting) => {
       setPastedJob(job);
       setWorkspaceMode('paste');
-      setActiveTab('copilot');
+      if (devMode) {
+        setActiveTab('copilot');
+      }
       setDrawerOpen(true);
-      showToast(`Loaded ${job.title} at ${job.company}. Click "Analyze Fit" in Copilot.`);
+      showToast(
+        locale === 'pt-BR'
+          ? `Vaga "${job.title}" (${job.company}) carregada! Clique em "Analyze Fit" no painel lateral.`
+          : `Loaded ${job.title} at ${job.company}. Click "Analyze Fit" in the drawer.`
+      );
     },
-    [showToast]
+    [devMode, locale, showToast]
   );
 
   // Save an explored lead directly to Job Tracker
@@ -685,9 +891,22 @@ export default function App() {
 
   const handleClearAllData = () => {
     clearAllVagaPilotData();
-    const freshCv = createSampleSeniorFullStackResume();
-    setResumes([freshCv]);
-    setActiveResumeId(freshCv.id);
+    try {
+      window.localStorage.removeItem(LOCAL_SESSION_KEY);
+      window.localStorage.removeItem(ONBOARDING_SKIPPED_KEY);
+    } catch {
+      // Ignore
+    }
+    if (devMode) {
+      const freshCv = createSampleSeniorFullStackResume();
+      setResumes([freshCv]);
+      setActiveResumeId(freshCv.id);
+    } else {
+      setResumes([]);
+      setActiveResumeId('');
+      setLocalSessionActive(false);
+      setOnboardingSkipped(false);
+    }
     setTrackedJobs([]);
     setInterviewHistory([]);
     setSettings(DEFAULT_SETTINGS);
@@ -695,7 +914,11 @@ export default function App() {
     setSimulatorForms({ ashby: {}, gupy: {} });
     setSimulatorHighlights({ ashby: {}, gupy: {} });
     setSimulatorSubmitted({ ashby: false, gupy: false });
-    showToast('Cleared all local VagaPilot data.');
+    showToast(
+      locale === 'pt-BR'
+        ? 'Dados locais do VagaPilot limpos.'
+        : 'Cleared all local VagaPilot data.'
+    );
   };
 
   const copilotDrawerNode = (
@@ -749,16 +972,67 @@ export default function App() {
     />
   );
 
+  // Clean Auth & 1-step PDF Onboarding Gate for v1.0 real users (bypassed in ?dev=1 or ?shared=1)
+  const isSharedMobileIntent =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('shared') === '1';
+  const showOnboardingGate =
+    !devMode &&
+    !isSharedMobileIntent &&
+    (!user && !localSessionActive || (resumes.length === 0 && !onboardingSkipped));
+
+  if (showOnboardingGate) {
+    return (
+      <OnboardingGate
+        locale={locale}
+        onChangeLocale={handleChangeLocale}
+        user={user}
+        localSessionActive={localSessionActive}
+        authBusy={authBusy}
+        authError={authError}
+        hasResume={resumes.length > 0}
+        geminiOptions={geminiOptions}
+        onSignInGoogle={handleSignInGoogle}
+        onContinueLocal={handleContinueLocal}
+        onResumeCreated={(createdCv) => {
+          setResumes([createdCv]);
+          handleSelectResume(createdCv.id);
+          if (user) {
+            void upsertCloudResume(user.uid, createdCv).catch(() => undefined);
+          }
+          showToast(
+            locale === 'pt-BR'
+              ? `Currículo "${createdCv.sourcePdfName || createdCv.label}" importado e sincronizado!`
+              : `Resume "${createdCv.sourcePdfName || createdCv.label}" imported & synced!`
+          );
+        }}
+        onSkipCvUpload={() => {
+          try {
+            window.localStorage.setItem(ONBOARDING_SKIPPED_KEY, '1');
+          } catch {
+            // Ignore
+          }
+          setOnboardingSkipped(true);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       <TopNav
         activeTab={activeTab}
+        visibleTabs={visibleTabs}
+        featureFlags={featureFlags}
+        locale={locale}
+        onChangeLocale={handleChangeLocale}
         onSelectTab={setActiveTab}
         resumes={resumes}
-        activeResumeId={activeResume.id}
+        activeResumeId={resumes.length > 0 ? activeResume.id : ''}
         onSelectResume={handleSelectResume}
         onLoadSampleCv={handleLoadSampleCv}
-        theme={settings.theme}
+        settings={settings}
+        onUpdateSettings={(next) => persistSettings(next)}
         onToggleTheme={() =>
           persistSettings((prev) => ({
             ...prev,
@@ -769,9 +1043,13 @@ export default function App() {
         onToggleDrawer={() => setDrawerOpen((v) => !v)}
         trackedCount={trackedJobs.length}
         user={user}
+        localSessionActive={localSessionActive}
         authBusy={authBusy}
         onSignInGoogle={handleSignInGoogle}
         onSignOut={handleSignOut}
+        onDownloadExtensionZip={handleDownloadExtensionZip}
+        onToggleDevMode={handleToggleDevMode}
+        onClearAllData={handleClearAllData}
       />
 
       {/* Main Layout + Dockable Persistent Extension Drawer */}
@@ -804,6 +1082,7 @@ export default function App() {
               resumes={resumes}
               activeResume={activeResume}
               settings={settings}
+              locale={locale}
               initialQuery={exploreSeedQuery}
               geminiOptions={geminiOptions}
               onOpenJobInCopilot={handleOpenExploredJobInCopilot}
@@ -815,6 +1094,7 @@ export default function App() {
             <LinkedInEmailApply
               activeResume={activeResume}
               settings={settings}
+              locale={locale}
               geminiOptions={geminiOptions}
               user={user}
               gmailAccessToken={gmailAccessToken}
@@ -867,6 +1147,7 @@ export default function App() {
               resumes={resumes}
               activeResume={activeResume}
               activeJob={activeJob}
+              locale={locale}
               initialSubTab={resumeSubTab}
               tailorMissingKeywords={tailorMissingKeywords}
               onSelectResume={handleSelectResume}
@@ -906,6 +1187,8 @@ export default function App() {
               jobs={trackedJobs}
               resumes={resumes}
               activeResume={activeResume}
+              locale={locale}
+              onExploreJobs={() => setActiveTab('explore')}
               onAddJob={(job) => {
                 setTrackedJobs((prev) => [job, ...prev]);
                 if (user) {
@@ -975,19 +1258,17 @@ export default function App() {
         {settings.copilotSide === 'right' && copilotDrawerNode}
       </div>
 
-      {/* Mobile / Android Bottom Navigation Bar */}
+      {/* Mobile / Android Bottom Navigation Bar (4 clean v1.0 core tabs) */}
       <nav
         aria-label="Mobile navigation"
-        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm grid grid-cols-6"
+        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm grid grid-cols-4"
       >
         {(
           [
-            { id: 'copilot', label: 'Copilot', icon: Compass },
-            { id: 'explore', label: 'Explore', icon: Globe },
-            { id: 'email-apply', label: 'Email', icon: Mail },
-            { id: 'qa', label: 'QA/Drive', icon: ClipboardCheck },
-            { id: 'resume', label: 'CVs', icon: FileText },
-            { id: 'tracker', label: 'Tracker', icon: FolderKanban },
+            { id: 'explore', label: locale === 'pt-BR' ? 'Vagas' : 'Explore', icon: Globe },
+            { id: 'email-apply', label: locale === 'pt-BR' ? 'E-mail' : 'Email', icon: Mail },
+            { id: 'resume', label: locale === 'pt-BR' ? 'Currículos' : 'CVs', icon: FileText },
+            { id: 'tracker', label: locale === 'pt-BR' ? 'Candidaturas' : 'Tracker', icon: FolderKanban },
           ] as Array<{
             id: WorkspaceTab;
             label: string;

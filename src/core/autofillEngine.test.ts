@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  estimateRealisticMarketSalary,
   extractCountryFromLocation,
+  isUneditedTemplateSalary,
+  normalizeValidProfileUrl,
   runHeuristicAutofill,
 } from './autofillEngine';
 import { createSampleSeniorFullStackResume, SIMULATOR_JOBS } from './sampleData';
 import { DEFAULT_SETTINGS } from './storage';
 import type { JobPosting, SimulatorFormField } from './types';
 
-test('maps standard Ashby EN fields deterministically and leaves screening questions for AI', () => {
+test('maps standard Ashby EN fields deterministically and routes auto salary + screening questions to AI', () => {
   const resume = createSampleSeniorFullStackResume();
   const job = SIMULATOR_JOBS.ashby;
   const { resolved, unresolved } = runHeuristicAutofill(
@@ -22,28 +25,37 @@ test('maps standard Ashby EN fields deterministically and leaves screening quest
   assert.equal(byId.get('fullName')?.value, resume.basics.fullName);
   assert.equal(byId.get('fullName')?.source, 'heuristic');
   assert.equal(byId.get('email')?.value, resume.basics.email);
-  assert.equal(byId.get('salaryExpectation')?.value, DEFAULT_SETTINGS.salaryUsdYearly);
   assert.equal(byId.get('resumeFile')?.source, 'file');
   assert.equal(byId.get('resumeFile')?.value, resume.sourcePdfName);
 
-  // Unresolved should include the custom dropdowns + 2 open-ended questions
+  // Default salary is Auto (Market-Calibrated) so salaryExpectation routes to Stage 2 AI along with screening fields
   const unresolvedIds = unresolved.map((f) => f.id);
-  assert.deepEqual(unresolvedIds, ['tsYears', 'usOverlap', 'q1', 'q2']);
+  assert.deepEqual(unresolvedIds, ['salaryExpectation', 'tsYears', 'usOverlap', 'q1', 'q2']);
+
+  // When user locks a custom explicit salary override, heuristics fill it directly
+  const customRes = runHeuristicAutofill(
+    job.applicationFields!,
+    resume,
+    { ...DEFAULT_SETTINGS, salaryUsdYearly: '$95,000 USD/year' },
+    job
+  );
+  const customById = new Map(customRes.resolved.map((m) => [m.fieldId, m]));
+  assert.equal(customById.get('salaryExpectation')?.value, '$95,000 USD/year');
 });
 
-test('maps Gupy PT-BR fields including English level, availability, BRL salary, and CLT/PJ contract', () => {
+test('maps Gupy PT-BR fields including English level, availability, custom BRL salary, and CLT/PJ contract', () => {
   const resume = createSampleSeniorFullStackResume();
   const job = SIMULATOR_JOBS.gupy;
   const { resolved, unresolved } = runHeuristicAutofill(
     job.applicationFields!,
     resume,
-    { ...DEFAULT_SETTINGS, contractType: 'PJ' },
+    { ...DEFAULT_SETTINGS, contractType: 'PJ', salaryBrlMonthly: 'R$ 21.000/mês' },
     job
   );
 
   const byId = new Map(resolved.map((m) => [m.fieldId, m]));
   assert.equal(byId.get('contractType')?.value, 'PJ');
-  assert.equal(byId.get('salaryExpectation')?.value, DEFAULT_SETTINGS.salaryBrlMonthly);
+  assert.equal(byId.get('salaryExpectation')?.value, 'R$ 21.000/mês');
   assert.equal(byId.get('englishLevel')?.value, 'Fluente');
   assert.equal(byId.get('availability')?.value, '30 dias');
   assert.deepEqual(
@@ -52,8 +64,14 @@ test('maps Gupy PT-BR fields including English level, availability, BRL salary, 
   );
 });
 
-test('maps real AssureSoft Greenhouse fields (Country (Residence), English CEFR select, Monthly USD, CV file) and skips honeypot', () => {
-  const resume = createSampleSeniorFullStackResume();
+test('maps real AssureSoft Greenhouse fields, routes auto salary to AI calibration, rejects literal "LinkedIn", and skips honeypot', () => {
+  const resume = {
+    ...createSampleSeniorFullStackResume(),
+    basics: {
+      ...createSampleSeniorFullStackResume().basics,
+      linkedin: 'LinkedIn', // Simulates broken PDF anchor-word extraction
+    },
+  };
   const job: JobPosting = {
     id: 'assuresoft-4730866006',
     title: 'Senior Tech Lead',
@@ -63,7 +81,7 @@ test('maps real AssureSoft Greenhouse fields (Country (Residence), English CEFR 
     atsType: 'Greenhouse',
     language: 'en',
     url: 'https://www.assuresoft.com/careers/open-positions/jobs/e_board/4730866006?gh_jid=4730866006',
-    description: 'Senior Tech Lead with React, TypeScript, Node.js, GraphQL, AWS.',
+    description: 'Senior Tech Lead with React, TypeScript, Node.js, GraphQL, event-driven architectures, AWS, DynamoDB.',
   };
 
   const fields: SimulatorFormField[] = [
@@ -116,21 +134,53 @@ test('maps real AssureSoft Greenhouse fields (Country (Residence), English CEFR 
     },
   ];
 
-  const { resolved, unresolved } = runHeuristicAutofill(fields, resume, DEFAULT_SETTINGS, job);
+  // Even if legacy template "$145,000 USD/year" is still in stored settings, it must NOT stamp "$12,100 USD/month"
+  const legacySettings = { ...DEFAULT_SETTINGS, salaryUsdYearly: '$145,000 USD/year' };
+  const { resolved, unresolved } = runHeuristicAutofill(fields, resume, legacySettings, job);
   const byId = new Map(resolved.map((m) => [m.fieldId, m]));
 
   assert.equal(byId.get('edit-first-name')?.value, 'Lucas');
   assert.equal(byId.get('edit-last-name')?.value, 'Andrade Ferreira');
   assert.equal(byId.get('edit-email')?.value, resume.basics.email);
   assert.equal(byId.get('edit-phone')?.value, resume.basics.phone);
-  assert.equal(byId.get('edit-question-8831275006')?.value, '$12,100 USD/month');
   assert.equal(byId.get('edit-question-8831276006')?.value, 'C1');
   assert.equal(byId.get('edit-question-8831277006')?.value, 'Brazil');
-  assert.equal(byId.get('edit-question-8831278006')?.value, resume.basics.linkedin);
   assert.equal(byId.get('edit-resume-upload')?.source, 'file');
   assert.equal(byId.get('edit-resume-upload')?.value, resume.sourcePdfName);
   assert.equal(byId.has('edit-url'), false);
-  assert.equal(unresolved.length, 0);
+  // Salary (legacy template) & invalid literal "LinkedIn" are both held out of heuristics
+  assert.equal(byId.has('edit-question-8831275006'), false);
+  assert.equal(byId.has('edit-question-8831278006'), false);
+  assert.deepEqual(
+    unresolved.map((f) => f.id),
+    ['edit-question-8831275006', 'edit-question-8831278006']
+  );
+
+  // Market calibration engine produces realistic LATAM nearshore Tech Lead Monthly USD (~$6,000–$7,600), NEVER $12,100
+  const est = estimateRealisticMarketSalary(
+    resume,
+    job,
+    'What is your salary expectation? (Monthly and in USD)',
+    DEFAULT_SETTINGS
+  );
+  assert.equal(est.marketSegment, 'latam_nearshore');
+  assert.equal(est.currency, 'USD');
+  assert.equal(est.cadence, 'monthly');
+  const numericAmount = Number(est.value.replace(/[^0-9]/g, ''));
+  assert.ok(
+    numericAmount >= 6000 && numericAmount <= 7800,
+    `Expected realistic LATAM nearshore monthly USD ($6,000-$7,800), got ${est.value}`
+  );
+  assert.ok(est.reasoning.toLowerCase().includes('assuresoft'));
+});
+
+test('normalizeValidProfileUrl rejects placeholder words and validates real URLs', () => {
+  assert.equal(normalizeValidProfileUrl('LinkedIn', 'linkedin'), null);
+  assert.equal(normalizeValidProfileUrl('GitHub', 'github'), null);
+  assert.equal(normalizeValidProfileUrl('https://linkedin.com/in/cristiano-soares', 'linkedin'), 'https://linkedin.com/in/cristiano-soares');
+  assert.equal(normalizeValidProfileUrl('linkedin.com/in/cristiano-soares', 'linkedin'), 'https://linkedin.com/in/cristiano-soares');
+  assert.equal(isUneditedTemplateSalary('$145,000 USD/year'), true);
+  assert.equal(isUneditedTemplateSalary('$6,800 USD/month'), false);
 });
 
 test('extractCountryFromLocation normalizes Brazilian and international locations cleanly', () => {

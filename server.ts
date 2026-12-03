@@ -9,6 +9,12 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
 import { sanitizePiiPayload } from './src/core/piiSanitizer.ts';
 import { validatePublicJobUrl } from './src/core/urlUtils.ts';
+import { extractJdCatalogSkills } from './src/core/scoring.ts';
+import { normalizeExtractedResumeText } from './src/core/atsParser.ts';
+import {
+  estimateRealisticMarketSalary,
+  normalizeValidProfileUrl,
+} from './src/core/autofillEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,13 +33,13 @@ const MATCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 function compactResumeForMatch(resume: Record<string, unknown>): string {
   const basics = (resume.basics || {}) as Record<string, string>;
   const skills = Array.isArray(resume.skills) ? resume.skills.join(', ') : '';
-  const summary = typeof resume.summary === 'string' ? resume.summary.slice(0, 700) : '';
+  const summary = typeof resume.summary === 'string' ? resume.summary.slice(0, 1800) : '';
   const exps = Array.isArray(resume.experiences)
     ? resume.experiences
-        .slice(0, 8)
+        .slice(0, 10)
         .map((e: Record<string, unknown>) => {
           const bullets = Array.isArray(e.bullets)
-            ? e.bullets.slice(0, 6).map((b) => `  - ${String(b).slice(0, 220)}`).join('\n')
+            ? e.bullets.slice(0, 10).map((b) => `  - ${String(b).slice(0, 350)}`).join('\n')
             : '';
           return `${e.role || ''} @ ${e.company || ''} (${e.startDate || ''} - ${e.current ? 'Present' : e.endDate || ''})\n${bullets}`;
         })
@@ -41,13 +47,13 @@ function compactResumeForMatch(resume: Record<string, unknown>): string {
     : '';
   const edu = Array.isArray(resume.education)
     ? resume.education
-        .slice(0, 3)
+        .slice(0, 6)
         .map((ed: Record<string, unknown>) => `${ed.degree || ''} ${ed.field || ''} - ${ed.institution || ''}`)
         .join('; ')
     : '';
   const langs = Array.isArray(resume.languages)
     ? resume.languages
-        .slice(0, 4)
+        .slice(0, 6)
         .map((l: Record<string, unknown>) => `${l.name || ''} (${l.proficiency || ''})`)
         .join(', ')
     : '';
@@ -227,8 +233,10 @@ async function createServer() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const apiKey = process.env.GEMINI_API_KEY;
     res.json({
       ok: true,
+      geminiConfigured: Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY'),
       model: MODEL_NAME,
       models: {
         accuracy: MODEL_NAME,
@@ -255,14 +263,15 @@ async function createServer() {
         .replace(/\r/g, '')
         .replace(/\n{3,}/g, '\n\n')
         .trim()
-        .slice(0, 5500);
+        .slice(0, 12000);
+      const detectedJdSkills = extractJdCatalogSkills(cleanDescription, 20);
 
       const baseFingerprint = `${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`;
       const deepCacheKey = createHash('sha256')
-        .update(`hydrogen-v2::${baseFingerprint}`)
+        .update(`hydrogen-v3::${baseFingerprint}`)
         .digest('hex');
       const fastCacheKey = createHash('sha256')
-        .update(`fast-low-v2::${baseFingerprint}`)
+        .update(`fast-low-v3::${baseFingerprint}`)
         .digest('hex');
 
       if (!forceRefresh) {
@@ -295,15 +304,18 @@ async function createServer() {
 
       const ai = getAiClient();
       const prompt = `You are a strict, evidence-based technical recruiter and ATS analyzer.
-Evaluate the candidate resume against the job posting below. Be precise, concise, and strictly factual.
+Evaluate the candidate resume against the job posting below. Be precise, comprehensive, and strictly factual.
 RULES:
 - Return ONLY evidence explicitly present in the resume. Never invent skills, URLs, or experience.
-- skills: Extract 8 to 12 distinct core technical skills from the job posting. Mark matched=true ONLY if supported by the resume; evidence <= 10 words (or null if missing).
-- requirements: Extract 5 to 8 concrete requirements from the posting. Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves. Set status="met", "partial", or "missing". Keep reason <= 14 words.
+- skills: Extract 10 to 18 distinct technical skills, architectural paradigms, cloud/database technologies, testing/CI tools, and frontend/UI library groups mentioned across ALL sections of the job posting (Required/Must-Have AND Preferred/Nice-to-Have).
+  * ZERO CHERRY-PICKING: Extract every distinct core skill from the JD FIRST (including architectural patterns like "Event-driven architectures", "Microservices", "Serverless", "Micro Frontends", API styles like "REST APIs", and UI library groups like "Frontend UI libraries (MUI / Ant Design / TanStack)") — NEVER omit a JD skill just because it is architectural, nice-to-have, or absent from the resume.
+  * SYNONYMS & HONESTY: Mark matched=true if supported in the resume via exact term, standard alias, or concrete constituent tech (e.g., MUI = Material UI; TanStack = TanStack Query/Table/Router; Event-driven architectures = Event-Driven, Kafka, RabbitMQ, SQS/SNS; Micro Frontends = Micro-Frontends). For grouped skills (e.g., "Frontend UI libraries (MUI / Ant Design / TanStack)"), mark matched=true if the resume evidences one or more named libraries and cite them in evidence (<= 12 words). Mark matched=false (evidence=null) for genuine gaps (e.g., DynamoDB is NOT matched by MongoDB alone; AWS Lambda is NOT matched by AWS ECS/S3 alone).
+- requirements: Extract 6 to 9 concrete requirements from the posting. Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves. Set status="met", "partial", or "missing". Keep reason <= 14 words.
 - responsibilities: Extract 4 to 6 key responsibilities from the posting. Set status="aligned", "partial", or "missing", aligned=(status==="aligned"), and reason <= 12 words.
 - summaryAdvice: At most 2 crisp sentences in ${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'} naming the top gap or tailoring move.
 - Do NOT compute percentages or scores.
 
+${detectedJdSkills.length > 0 ? `JD SKILLS DETECTED IN TEXT (ensure every relevant one is covered in skills[]—individually or in its exact JD group—and strictly verified against the resume):\n${detectedJdSkills.join(', ')}\n` : ''}
 JOB: ${job.title || 'Role'} @ ${job.company || 'Company'} (${job.location || ''})
 ${cleanDescription}
 
@@ -434,7 +446,7 @@ ${rawText}`,
     }
   });
 
-  // 3. Stage 2 AI Autofill for unresolved dropdowns & open-ended screening questions
+  // 3. Stage 2 AI Autofill for unresolved dropdowns, market-calibrated salary & open-ended screening questions
   app.post('/api/ai/autofill', async (req, res) => {
     try {
       const body = sanitizeIfRequested(req.body);
@@ -444,24 +456,47 @@ ${rawText}`,
         return;
       }
 
-      const ai = getAiClient();
-      const prompt = `You are an ethical, strictly truthful job application assistant.
-Answer ONLY the listed unresolved ATS application fields using the candidate's real resume and preferences.
-RULES:
-- NEVER fabricate experience, metrics, or skills that are not in the resume. If a skill is missing, acknowledge it honestly and highlight adjacent experience.
-- For "select" fields, you MUST return one of the exact option strings provided in "options".
-- For "textarea" open-ended screening questions, write concise, specific 2–4 sentence answers referencing concrete projects/metrics from the resume, in the job's language (${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'}).
-- Provide a brief 1-sentence reasoning for each mapping.
+      // Compute grounded deterministic market salary anchors for any salary/compensation fields
+      const salaryBenchmarks: Array<{ fieldId: string; label: string; estimate: ReturnType<typeof estimateRealisticMarketSalary> }> = [];
+      for (const f of fields as Array<{ id?: string; name?: string; label?: string; placeholder?: string }>) {
+        const keyText = `${f.id || ''} ${f.name || ''} ${f.label || ''} ${f.placeholder || ''}`.toLowerCase();
+        if (/salary|compensation|pretens[aã]o\s*salarial|remunera[cç][aã]o/.test(keyText)) {
+          salaryBenchmarks.push({
+            fieldId: String(f.id || ''),
+            label: String(f.label || 'Salary'),
+            estimate: estimateRealisticMarketSalary(resume, job, keyText, settings || {}),
+          });
+        }
+      }
 
+      const ai = getAiClient();
+      const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
+      const prompt = `You are an ethical, strictly truthful, market-calibrated job application assistant.
+Answer ONLY the listed unresolved ATS application fields using real evidence from the candidate's resume, preferences, employer type, job location, and role requirements.
+
+STRICT GROUNDING & ANTI-FABRICATION RULES (APPLIES TO EVERY FIELD):
+1. ZERO FABRICATION: NEVER invent experience, metrics, skills, visas, certifications, or URLs not present in the resume. If a required skill is missing, state it honestly and highlight adjacent real experience.
+2. URL FIELDS (LinkedIn, GitHub, Portfolio, Website): NEVER output placeholder words like "LinkedIn", "GitHub", "N/A", or guessed/invented URLs. Only return a real https:// URL explicitly present in the candidate's resume; if none exists, return value="" and explain in reasoning that the user must add their real URL in Resume Studio.
+3. SALARY / COMPENSATION FIELDS (REALISTIC MULTI-FACTOR CALIBRATION):
+   - Cross-reference ALL real variables: (a) any salary range stated in the job posting itself, (b) employer model (LATAM nearshore/staffing/consultancy like AssureSoft, BairesDev, Globant, NTT Data vs direct US/EU tech product company vs local Brazil CLT/PJ), (c) job location & geo-banding (Remote LATAM/Brazil vs US on-site), (d) role level (Tech Lead/Staff vs Senior vs Mid), and (e) candidate's real years of experience, English level, and actual skill match vs job requirements.
+   - NEVER output inflated Silicon Valley on-site figures (like $12,000+/month) for a LATAM nearshore consultancy. Stay anchored inside the realistic market benchmark band provided below unless the job posting itself states a higher/lower explicit band.
+   - Match the exact currency and cadence requested by the field label (e.g., "$6,800 USD/month" for "(Monthly and in USD)", "R$ 20.000/mês" for BRL).
+   - In "reasoning", concisely name the exact variables crossed (employer type, location, seniority, CV experience & skill fit).
+4. YEARS OF EXPERIENCE / QUANTITATIVE FIELDS: Calculate strictly from real dates/statements in the resume.
+5. DROPDOWNS ("select"): You MUST return one of the exact option strings provided in "options".
+6. OPEN-ENDED SCREENING QUESTIONS ("textarea"): Write crisp, authentic 2–4 sentence answers grounded in concrete resume projects/metrics, in the job's language (${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'}).
+7. TRANSPARENT REASONING: Every field MUST include a factual 1-sentence "reasoning" showing the real logic behind the value.
+
+${salaryBenchmarks.length > 0 ? `GROUNDED MARKET SALARY BENCHMARK ANCHORS (stay realistically within these bands unless the JD explicitly posts another range):\n${JSON.stringify(salaryBenchmarks, null, 2)}\n` : ''}
 CANDIDATE SETTINGS:
 ${JSON.stringify(settings)}
 
 CANDIDATE RESUME:
-${JSON.stringify(resume)}
+${resumeDigest}
 
 JOB POSTING:
-${job.title} at ${job.company} (${job.location})
-${job.description}
+${job.title} at ${job.company} (${job.location || 'Unspecified'} | Posted Salary: ${job.salary || 'Not specified'})
+${String(job.description || '').slice(0, 8000)}
 
 FIELDS TO RESOLVE:
 ${JSON.stringify(fields)}`;
@@ -470,7 +505,7 @@ ${JSON.stringify(fields)}`;
         model: FAST_MATCH_MODEL,
         contents: prompt,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -493,7 +528,37 @@ ${JSON.stringify(fields)}`;
         },
       });
 
-      res.json(parseJsonSafe(response.text, 'Failed to resolve autofill screening fields.'));
+      const parsed = parseJsonSafe<{
+        mappings?: Array<{ fieldId: string; value: string; reasoning: string }>;
+      }>(response.text, 'Failed to resolve autofill screening fields.');
+
+      // Post-validate URL fields so placeholder words like "LinkedIn" can never slip through
+      const fieldLookup = new Map(
+        (fields as Array<{ id?: string; name?: string; label?: string; type?: string }>).map((f) => [
+          String(f.id || ''),
+          f,
+        ])
+      );
+      const sanitizedMappings = (parsed.mappings || []).map((m) => {
+        const meta = fieldLookup.get(m.fieldId);
+        const hay = `${meta?.id || ''} ${meta?.name || ''} ${meta?.label || ''}`.toLowerCase();
+        if (meta?.type === 'url' || /\b(linkedin|github|portfolio|website)\b/.test(hay)) {
+          const kind = /linkedin/.test(hay) ? 'linkedin' : /github/.test(hay) ? 'github' : 'any';
+          const valid = normalizeValidProfileUrl(m.value, kind);
+          if (!valid) {
+            return {
+              ...m,
+              value: '',
+              reasoning:
+                'No verified URL found in resume — add your real profile URL in Resume Studio to autofill this field.',
+            };
+          }
+          return { ...m, value: valid };
+        }
+        return m;
+      });
+
+      res.json({ mappings: sanitizedMappings });
     } catch (err) {
       handleError(res, err);
     }
@@ -591,15 +656,21 @@ ${JSON.stringify(settings)}`,
         return;
       }
 
+      const normalizedResumeText = normalizeExtractedResumeText(rawText);
       const ai = getAiClient();
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
-        contents: `Parse the following raw resume text into a clean structured JSON profile. Preserve all real numbers, companies, dates, and bullet points faithfully without inventing details. Detect language ("pt-BR" or "en" or ISO code).
+        contents: `Parse the following raw resume text into a clean structured JSON profile.
+STRICT PRESERVATION RULES:
+- Preserve all real numbers, companies, dates, education items, languages, and ALL experience bullet points faithfully without inventing details.
+- EXHAUSTIVELY extract EVERY technical skill, library, framework, UI library (e.g., Material UI, Ant Design, TanStack Query, Tailwind CSS, Bootstrap), cloud service (e.g., AWS ECS, S3, CloudFront, SQS, SNS, CloudWatch, Azure, GCP), database, messaging/event broker (Kafka, RabbitMQ, Event-Driven), testing/CI tool, AI/LLM tool (Claude, Cursor, GitHub Copilot, MCP, RAG), and architectural paradigm (Micro-Frontends, Clean Architecture, Microservices, BFF) across ALL skill categories into the flat "skills" array. NEVER summarize or truncate the skills list.
+- PROFILE URLS: If an "EXTRACTED PDF HYPERLINKS:" section is present at the bottom, match the real https:// URLs into basics.linkedin, basics.github, and basics.portfolio. NEVER put plain anchor words like "LinkedIn" or "GitHub" into URL fields—if no real URL is present, set the field to "".
+- Detect language ("pt-BR" or "en" or ISO code).
 
 RAW RESUME TEXT:
-${rawText}`,
+${normalizedResumeText}`,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -676,6 +747,12 @@ ${rawText}`,
       const parsed = parseJsonSafe<Record<string, unknown>>(response.text, 'Failed to parse resume.');
       if (sourcePdfName && !parsed.sourcePdfName) {
         parsed.sourcePdfName = sourcePdfName;
+      }
+      if (parsed.basics && typeof parsed.basics === 'object') {
+        const b = parsed.basics as Record<string, string>;
+        b.linkedin = normalizeValidProfileUrl(b.linkedin, 'linkedin') || '';
+        b.github = normalizeValidProfileUrl(b.github, 'github') || '';
+        b.portfolio = normalizeValidProfileUrl(b.portfolio, 'any') || '';
       }
       res.json(parsed);
     } catch (err) {

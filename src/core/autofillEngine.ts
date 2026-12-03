@@ -5,6 +5,298 @@ import type {
   SimulatorFormField,
   UserSettings,
 } from './types';
+import { computeInstantLocalPreScan } from './scoring';
+
+const LEGACY_TEMPLATE_SALARIES = new Set([
+  '',
+  'auto',
+  'auto (market-calibrated)',
+  '$145,000 usd/year',
+  '$145,000',
+  '$120,000',
+  '$120,000 usd/year',
+  'r$ 18.000/mês (clt) ou r$ 22.000/mês (pj)',
+  'r$ 18.000',
+]);
+
+/**
+ * Returns true if the stored salary string is empty, "auto", or an untouched
+ * demo template placeholder from older VagaPilot versions (so we NEVER blindly
+ * paste a hardcoded $145,000 -> $12,100/mo into a real job application).
+ */
+export function isUneditedTemplateSalary(raw: string | undefined): boolean {
+  const normalized = String(raw || '').trim().toLowerCase();
+  return LEGACY_TEMPLATE_SALARIES.has(normalized);
+}
+
+/**
+ * Validates that a LinkedIn/GitHub/Portfolio string is an actual URL rather than
+ * an extracted link-label word like "LinkedIn" or "GitHub".
+ */
+export function normalizeValidProfileUrl(
+  raw: string | undefined,
+  expectedKind?: 'linkedin' | 'github' | 'any'
+): string | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length < 6) return null;
+  if (/^(linkedin|github|portfolio|website|n\/a|none|-)$/i.test(trimmed)) return null;
+  if (/\s/.test(trimmed)) return null;
+
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(trimmed)
+      ? `https://${trimmed}`
+      : '';
+  if (!candidate) return null;
+
+  try {
+    const parsed = new URL(candidate);
+    if (!parsed.hostname.includes('.')) return null;
+    if (expectedKind === 'linkedin') {
+      const isLinkedInHost = /(^|\.)linkedin\.com$/i.test(parsed.hostname);
+      if (!isLinkedInHost || parsed.pathname.length < 3) return null;
+    }
+    if (expectedKind === 'github') {
+      const isGithubHost = /(^|\.)github\.com$/i.test(parsed.hostname);
+      if (isGithubHost && parsed.pathname.length < 2) return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export interface MarketSalaryEstimate {
+  value: string;
+  currency: 'USD' | 'BRL' | 'EUR';
+  cadence: 'monthly' | 'yearly';
+  bandMin: number;
+  bandMax: number;
+  marketSegment: 'posted_jd_range' | 'latam_nearshore' | 'intl_direct_remote' | 'brazil_local';
+  seniority: 'junior' | 'mid' | 'senior' | 'lead';
+  reasoning: string;
+}
+
+const NEARSHORE_EMPLOYER_PATTERN =
+  /\b(assuresoft|bairesdev|globant|ntt\s*data|accenture|ci&t|avenue\s*code|encora|softserve|epam|endava|gorilla\s*logic|unosquare|wizeline|turing|andela|revelo|toptal|nearshore|staff\s*augmentation|outsourcing|consultancy|consulting|our\s+us\s+client|clients?\s+in\s+the\s+us)\b/i;
+
+function inferYearsOfExperience(resume: ResumeProfile): number {
+  const blob = `${resume.summary || ''} ${resume.basics?.headline || ''}`;
+  const explicitMatch = blob.match(/(\d{1,2})\s*\+?\s*(?:years?|anos?)\b/i);
+  let best = explicitMatch ? Number(explicitMatch[1]) : 0;
+
+  if (Array.isArray(resume.experiences) && resume.experiences.length > 0) {
+    const currentYear = new Date().getFullYear();
+    const years: number[] = [];
+    for (const exp of resume.experiences) {
+      if (/\b(intern|estagi[áa]rio|est[áa]gio)\b/i.test(exp.role || '')) continue;
+      const m = String(exp.startDate || '').match(/\b(19|20)\d{2}\b/);
+      if (m) years.push(Number(m[0]));
+    }
+    if (years.length > 0) {
+      const span = Math.max(1, Math.min(25, currentYear - Math.min(...years)));
+      best = Math.max(best, span);
+    }
+  }
+  return best || 4;
+}
+
+function inferRoleSeniority(job: JobPosting, yearsExp: number, resume: ResumeProfile): 'junior' | 'mid' | 'senior' | 'lead' {
+  const title = `${job.title || ''}`.toLowerCase();
+  const cvTitle = `${resume.basics?.headline || ''} ${resume.experiences?.[0]?.role || ''}`.toLowerCase();
+
+  if (/\b(staff|principal|architect|tech\s*lead|engineering\s*manager|lead|head\s+of|especialista)\b/i.test(title)) {
+    return yearsExp >= 5 ? 'lead' : 'senior';
+  }
+  if (/\b(senior|sr\.?|s[êe]nior)\b/i.test(title)) {
+    return 'senior';
+  }
+  if (/\b(junior|jr\.?|j[úu]nior|intern|entry)\b/i.test(title)) {
+    return 'junior';
+  }
+  if (/\b(mid|pleno)\b/i.test(title)) {
+    return 'mid';
+  }
+  if (yearsExp >= 7 && /\b(lead|staff|architect|reference|refer[êe]ncia)\b/i.test(cvTitle)) return 'lead';
+  if (yearsExp >= 5) return 'senior';
+  if (yearsExp >= 2) return 'mid';
+  return 'junior';
+}
+
+function parsePostedRange(
+  text: string,
+  currency: 'USD' | 'BRL' | 'EUR'
+): { min: number; max: number; cadence: 'monthly' | 'yearly' } | null {
+  const raw = String(text || '');
+  if (!raw || /not\s*specified/i.test(raw)) return null;
+
+  if (currency === 'BRL') {
+    const m = raw.match(/r\$\s*([\d.]+)(?:\s*[-–to a]+\s*r?\$?\s*([\d.]+))?/i);
+    if (!m) return null;
+    const parseBrl = (s: string) => Number(s.replace(/\./g, ''));
+    const a = parseBrl(m[1]);
+    const b = m[2] ? parseBrl(m[2]) : a;
+    if (!Number.isFinite(a) || a < 2000) return null;
+    const cadence: 'monthly' | 'yearly' = a > 50000 ? 'yearly' : 'monthly';
+    return { min: Math.min(a, b), max: Math.max(a, b), cadence };
+  }
+
+  const sym = currency === 'EUR' ? '(?:€|eur\\s*)' : '(?:\\$|usd\\s*)';
+  const rx = new RegExp(
+    `${sym}([\\d,]+(?:\\.\\d+)?)(k)?(?:\\s*[-–to]+\\s*(?:${sym})?([\\d,]+(?:\\.\\d+)?)(k)?)?`,
+    'i'
+  );
+  const m = raw.match(rx);
+  if (!m) return null;
+  const parseNum = (numStr: string, k?: string) => {
+    const n = Number(numStr.replace(/,/g, ''));
+    return k ? n * 1000 : n;
+  };
+  const a = parseNum(m[1], m[2]);
+  const b = m[3] ? parseNum(m[3], m[4]) : a;
+  if (!Number.isFinite(a) || a < 1000) return null;
+  const mentionsMonthly = /month|\/mo|mensal/i.test(raw);
+  const mentionsYearly = /year|annual|\/yr|p\.a\./i.test(raw);
+  const cadence: 'monthly' | 'yearly' = mentionsMonthly
+    ? 'monthly'
+    : mentionsYearly || a >= 25000
+      ? 'yearly'
+      : 'monthly';
+  return { min: Math.min(a, b), max: Math.max(a, b), cadence };
+}
+
+/**
+ * Multi-factor realistic market salary estimator crossing:
+ * candidate CV (years, seniority, English, skill overlap) × employer type
+ * (LATAM nearshore vs direct US/EU remote vs Brazil local) × job location ×
+ * role scope × posted JD band (if any).
+ */
+export function estimateRealisticMarketSalary(
+  resume: ResumeProfile,
+  job: JobPosting,
+  fieldKeyText: string,
+  settings: UserSettings
+): MarketSalaryEstimate {
+  const key = (fieldKeyText || '').toLowerCase();
+  const isPortuguese = job.language === 'pt-BR';
+  const wantsBrl = /\bbrl\b|r\$|reais|real/.test(key);
+  const wantsEur = !wantsBrl && /\beur\b|€|euro/.test(key);
+  const wantsUsd = !wantsBrl && !wantsEur && (/\busd\b|\$|dollar|d[oó]lar/.test(key) || !isPortuguese);
+  const currency: 'USD' | 'BRL' | 'EUR' = wantsBrl ? 'BRL' : wantsEur ? 'EUR' : wantsUsd ? 'USD' : 'BRL';
+
+  const wantsMonthly = /month|mensal|\/m[eê]s|per\s*month/.test(key);
+  const wantsYearly = /year|annual|anual|\/yr|per\s*year/.test(key);
+  const cadence: 'monthly' | 'yearly' =
+    wantsMonthly ? 'monthly' : wantsYearly ? 'yearly' : currency === 'BRL' ? 'monthly' : 'yearly';
+
+  const yearsExp = inferYearsOfExperience(resume);
+  const seniority = inferRoleSeniority(job, yearsExp, resume);
+
+  // Skill match overlap factor (0..1)
+  const expBlob = (resume.experiences || []).map((e) => `${e.role} ${(e.bullets || []).join(' ')}`).join(' ');
+  const preScan = computeInstantLocalPreScan(
+    resume.skills || [],
+    `${resume.summary || ''} ${expBlob}`,
+    job.description || ''
+  );
+  const matchTotal = preScan.matchedSkills.length + preScan.missingSkills.length;
+  const skillFitRatio = matchTotal > 0 ? preScan.matchedSkills.length / matchTotal : 0.65;
+
+  // English fluency modifier for international roles
+  const eng = (resume.languages || []).find((l) => /english|ingl[êe]s/i.test(l.name));
+  const engBlob = `${eng?.proficiency || ''} ${resume.summary || ''}`.toLowerCase();
+  const hasStrongEnglish = /\b(c1|c2|fluent|fluente|native|nativo|advanced|avan[çc]ado)\b/i.test(engBlob);
+
+  // Position within band (conservative-realistic 0.30..0.75 based on fit + experience)
+  const expBoost = Math.min(0.2, Math.max(0, (yearsExp - 4) * 0.04));
+  const rawPos = 0.2 + skillFitRatio * 0.4 + expBoost + (hasStrongEnglish ? 0.08 : -0.08);
+  const bandPosition = Math.max(0.25, Math.min(0.75, rawPos));
+
+  // 1. If the JD explicitly posts a salary range in the same currency, anchor directly to it!
+  const posted = parsePostedRange(`${job.salary || ''} ${job.description || ''}`, currency);
+  if (posted) {
+    let minVal = posted.min;
+    let maxVal = posted.max;
+    if (posted.cadence === 'yearly' && cadence === 'monthly') {
+      minVal = minVal / 12;
+      maxVal = maxVal / 12;
+    } else if (posted.cadence === 'monthly' && cadence === 'yearly') {
+      minVal = minVal * 12;
+      maxVal = maxVal * 12;
+    }
+    const step = cadence === 'monthly' ? 100 : 1000;
+    const target = Math.round((minVal + (maxVal - minVal) * bandPosition) / step) * step;
+    const formatted =
+      currency === 'BRL'
+        ? `R$ ${target.toLocaleString('pt-BR')}${cadence === 'monthly' ? '/mês' : '/ano'}`
+        : currency === 'EUR'
+          ? `€${target.toLocaleString('en-US')} EUR/${cadence === 'monthly' ? 'month' : 'year'}`
+          : `$${target.toLocaleString('en-US')} USD/${cadence === 'monthly' ? 'month' : 'year'}`;
+    return {
+      value: formatted,
+      currency,
+      cadence,
+      bandMin: Math.round(minVal),
+      bandMax: Math.round(maxVal),
+      marketSegment: 'posted_jd_range',
+      seniority,
+      reasoning: `Anchored inside the job's posted range using your ${yearsExp}+ yrs CV and ~${Math.round(skillFitRatio * 100)}% stack fit.`,
+    };
+  }
+
+  // 2. Otherwise cross employer type × geo-banding × role seniority × CV fit
+  const jobContext = `${job.company || ''} ${job.location || ''} ${job.url || ''} ${(job.description || '').slice(0, 2000)}`;
+  const candidateInLatam = /\b(brazil|brasil|latam|recife|s[ãa]o paulo|rio de janeiro|curitiba|bh|argentina|colombia|mexico|chile|pe|sp|rj|mg|rs|pr|sc)\b/i.test(
+    `${resume.basics?.location || ''} ${settings.workAuthorization || ''}`
+  );
+  const isLatamGeo =
+    /\b(latam|latin\s*america|south\s*america|brazil|brasil)\b/i.test(jobContext) ||
+    NEARSHORE_EMPLOYER_PATTERN.test(jobContext);
+
+  if (currency === 'BRL') {
+    const isPj = settings.contractType === 'PJ' || /\bpj\b/i.test(key);
+    const brlBands: Record<'junior' | 'mid' | 'senior' | 'lead', [number, number]> = isPj
+      ? { junior: [7000, 9500], mid: [12000, 16500], senior: [18500, 24500], lead: [23000, 29500] }
+      : { junior: [5500, 7500], mid: [9500, 13000], senior: [14500, 19500], lead: [18500, 24500] };
+    const [bMin, bMax] = brlBands[seniority];
+    const monthly = Math.round((bMin + (bMax - bMin) * bandPosition) / 500) * 500;
+    const val = cadence === 'yearly' ? monthly * 12 : monthly;
+    return {
+      value: `R$ ${val.toLocaleString('pt-BR')}${cadence === 'monthly' ? '/mês' : '/ano'}`,
+      currency: 'BRL',
+      cadence,
+      bandMin: cadence === 'yearly' ? bMin * 12 : bMin,
+      bandMax: cadence === 'yearly' ? bMax * 12 : bMax,
+      marketSegment: 'brazil_local',
+      seniority,
+      reasoning: `Calibrated for Brazil ${isPj ? 'PJ' : 'CLT'} market (${seniority}, R$${bMin.toLocaleString('pt-BR')}–R$${bMax.toLocaleString('pt-BR')}/mo) × ${yearsExp}+ yrs CV & ~${Math.round(skillFitRatio * 100)}% stack fit.`,
+    };
+  }
+
+  // International USD / EUR bands (monthly base)
+  const isNearshore = NEARSHORE_EMPLOYER_PATTERN.test(jobContext) || (isLatamGeo && candidateInLatam);
+  const monthlyUsdBands: Record<'junior' | 'mid' | 'senior' | 'lead', [number, number]> = isNearshore
+    ? { junior: [2200, 3200], mid: [3500, 4800], senior: [5000, 6600], lead: [6000, 7600] }
+    : { junior: [2800, 4000], mid: [4500, 6200], senior: [6500, 8800], lead: [7800, 10200] };
+
+  const [mMin, mMax] = monthlyUsdBands[seniority];
+  const monthlyTarget = Math.round((mMin + (mMax - mMin) * bandPosition) / 100) * 100;
+  const finalAmount = cadence === 'yearly' ? Math.round((monthlyTarget * 12) / 1000) * 1000 : monthlyTarget;
+  const sym = currency === 'EUR' ? '€' : '$';
+  const suffix = cadence === 'monthly' ? `${currency}/month` : `${currency}/year`;
+  const segLabel = isNearshore ? 'LATAM nearshore/remote' : 'Direct international remote';
+
+  return {
+    value: `${sym}${finalAmount.toLocaleString('en-US')} ${suffix}`,
+    currency,
+    cadence,
+    bandMin: cadence === 'yearly' ? mMin * 12 : mMin,
+    bandMax: cadence === 'yearly' ? mMax * 12 : mMax,
+    marketSegment: isNearshore ? 'latam_nearshore' : 'intl_direct_remote',
+    seniority,
+    reasoning: `Calibrated for ${segLabel} (${job.company || 'employer'} · ${seniority}, ${sym}${mMin.toLocaleString('en-US')}–${sym}${mMax.toLocaleString('en-US')}/mo band) × ${yearsExp}+ yrs CV${hasStrongEnglish ? ', C1+ English' : ''} & ~${Math.round(skillFitRatio * 100)}% stack fit.`,
+  };
+}
 
 const KNOWN_COUNTRIES: Array<{ pattern: RegExp; en: string; pt: string }> = [
   { pattern: /\b(brazil|brasil)\b/i, en: 'Brazil', pt: 'Brasil' },
@@ -102,35 +394,67 @@ export function matchEnglishLevelOption(
 export function formatSalaryForField(
   keyText: string,
   settings: UserSettings,
-  isPortuguese: boolean
-): { value: string; reasoning: string } {
+  isPortuguese: boolean,
+  resume?: ResumeProfile,
+  job?: JobPosting
+): { value: string; reasoning: string; isMarketCalibrated: boolean } {
   const wantsBrl = /\bbrl\b|r\$|reais|real/.test(keyText);
   const wantsUsd = !wantsBrl && /\busd\b|\$|dollar|d[oó]lar/.test(keyText);
   const wantsMonthly = /month|mensal|\/m[eê]s|per\s*month/.test(keyText);
 
-  if (wantsUsd && wantsMonthly) {
-    const numMatch = (settings.salaryUsdYearly || '').replace(/,/g, '').match(/\d{4,6}/);
-    if (numMatch) {
-      const yearly = Number(numMatch[0]);
-      // If user already stored a monthly value (< 25,000), keep it; otherwise divide annual by 12
-      const monthly = yearly > 25000 ? Math.round(yearly / 12 / 100) * 100 : yearly;
-      return {
-        value: `$${monthly.toLocaleString('en-US')} USD/month`,
-        reasoning: 'Converted Settings USD yearly expectation to Monthly USD',
-      };
+  const hasCustomBrl = !isUneditedTemplateSalary(settings.salaryBrlMonthly);
+  const hasCustomUsd = !isUneditedTemplateSalary(settings.salaryUsdYearly);
+
+  if (wantsUsd && hasCustomUsd) {
+    if (wantsMonthly) {
+      const numMatch = (settings.salaryUsdYearly || '').replace(/,/g, '').match(/\d{3,6}/);
+      if (numMatch) {
+        const rawNum = Number(numMatch[0]);
+        const monthly = rawNum > 25000 ? Math.round(rawNum / 12 / 100) * 100 : rawNum;
+        return {
+          value: `$${monthly.toLocaleString('en-US')} USD/month`,
+          reasoning: 'Converted your custom Settings USD target to Monthly USD',
+          isMarketCalibrated: false,
+        };
+      }
     }
+    return {
+      value: settings.salaryUsdYearly,
+      reasoning: 'Matched from your custom Settings -> USD target',
+      isMarketCalibrated: false,
+    };
   }
 
-  if (wantsBrl || (isPortuguese && !wantsUsd)) {
+  if ((wantsBrl || (isPortuguese && !wantsUsd)) && hasCustomBrl) {
     return {
       value: settings.salaryBrlMonthly,
-      reasoning: 'Matched from Settings -> BRL/month expectation',
+      reasoning: 'Matched from your custom Settings -> BRL/month target',
+      isMarketCalibrated: false,
+    };
+  }
+
+  if (!wantsBrl && !isPortuguese && hasCustomUsd) {
+    return {
+      value: settings.salaryUsdYearly,
+      reasoning: 'Matched from your custom Settings -> USD target',
+      isMarketCalibrated: false,
+    };
+  }
+
+  // No custom salary locked -> compute realistic market-calibrated estimate
+  if (resume && job) {
+    const est = estimateRealisticMarketSalary(resume, job, keyText, settings);
+    return {
+      value: est.value,
+      reasoning: est.reasoning,
+      isMarketCalibrated: true,
     };
   }
 
   return {
-    value: settings.salaryUsdYearly,
-    reasoning: 'Matched from Settings -> USD/year expectation',
+    value: '',
+    reasoning: 'Pending AI market-calibrated salary estimate (CV × Employer × Location × Role)',
+    isMarketCalibrated: true,
   };
 }
 
@@ -288,24 +612,37 @@ export function runHeuristicAutofill(
     }
 
     if (hint === 'linkedin' || /linkedin/.test(keyText)) {
-      resolved.push({
-        fieldId: field.id,
-        label: field.label,
-        value: resume.basics.linkedin,
-        source: 'heuristic',
-        reasoning: 'Matched from Resume Basics -> LinkedIn',
-      });
+      const validLinkedin = normalizeValidProfileUrl(resume.basics.linkedin, 'linkedin');
+      if (validLinkedin) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: validLinkedin,
+          source: 'heuristic',
+          reasoning: 'Matched verified LinkedIn URL from Resume Basics',
+        });
+      } else {
+        // Never paste literal "LinkedIn" or invalid text into a URL field; keep unresolved so user/AI flags it
+        unresolved.push(field);
+      }
       continue;
     }
 
     if (hint === 'github' || /github|portf[oó]lio/.test(keyText)) {
-      resolved.push({
-        fieldId: field.id,
-        label: field.label,
-        value: resume.basics.github || resume.basics.portfolio,
-        source: 'heuristic',
-        reasoning: 'Matched from Resume Basics -> GitHub / Portfolio',
-      });
+      const validGithub =
+        normalizeValidProfileUrl(resume.basics.github, 'github') ||
+        normalizeValidProfileUrl(resume.basics.portfolio, 'any');
+      if (validGithub) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: validGithub,
+          source: 'heuristic',
+          reasoning: 'Matched verified GitHub / Portfolio URL from Resume Basics',
+        });
+      } else {
+        unresolved.push(field);
+      }
       continue;
     }
 
@@ -369,14 +706,26 @@ export function runHeuristicAutofill(
       hint === 'salaryexpectation' ||
       /salary|compensation|pretens[aã]o\s*salarial|remunera[cç][aã]o/.test(keyText)
     ) {
-      const { value, reasoning } = formatSalaryForField(keyText, settings, isPortuguese);
-      resolved.push({
-        fieldId: field.id,
-        label: field.label,
-        value,
-        source: 'heuristic',
-        reasoning,
-      });
+      const { value, reasoning, isMarketCalibrated } = formatSalaryForField(
+        keyText,
+        settings,
+        isPortuguese,
+        resume,
+        job
+      );
+      if (!isMarketCalibrated && value) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value,
+          source: 'heuristic',
+          reasoning,
+        });
+      } else {
+        // Route auto/market-calibrated salary to Stage 2 AI so Gemini crosses CV × Employer × Location × Role
+        // with our realistic market band anchor (never blindly stamping a hardcoded demo salary).
+        unresolved.push(field);
+      }
       continue;
     }
 

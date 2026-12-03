@@ -1,6 +1,6 @@
 {
-  "startedAt": "2026-12-01T19:42:16.255Z",
-  "completedAt": "2026-12-01T19:43:34.344Z",
+  "startedAt": "2026-12-01T21:22:29.702Z",
+  "completedAt": "2026-12-01T21:24:01.134Z",
   "baseUrl": "http://127.0.0.1:3000",
   "passed": true,
   "summary": {
@@ -17,7 +17,7 @@
       "title": "Real External Job — AssureSoft Greenhouse DOM Autofill (Country, Select, CV PDF, Honeypot)",
       "status": "passed",
       "highlights": [
-        "Verified live AssureSoft DOM: Country=\"Brazil\", English <select>=\"19952180006\", Salary=\"$12,100 USD/month\", File=\"Lucas_Ferreira_Senior_FullStack_2026.pdf\" (files=1), honeypot untouched"
+        "Verified live AssureSoft DOM: Country=\"Brazil\", English <select>=\"19952180006\", Salary=\"$6,800 USD/month\", File=\"Lucas_Ferreira_Senior_FullStack_2026.pdf\" (files=1), honeypot untouched"
       ]
     },
     {
@@ -42,7 +42,7 @@
       "title": "Job #3 — Hydrogen Match Score + Short Human Cover Note + Gupy PT-BR Apply",
       "status": "passed",
       "highlights": [
-        "Hydrogen Match Score=92% (14.5s) | Human Cover Note=128 words (0 clichés) | Gupy PT-BR autofilled & submitted"
+        "Hydrogen Match Score=88% (3.5s) | Human Cover Note=118 words (0 clichés) | Gupy PT-BR autofilled & submitted"
       ]
     }
   ],
@@ -81,71 +81,71 @@
       "name": "real_assuresoft_greenhouse_dom_autofill",
       "scenario": "Scenario 0: Real AssureSoft Greenhouse DOM",
       "passed": true,
-      "detail": "Verified live AssureSoft DOM: Country=\"Brazil\", English <select>=\"19952180006\", Salary=\"$12,100 USD/month\", File=\"Lucas_Ferreira_Senior_FullStack_2026.pdf\" (files=1), honeypot untouched",
-      "durationMs": 3585
+      "detail": "Verified live AssureSoft DOM: Country=\"Brazil\", English <select>=\"19952180006\", Salary=\"$6,800 USD/month\", File=\"Lucas_Ferreira_Senior_FullStack_2026.pdf\" (files=1), honeypot untouched",
+      "durationMs": 10538
     },
     {
       "name": "shell_and_topnav",
       "scenario": "Core Platform",
       "passed": true,
       "detail": "TopNav, Copilot Active CV selector, 0ms Instant Stack Preview, and zero horizontal overflow verified",
-      "durationMs": 346
+      "durationMs": 243
     },
     {
       "name": "scenario1_linkedin_email_and_honest_tailor",
       "scenario": "Scenario 1: LinkedIn Email Apply (Job #1)",
       "passed": true,
       "detail": "Extracted denise.martins@getronics.com | Subject: \"Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto\" | Truth-Locked CV PDF generated via Hydrogen (gated behind Gmail confirmation modal)",
-      "durationMs": 14727
+      "durationMs": 8837
     },
     {
       "name": "scenario2_hiringcafe_and_ai_discovery",
       "scenario": "Scenario 2: Hiring.cafe & Explore Jobs (Job #2)",
       "passed": true,
       "detail": "Verified Hiring.cafe URL and discovered 5 live AI-matched jobs",
-      "durationMs": 8531
+      "durationMs": 7676
     },
     {
       "name": "scenario2_ashby_en_autofill_and_apply",
       "scenario": "Scenario 2: Hiring.cafe & Explore Jobs (Job #2)",
       "passed": true,
       "detail": "Autofilled deterministic + AI screening answers on Ashby EN (fullName=Lucas Andrade Ferreira) and submitted to Job Tracker",
-      "durationMs": 9788
+      "durationMs": 3168
     },
     {
       "name": "scenario3_hydrogen_match_and_gupy_apply",
       "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
       "passed": true,
-      "detail": "Hydrogen Match Score=92% (14.5s) | Human Cover Note=128 words (0 clichés) | Gupy PT-BR autofilled & submitted",
-      "durationMs": 29735
+      "detail": "Hydrogen Match Score=88% (3.5s) | Human Cover Note=118 words (0 clichés) | Gupy PT-BR autofilled & submitted",
+      "durationMs": 58365
     },
     {
       "name": "resume_studio_and_ats_parser",
       "scenario": "Core Workspaces",
       "passed": true,
       "detail": "Resume Studio Multi-CV Gallery & Raw ATS Parser verified",
-      "durationMs": 776
+      "durationMs": 252
     },
     {
       "name": "job_tracker_applied_verification",
       "scenario": "Core Workspaces",
       "passed": true,
       "detail": "Job Tracker Kanban & Table views verified with newly applied jobs",
-      "durationMs": 937
+      "durationMs": 209
     },
     {
       "name": "mock_interview_qa_drive_and_settings",
       "scenario": "Core Workspaces",
       "passed": true,
       "detail": "Mock Interview, QA & Drive tab, Settings & LGPD, and light/dark theme toggle verified",
-      "durationMs": 802
+      "durationMs": 383
     },
     {
       "name": "android_mobile_share_target_and_layout",
       "scenario": "Android Mobile PWA",
       "passed": true,
       "detail": "Android 390x844 layout, bottom navigation bar, and Share -> VagaPilot routing verified with zero overflow",
-      "durationMs": 2544
+      "durationMs": 355
     }
   ],
   "errors": [],
@@ -176,13 +176,13 @@
     },
     {
       "filename": "04-scenario3-match-score.png",
-      "label": "Gemini 4 Hydrogen Match Score (92% in 14.5s)",
+      "label": "Gemini 4 Hydrogen Match Score (88% in 3.5s)",
       "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
       "publicUrl": "/qa-reports/latest/04-scenario3-match-score.png"
     },
     {
       "filename": "05-scenario3-human-cover-note.png",
-      "label": "Authentic Short Human Cover Note (128 words, cliché-free)",
+      "label": "Authentic Short Human Cover Note (118 words, cliché-free)",
       "scenario": "Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)",
       "publicUrl": "/qa-reports/latest/05-scenario3-human-cover-note.png"
     },

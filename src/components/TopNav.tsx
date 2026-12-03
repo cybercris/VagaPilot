@@ -1,12 +1,16 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
+  Chrome,
   ClipboardCheck,
   Cloud,
+  Code2,
   Compass,
+  Download,
   FileText,
   FolderKanban,
   Globe,
+  Languages,
   LogIn,
   LogOut,
   Mail,
@@ -14,11 +18,17 @@ import {
   Moon,
   PanelRight,
   Settings,
+  ShieldCheck,
+  Smartphone,
   Sparkles,
   Sun,
+  Trash2,
+  UserCircle2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { ResumeProfile } from '../core/types';
+import type { ResumeProfile, UserSettings } from '../core/types';
+import type { FeatureFlags } from '../core/featureFlags';
+import { getUiCopy, type AppLocale } from '../core/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type WorkspaceTab =
@@ -33,61 +43,95 @@ export type WorkspaceTab =
 
 interface TopNavProps {
   activeTab: WorkspaceTab;
+  visibleTabs: WorkspaceTab[];
+  featureFlags: FeatureFlags;
+  locale: AppLocale;
+  onChangeLocale: (next: AppLocale) => void;
   onSelectTab: (tab: WorkspaceTab) => void;
   resumes: ResumeProfile[];
   activeResumeId: string;
   onSelectResume: (id: string) => void;
   onLoadSampleCv: () => void;
-  theme: 'dark' | 'light';
+  settings: UserSettings;
+  onUpdateSettings: (next: UserSettings) => void;
   onToggleTheme: () => void;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   trackedCount: number;
   user: User | null;
+  localSessionActive: boolean;
   authBusy: boolean;
   onSignInGoogle: () => void;
   onSignOut: () => void;
+  onDownloadExtensionZip: () => void;
+  onToggleDevMode: (enabled: boolean) => void;
+  onClearAllData: () => void;
 }
-
-const NAV_ITEMS: Array<{
-  id: WorkspaceTab;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'copilot', label: 'Copilot', icon: Compass },
-  { id: 'explore', label: 'Explore Jobs', icon: Globe },
-  { id: 'email-apply', label: 'Email Apply', icon: Mail },
-  { id: 'resume', label: 'Resume Studio', icon: FileText },
-  { id: 'tracker', label: 'Job Tracker', icon: FolderKanban },
-  { id: 'interview', label: 'Mock Interview', icon: Mic },
-  { id: 'qa', label: 'QA & Drive', icon: ClipboardCheck },
-  { id: 'settings', label: 'Settings', icon: Settings },
-];
 
 export function TopNav({
   activeTab,
+  visibleTabs,
+  featureFlags,
+  locale,
+  onChangeLocale,
   onSelectTab,
   resumes,
   activeResumeId,
   onSelectResume,
   onLoadSampleCv,
-  theme,
+  settings,
+  onUpdateSettings,
   onToggleTheme,
   drawerOpen,
   onToggleDrawer,
   trackedCount,
   user,
+  localSessionActive,
   authBusy,
   onSignInGoogle,
   onSignOut,
+  onDownloadExtensionZip,
+  onToggleDevMode,
+  onClearAllData,
 }: TopNavProps) {
+  const copy = getUiCopy(locale);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+        setConfirmReset(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [menuOpen]);
+
+  const TAB_META: Record<
+    WorkspaceTab,
+    { label: string; icon: React.ComponentType<{ className?: string }> }
+  > = {
+    explore: { label: copy.nav.explore, icon: Globe },
+    'email-apply': { label: copy.nav.emailApply, icon: Mail },
+    resume: { label: copy.nav.resume, icon: FileText },
+    tracker: { label: copy.nav.tracker, icon: FolderKanban },
+    copilot: { label: copy.nav.copilot, icon: Compass },
+    interview: { label: copy.nav.interview, icon: Mic },
+    qa: { label: copy.nav.qa, icon: ClipboardCheck },
+    settings: { label: copy.nav.settings, icon: Settings },
+  };
+
   return (
     <header className="no-print sticky top-0 z-30 h-14 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm">
-      <div className="h-full px-4 flex items-center justify-between gap-3 overflow-x-auto">
+      <div className="h-full px-4 flex items-center justify-between gap-3">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
-          onClick={() => onSelectTab('copilot')}
+          onClick={() => onSelectTab(visibleTabs[0] || 'explore')}
           className="flex items-center gap-2 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md px-1 py-0.5"
         >
           <span className="w-7 h-7 rounded-md bg-emerald-500 text-zinc-950 flex items-center justify-center shrink-0">
@@ -98,16 +142,21 @@ export function TopNav({
           </span>
         </button>
 
-        {/* Zone 2: Main Workspace Navigation (hidden on small mobile; bottom bar handles mobile nav) */}
-        <nav aria-label="Main workspaces" className="hidden md:flex items-center gap-1 shrink-0">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
+        {/* Zone 2: Main Workspace Navigation */}
+        <nav
+          aria-label="Main workspaces"
+          className="hidden md:flex items-center gap-1 overflow-x-auto"
+        >
+          {visibleTabs.map((tabId) => {
+            const meta = TAB_META[tabId];
+            if (!meta) return null;
+            const Icon = meta.icon;
+            const isActive = activeTab === tabId;
             return (
               <button
-                key={item.id}
+                key={tabId}
                 type="button"
-                onClick={() => onSelectTab(item.id)}
+                onClick={() => onSelectTab(tabId)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
@@ -116,8 +165,8 @@ export function TopNav({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{item.label}</span>
-                {item.id === 'tracker' && trackedCount > 0 && (
+                <span>{meta.label}</span>
+                {tabId === 'tracker' && trackedCount > 0 && (
                   <span className="ml-0.5 font-mono text-[11px] tabular-nums opacity-75">
                     ({trackedCount})
                   </span>
@@ -127,107 +176,302 @@ export function TopNav({
           })}
         </nav>
 
-        {/* Zone 3: Active Resume Switcher + Quick-Start + Google Auth + Utilities */}
+        {/* Zone 3: Active Resume Switcher + Theme + Account/Preferences Menu */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex items-center gap-1.5">
             <label htmlFor="active-resume-select" className="sr-only">
-              Active Resume
+              {copy.nav.activeCv}
             </label>
             <select
               id="active-resume-select"
               value={activeResumeId}
               onChange={(e) => onSelectResume(e.target.value)}
-              className="h-8 max-w-[110px] sm:max-w-[175px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              disabled={resumes.length === 0}
+              className="h-8 max-w-[130px] sm:max-w-[190px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
-              {resumes.map((cv) => (
-                <option key={cv.id} value={cv.id}>
-                  {cv.label}
-                </option>
-              ))}
+              {resumes.length === 0 ? (
+                <option value="">{copy.nav.noCvYet}</option>
+              ) : (
+                resumes.map((cv) => (
+                  <option key={cv.id} value={cv.id}>
+                    {cv.sourcePdfName || cv.label}
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
-          <PWAInstallButton />
+          {featureFlags.showSampleCvButton && (
+            <button
+              type="button"
+              onClick={onLoadSampleCv}
+              title="Load Sample Senior Full-Stack CV"
+              aria-label="Load Sample Senior Full-Stack CV"
+              className="hidden sm:flex h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Sample CV</span>
+            </button>
+          )}
 
+          {/* Theme toggle */}
           <button
             type="button"
-            onClick={onLoadSampleCv}
-            title="Load Sample Senior Full-Stack CV"
-            aria-label="Load Sample Senior Full-Stack CV"
-            className="hidden sm:flex h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            onClick={onToggleTheme}
+            aria-label={settings.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={settings.theme === 'dark' ? 'Tema claro' : 'Tema escuro'}
+            className="h-8 w-8 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Sample CV</span>
+            {settings.theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          {/* Google Account Cloud Sync */}
-          {user ? (
-            <div className="flex items-center gap-1.5 h-8 pl-2 pr-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900">
-              {user.photoURL ? (
+          {/* Copilot Drawer toggle ONLY in dev mode or on copilot tab */}
+          {(featureFlags.showCopilotSimulator || activeTab === 'copilot') && (
+            <button
+              type="button"
+              onClick={onToggleDrawer}
+              aria-label={drawerOpen ? 'Collapse Copilot drawer' : 'Open Copilot drawer'}
+              className={`h-8 px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                drawerOpen
+                  ? 'border-emerald-500/50 bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
+                  : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <PanelRight className="w-3.5 h-3.5 shrink-0" />
+              <span>Copilot</span>
+            </button>
+          )}
+
+          {/* Unified Account & Preferences Menu */}
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              data-testid="account-menu-btn"
+              aria-expanded={menuOpen}
+              aria-label={copy.nav.accountMenu}
+              className="flex items-center gap-1.5 h-8 px-2 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors"
+            >
+              {user?.photoURL ? (
                 <img
                   src={user.photoURL}
-                  alt={user.displayName || 'Google Account'}
+                  alt={user.displayName || 'Account'}
                   referrerPolicy="no-referrer"
                   className="w-5 h-5 rounded-full shrink-0"
                 />
               ) : (
-                <Cloud className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <UserCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
               )}
-              <span
-                className="text-xs font-medium text-zinc-800 dark:text-zinc-200 max-w-[100px] truncate"
-                title={`Synced with Google (${user.email || ''})`}
-              >
-                {user.displayName?.split(' ')[0] || user.email?.split('@')[0] || 'Account'}
+              <span className="hidden sm:inline max-w-[96px] truncate">
+                {user
+                  ? user.displayName?.split(' ')[0] || user.email?.split('@')[0]
+                  : localSessionActive
+                    ? copy.nav.localModeBadge
+                    : copy.nav.signIn}
               </span>
-              <button
-                type="button"
-                onClick={onSignOut}
-                disabled={authBusy}
-                title="Sign out of Google Cloud Sync"
-                aria-label="Sign out"
-                className="p-1 rounded text-zinc-500 hover:text-rose-500 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onSignInGoogle}
-              disabled={authBusy}
-              title="Sign in with Google to sync CVs and tracked jobs across devices"
-              className="h-8 px-2 sm:px-2.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-800 dark:text-zinc-100 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <LogIn className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span className="hidden sm:inline">{authBusy ? 'Signing in...' : 'Google Sign-In'}</span>
-              <span className="sm:hidden">{authBusy ? '...' : 'Sign In'}</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="h-8 w-8 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0 transition-colors"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+            {menuOpen && (
+              <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xl p-4 space-y-4 z-50">
+                {/* Account Status */}
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-200 dark:border-zinc-800">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {user ? user.displayName || user.email : copy.nav.localModeBadge}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                      <Cloud className="w-3 h-3 text-emerald-500" />
+                      {user ? copy.nav.cloudSyncBadge : copy.onboarding.localHint}
+                    </p>
+                  </div>
+                  {user ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSignOut();
+                      }}
+                      disabled={authBusy}
+                      className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-1 shrink-0"
+                    >
+                      <LogOut className="w-3 h-3" />
+                      {copy.nav.signOut}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSignInGoogle();
+                      }}
+                      disabled={authBusy}
+                      className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-semibold flex items-center gap-1 shrink-0"
+                    >
+                      <LogIn className="w-3 h-3" />
+                      Google
+                    </button>
+                  )}
+                </div>
 
-          <button
-            type="button"
-            onClick={onToggleDrawer}
-            aria-label={drawerOpen ? 'Collapse Copilot drawer' : 'Open Copilot drawer'}
-            title={drawerOpen ? 'Collapse Copilot drawer' : 'Open Copilot drawer'}
-            className={`h-8 px-2.5 rounded-md border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-              drawerOpen
-                ? 'border-emerald-500/50 bg-emerald-500 text-zinc-950 hover:bg-emerald-400'
-                : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <PanelRight className="w-3.5 h-3.5 shrink-0" />
-            <span>Copilot</span>
-          </button>
+                {/* Language Selector */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
+                    <Languages className="w-3.5 h-3.5 text-emerald-500" />
+                    {copy.account.languageLabel}
+                  </span>
+                  <div className="flex items-center gap-1 rounded-md border border-zinc-200 dark:border-zinc-800 p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => onChangeLocale('pt-BR')}
+                      className={`px-2 py-0.5 rounded font-medium ${
+                        locale === 'pt-BR'
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      PT-BR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeLocale('en')}
+                      className={`px-2 py-0.5 rounded font-medium ${
+                        locale === 'en'
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      EN
+                    </button>
+                  </div>
+                </div>
+
+                {/* Chrome Extension Quick Download */}
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/8 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Chrome className="w-3.5 h-3.5" />
+                    <span>{copy.account.extensionTitle}</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-snug">
+                    {copy.account.extensionDesc}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onDownloadExtensionZip}
+                    className="w-full h-8 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{copy.account.downloadExtension}</span>
+                  </button>
+                </div>
+
+                {/* Optional Salary Overrides */}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                    {copy.account.salaryTitle}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                    {copy.account.salaryDesc}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                    <input
+                      type="text"
+                      value={settings.salaryBrlMonthly}
+                      onChange={(e) =>
+                        onUpdateSettings({ ...settings, salaryBrlMonthly: e.target.value })
+                      }
+                      placeholder={copy.account.salaryBrlPlaceholder}
+                      className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px] font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={settings.salaryUsdYearly}
+                      onChange={(e) =>
+                        onUpdateSettings({ ...settings, salaryUsdYearly: e.target.value })
+                      }
+                      placeholder={copy.account.salaryUsdPlaceholder}
+                      className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+
+                {/* LGPD Toggle */}
+                <label className="flex items-start justify-between gap-2 text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                  <span className="flex items-start gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                    <span>{copy.account.lgpdToggle}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.lgpdAutoRedact}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, lgpdAutoRedact: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 accent-emerald-500 mt-0.5"
+                  />
+                </label>
+
+                {/* Mobile PWA Install Info */}
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
+                      <Smartphone className="w-3.5 h-3.5 text-emerald-500" />
+                      {copy.account.installMobileTitle}
+                    </span>
+                    <PWAInstallButton />
+                  </div>
+                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                    {copy.account.installMobileDesc}
+                  </p>
+                </div>
+
+                {/* Dev Mode Toggle + Clear Local Data */}
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                  <label className="flex items-start justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                    <span className="flex items-start gap-1.5">
+                      <Code2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        <strong className="font-medium text-zinc-800 dark:text-zinc-200 block">
+                          {copy.account.devModeToggle}
+                        </strong>
+                        <span className="text-[10px]">{copy.account.devModeDesc}</span>
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={featureFlags.devMode}
+                      onChange={(e) => onToggleDevMode(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-emerald-500 mt-0.5"
+                    />
+                  </label>
+
+                  <div className="flex justify-end">
+                    {!confirmReset ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(true)}
+                        className="text-[11px] text-rose-500 hover:text-rose-400 flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {copy.account.clearData}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmReset(false);
+                          setMenuOpen(false);
+                          onClearAllData();
+                        }}
+                        className="px-2.5 py-1 rounded bg-rose-500 text-white text-[11px] font-semibold"
+                      >
+                        {copy.account.confirmClear}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>

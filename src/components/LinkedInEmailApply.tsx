@@ -49,9 +49,12 @@ Assunto: Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto
 Atenciosamente,
 Denise Martins — Tech Recruiter @ Getronics`;
 
+import { getUiCopy, type AppLocale } from '../core/i18n';
+
 interface LinkedInEmailApplyProps {
   activeResume: ResumeProfile;
   settings: UserSettings;
+  locale?: AppLocale;
   geminiOptions: GeminiClientOptions;
   user: User | null;
   gmailAccessToken: string | null;
@@ -88,6 +91,7 @@ function formatBytes(bytes: number): string {
 export function LinkedInEmailApply({
   activeResume,
   settings,
+  locale = 'pt-BR',
   geminiOptions,
   user,
   gmailAccessToken,
@@ -100,7 +104,12 @@ export function LinkedInEmailApply({
   onOpenFormInCopilot,
   onRecordSentApplication,
 }: LinkedInEmailApplyProps) {
-  const [inputMode, setInputMode] = useState<InputMode>(initialPostText ? 'text' : 'url');
+  const copy = getUiCopy(locale);
+  const isPt = locale === 'pt-BR';
+  // Default to "Paste Post Text" since LinkedIn usually requires sign-in for URL scraping
+  const [inputMode, setInputMode] = useState<InputMode>(
+    initialPostUrl && !initialPostText ? 'url' : 'text'
+  );
   const [postUrl, setPostUrl] = useState<string>(initialPostUrl || '');
   const [postText, setPostText] = useState<string>(initialPostText || '');
 
@@ -379,23 +388,21 @@ export function LinkedInEmailApply({
             <div className="flex items-center gap-2">
               <Mail className="w-5 h-5 text-emerald-500" />
               <h1 className="font-display text-xl font-bold text-zinc-900 dark:text-zinc-50">
-                LinkedIn Post → Email Apply &amp; Honest CV Tailor
+                {copy.emailApply.title}
               </h1>
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-2xl">
-              Paste a LinkedIn job post URL or post text. VagaPilot extracts the recruiter email or form link,
-              drafts a natural PT-BR/EN application email, optionally tailors your CV PDF honestly (zero fabrication),
-              and sends it from your Gmail only after your explicit confirmation.
+              {copy.emailApply.subtitle}
             </p>
           </div>
 
           <button
             type="button"
             onClick={handleLoadSample}
-            className="h-8 px-3 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium flex items-center gap-1.5 transition-colors"
+            className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-xs font-medium flex items-center gap-1.5 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Load Sample PT-BR LinkedIn Post</span>
+            <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+            <span>{copy.emailApply.loadSampleLink}</span>
           </button>
         </div>
 
@@ -407,21 +414,9 @@ export function LinkedInEmailApply({
             <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  1. LinkedIn Job Post Source
+                  {isPt ? '1. Post da vaga no LinkedIn' : '1. LinkedIn Job Post Source'}
                 </h2>
                 <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setInputMode('url')}
-                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1.5 transition-colors ${
-                      inputMode === 'url'
-                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-emerald-400 shadow-xs'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                    <span>Option 1: Post URL</span>
-                  </button>
                   <button
                     type="button"
                     onClick={() => setInputMode('text')}
@@ -432,10 +427,28 @@ export function LinkedInEmailApply({
                     }`}
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>Option 2: Paste Post Text</span>
+                    <span>{copy.emailApply.modeText}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputMode('url')}
+                    className={`px-2.5 py-1 rounded-md font-medium flex items-center gap-1.5 transition-colors ${
+                      inputMode === 'url'
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-emerald-400 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>{copy.emailApply.modeUrl}</span>
                   </button>
                 </div>
               </div>
+
+              {inputMode === 'url' && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                  {copy.emailApply.linkedinFallbackTip}
+                </p>
+              )}
 
               <div className="space-y-3">
                 <div>

@@ -110,6 +110,7 @@ npm run mcp              # Starts local VagaPilot MCP Server (stdio)
 | **v2.1** | LinkedIn Email Apply + Gmail OAuth | `LinkedInEmailApply.tsx`, `gmailService.ts` (MIME + PDF attachment, RFC 2047 UTF-8, CRLF protection), Honest Truth-Locked CV Tailor (`/api/ai/tailor-resume-honest`), Gmail confirmation modal. |
 | **v2.2** | Android PWA + Google Drive QA Export | `vite-plugin-pwa`, Web Share Target `/?shared=1`, mobile bottom nav, Google Drive OAuth (`drive.file`), `QaDriveReport.tsx` exporting Google Doc + screenshots. |
 | **v2.3** | Progressive Dual-Tier Speed, Multi-Session Extension, Full Autofill & Antigravity Handoff | 3-layer match pipeline (`0ms` local pre-scan → `~5–14s` Flash-Lite `LOW` → 1-click `Deep Audit (Hydrogen)` + 24h cache), per-URL isolated extension sessions, short human cover notes (95–135w), full AssureSoft DOM autofill (`<select>`, `Country (Residence)`, Monthly USD, PDF `DataTransfer` upload, honeypot guard), `.md` QA export, Living SDD, Bilingual Skill & `/init` bootstrap. |
+| **v2.3.1** | Exhaustive JD Skill Recall, Synonym Matching & Clean AssureSoft DOM Scraping | Fixed omitted JD skills (`Event-driven architectures`, `MUI / Ant Design / TanStack`) via 0ms `extractJdCatalogSkills()` recall hints + anti-cherry-picking `/api/ai/match` (`v3` cache), synonym/hyphen normalization in `scoring.ts` & MV3 extension (`v2.3.1`), form-stripped 14k-char DOM extraction + real role heading detection, non-truncating `compactResumeForMatch`, and exhaustive `ThinkingLevel.LOW` PDF resume parsing (`normalizeExtractedResumeText`). |
 
 ---
 

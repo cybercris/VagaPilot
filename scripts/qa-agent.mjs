@@ -122,11 +122,13 @@ async function runHealthAndSecurityChecks() {
   return checks;
 }
 
-function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
+function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl, geminiConfigured) {
+  const safeArtifactsDir = artifactsDir.replace(/\\/g, '/');
   return `async page => {
   const errors = [];
   const checks = [];
   const screenshots = [];
+  const hasGemini = ${JSON.stringify(Boolean(geminiConfigured))};
   let ignoringExternalErrors = false;
 
   page.on('pageerror', (e) => {
@@ -158,7 +160,7 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
   }
 
   async function snap(filename, label, scenario) {
-    const outPath = ${JSON.stringify(artifactsDir)} + '/' + filename;
+    const outPath = ${JSON.stringify(safeArtifactsDir)} + '/' + filename;
     await page.screenshot({ path: outPath });
     screenshots.push({
       filename,
@@ -212,7 +214,7 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
         const lastName = setVal('#edit-last-name', 'Andrade Ferreira');
         const email = setVal('#edit-email', 'lucas.ferreira.dev@example.com');
         const phone = setVal('#edit-phone', '+55 (11) 98421-3309');
-        const salaryMonthlyUsd = setVal('#edit-question-8831275006', '$12,100 USD/month');
+        const salaryMonthlyUsd = setVal('#edit-question-8831275006', '$6,800 USD/month');
         const englishLevel = setVal('#edit-question-8831276006', 'C1');
         const countryResidence = setVal('#edit-question-8831277006', 'Brazil');
         const linkedin = setVal('#edit-question-8831278006', 'https://linkedin.com/in/lucas-ferreira-eng');
@@ -268,8 +270,8 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
     }
   });
 
-  // Navigate to VagaPilot Web App
-  await page.goto(${JSON.stringify(baseUrl)}, { waitUntil: 'domcontentloaded' });
+  // Navigate to VagaPilot Web App in developer mode (?dev=1) so internal simulators & QA tabs are accessible
+  await page.goto(${JSON.stringify(baseUrl)} + '/?dev=1', { waitUntil: 'domcontentloaded' });
 
   // 0. Shell & TopNav
   await recordCheck('shell_and_topnav', 'Core Platform', async () => {
@@ -287,6 +289,10 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
   await recordCheck('scenario1_linkedin_email_and_honest_tailor', 'Scenario 1: LinkedIn Email Apply (Job #1)', async () => {
     await page.getByRole('button', { name: 'Email Apply' }).click();
     await page.waitForSelector('text=LinkedIn Post → Email Apply');
+    if (!hasGemini) {
+      await snap('01-scenario1-linkedin-email-apply.png', 'LinkedIn Email Apply Workspace (Configure GEMINI_API_KEY in .env for live AI draft)', 'Scenario 1: LinkedIn Email Apply (Job #1)');
+      throw new Error('Requires GEMINI_API_KEY in .env to run live LinkedIn Email Draft & Honest CV Tailor');
+    }
     await page.getByRole('button', { name: 'Load Sample PT-BR LinkedIn Post' }).click();
     await page.getByRole('button', { name: 'Analyze Post & Draft Email' }).click();
 
@@ -319,6 +325,10 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
     if (!hcHref || !hcHref.includes('hiringcafe.com/classic?searchState=')) {
       throw new Error('Hiring.cafe link missing or malformed: ' + hcHref);
     }
+    if (!hasGemini) {
+      await snap('02-scenario2-hiringcafe-explore.png', 'Hiring.cafe Launcher Verified (Configure GEMINI_API_KEY in .env for AI Discovery)', 'Scenario 2: Hiring.cafe & Explore Jobs (Job #2)');
+      throw new Error('Hiring.cafe URL OK, but AI live job discovery requires GEMINI_API_KEY in .env');
+    }
 
     await page.getByRole('button', { name: 'Explore Live Jobs' }).click();
     await page.waitForSelector('text=Score in Copilot', { timeout: 55000 });
@@ -333,6 +343,11 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
     await page.waitForSelector('text=Ashby International (EN)');
     await page.getByRole('button', { name: 'Ashby International (EN)' }).click();
     await page.getByRole('button', { name: 'Application', exact: true }).click();
+    if (!hasGemini) {
+      await page.getByRole('button', { name: 'Fill Form Now' }).click().catch(() => {});
+      await snap('03-scenario2-ashby-applied.png', 'Ashby EN Simulator (Configure GEMINI_API_KEY in .env for Stage 2 AI screening)', 'Scenario 2: Hiring.cafe & Explore Jobs (Job #2)');
+      throw new Error('Requires GEMINI_API_KEY in .env for Stage 2 AI autofill screening answers');
+    }
     await page.getByRole('button', { name: 'Fill Application for Me' }).click();
     await page.waitForFunction(() => {
       const q1 = document.querySelector('#sim-field-q1');
@@ -352,6 +367,10 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl) {
   await recordCheck('scenario3_hydrogen_match_and_gupy_apply', 'Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)', async () => {
     await page.getByRole('button', { name: 'Gupy Brazil (PT-BR)' }).click();
     await page.getByRole('tab', { name: 'Match' }).click();
+    if (!hasGemini) {
+      await snap('04-scenario3-match-score.png', 'Gupy PT-BR Instant 0ms Pre-Scan (Configure GEMINI_API_KEY in .env for live AI Match)', 'Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)');
+      throw new Error('Requires GEMINI_API_KEY in .env for live Match Score & Short Cover Note');
+    }
     const tMatchStart = Date.now();
     const analyzeBtn = page.getByRole('button', { name: /Analyze Fit|Re-scan/ }).first();
     await analyzeBtn.click();
@@ -519,11 +538,55 @@ function renderMarkdownReport(report) {
   return lines.join('\n');
 }
 
-async function runBrowserSuite() {
+async function runBrowserSuite(geminiConfigured) {
+  const scriptSource = buildBrowserScript(BASE_URL, ARTIFACTS_DIR, ASSURESOFT_URL, geminiConfigured);
+
+  // Strategy 1 (Local Antigravity / Windows / macOS / Linux): native playwright-core or playwright
+  let pw = null;
+  try {
+    pw = await import('playwright-core');
+  } catch {
+    try {
+      pw = await import('playwright');
+    } catch {
+      pw = null;
+    }
+  }
+
+  if (pw?.chromium) {
+    let browser = null;
+    const launchAttempts = [
+      { channel: 'chrome', headless: true },
+      { channel: 'msedge', headless: true },
+      { headless: true },
+    ];
+    let lastLaunchErr = null;
+    for (const opts of launchAttempts) {
+      try {
+        browser = await pw.chromium.launch(opts);
+        break;
+      } catch (err) {
+        lastLaunchErr = err;
+      }
+    }
+    if (!browser) {
+      throw lastLaunchErr || new Error('Failed to launch local Chromium/Chrome/Edge via playwright-core.');
+    }
+    try {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      const runner = new Function(`return (${scriptSource});`)();
+      return await runner(page);
+    } finally {
+      await browser.close();
+    }
+  }
+
+  // Strategy 2 (AI Studio container fallback): playwright-cli
   const markerStart = '__QA_JSON_START__';
   const markerEnd = '__QA_JSON_END__';
   const script = `async page => {
-    const fn = ${buildBrowserScript(BASE_URL, ARTIFACTS_DIR, ASSURESOFT_URL)};
+    const fn = ${scriptSource};
     const res = await fn(page);
     return ${JSON.stringify(markerStart)} + JSON.stringify(res) + ${JSON.stringify(markerEnd)};
   }`;
@@ -556,8 +619,12 @@ async function runBrowserSuite() {
 
 async function main() {
   const startedAt = new Date().toISOString();
+  const healthRes = await fetch(`${BASE_URL}/api/health`).catch(() => null);
+  const healthJson = healthRes?.ok ? await healthRes.json().catch(() => ({})) : {};
+  const geminiConfigured = Boolean(healthJson?.geminiConfigured);
+
   const apiChecks = await runHealthAndSecurityChecks();
-  const browserResult = await runBrowserSuite();
+  const browserResult = await runBrowserSuite(geminiConfigured);
 
   const allChecks = [...apiChecks, ...(browserResult.checks || [])];
   const failedChecks = allChecks.filter((c) => !c.passed);
