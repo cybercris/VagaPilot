@@ -211,5 +211,43 @@ test('normalizeExtractedResumeText repairs broken PDF hyphens and replacement ch
   assert.ok(cleaned.includes('AWS-S3'));
 });
 
+test('computes 4-tier OwlApply-grade ratings (excellent/good/fair/missing) and X/Y requirement/responsibility counters', () => {
+  const evidence: MatchEvidence = {
+    skills: [
+      { name: 'React', matched: true, evidence: '5+ yrs' },
+      { name: 'TypeScript', matched: true, evidence: '5+ yrs' },
+      { name: 'Next.js', matched: true, evidence: 'Production apps' },
+      { name: 'Rust', matched: false, evidence: null },
+    ],
+    // skills = 75
+    requirements: [
+      { text: '5+ yrs React', criticality: 'critical', rating: 'excellent', status: 'met', reason: 'Strong production React' }, // 2.0/2
+      { text: 'Accessibility standards', criticality: 'critical', rating: 'good', status: 'met', reason: 'WCAG work' }, // 1.6/2
+      { text: 'Offline sync persistence', criticality: 'critical', rating: 'fair', status: 'partial', reason: 'Basic caching' }, // 1.0/2
+      { text: 'Rust WASM modules', criticality: 'preferred', rating: 'missing', status: 'missing', reason: 'Not mentioned' }, // 0/1
+    ],
+    // reqEarned = 4.6, reqMax = 7 -> round(65.71) = 66; matchedRequirementsCount = 3/4
+    responsibilities: [
+      { text: 'Build UI components', criticality: 'critical', rating: 'excellent', aligned: true, status: 'aligned', reason: 'Core role' }, // 2.0/2
+      { text: 'Optimize rendering', criticality: 'critical', rating: 'good', aligned: true, status: 'aligned', reason: 'Good fit' }, // 1.6/2
+      { text: 'On-call Rust SRE', criticality: 'preferred', rating: 'missing', aligned: false, status: 'missing', reason: 'Absent' }, // 0/1
+    ],
+    // respEarned = 3.6, respMax = 5 -> 72; matchedResponsibilitiesCount = 2/3
+    summaryAdvice: 'Ótima aderência em React e TypeScript.',
+  };
+
+  const score = computeMatchScore(evidence);
+  assert.equal(score.skillsScore, 75);
+  assert.equal(score.requirementsScore, 66);
+  assert.equal(score.responsibilitiesScore, 72);
+  assert.equal(score.matchedRequirementsCount, 3);
+  assert.equal(score.totalRequirementsCount, 4);
+  assert.equal(score.matchedResponsibilitiesCount, 2);
+  assert.equal(score.totalResponsibilitiesCount, 3);
+  assert.deepEqual(score.missingCriticalRequirements, []);
+  // 0.35*75 + 0.45*66 + 0.20*72 = 26.25 + 29.7 + 14.4 = 70.35 -> 70
+  assert.equal(score.overallScore, 70);
+});
+
 
 

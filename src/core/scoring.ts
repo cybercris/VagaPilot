@@ -1,4 +1,12 @@
-import type { FitVerdict, MatchEvidence, MatchScoreBreakdown } from './types';
+import type { EvidenceRating, FitVerdict, MatchEvidence, MatchScoreBreakdown } from './types';
+
+function ratingToFactor(rating: EvidenceRating | undefined): number | null {
+  if (rating === 'excellent') return 1.0;
+  if (rating === 'good') return 0.8;
+  if (rating === 'fair') return 0.5;
+  if (rating === 'missing') return 0.0;
+  return null;
+}
 
 /**
  * Deterministic match score calculator.
@@ -6,8 +14,10 @@ import type { FitVerdict, MatchEvidence, MatchScoreBreakdown } from './types';
  *
  * Weights:
  * - Skills: 35%
- * - Requirements: 45% (critical = 2x weight, preferred = 1x weight; met = 1.0, partial = 0.5, missing = 0.0)
- * - Responsibilities: 20%
+ * - Requirements: 45% (critical = 2x weight, preferred = 1x weight;
+ *   4-tier ratings: excellent = 1.0, good = 0.8, fair = 0.5, missing = 0.0;
+ *   legacy fallback: met = 1.0, partial = 0.5, missing = 0.0)
+ * - Responsibilities: 20% (same 4-tier rating weights, critical = 2x if specified)
  */
 export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown {
   const skills = Array.isArray(evidence.skills) ? evidence.skills : [];
@@ -25,13 +35,20 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
 
   let reqWeightedEarned = 0;
   let reqWeightedMax = 0;
+  let matchedRequirementsCount = 0;
   for (const req of requirements) {
     const weight = req.criticality === 'critical' ? 2 : 1;
     reqWeightedMax += weight;
-    if (req.status === 'met') {
+    const ratingFactor = ratingToFactor(req.rating);
+    if (ratingFactor !== null) {
+      reqWeightedEarned += weight * ratingFactor;
+      if (req.rating !== 'missing') matchedRequirementsCount += 1;
+    } else if (req.status === 'met') {
       reqWeightedEarned += weight;
+      matchedRequirementsCount += 1;
     } else if (req.status === 'partial') {
       reqWeightedEarned += weight * 0.5;
+      matchedRequirementsCount += 1;
     }
   }
   const requirementsScore =
@@ -39,25 +56,39 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
       ? Math.round((reqWeightedEarned / reqWeightedMax) * 100)
       : 0;
 
-  let respEarned = 0;
+  let respWeightedEarned = 0;
+  let respWeightedMax = 0;
+  let matchedResponsibilitiesCount = 0;
   for (const r of responsibilities) {
-    if (r.status === 'aligned') {
-      respEarned += 1;
+    const weight = r.criticality === 'critical' ? 2 : 1;
+    respWeightedMax += weight;
+    const ratingFactor = ratingToFactor(r.rating);
+    if (ratingFactor !== null) {
+      respWeightedEarned += weight * ratingFactor;
+      if (r.rating !== 'missing') matchedResponsibilitiesCount += 1;
+    } else if (r.status === 'aligned') {
+      respWeightedEarned += weight;
+      matchedResponsibilitiesCount += 1;
     } else if (r.status === 'partial') {
-      respEarned += 0.5;
+      respWeightedEarned += weight * 0.5;
+      matchedResponsibilitiesCount += 1;
     } else if (r.status === 'missing') {
-      respEarned += 0;
+      respWeightedEarned += 0;
     } else if (r.aligned) {
-      respEarned += 1;
+      respWeightedEarned += weight;
+      matchedResponsibilitiesCount += 1;
     }
   }
   const responsibilitiesScore =
-    responsibilities.length > 0
-      ? Math.round((respEarned / responsibilities.length) * 100)
+    respWeightedMax > 0
+      ? Math.round((respWeightedEarned / respWeightedMax) * 100)
       : 0;
 
   const missingCriticalRequirements = requirements
-    .filter((req) => req.criticality === 'critical' && req.status === 'missing')
+    .filter((req) => {
+      const isMissing = req.rating ? req.rating === 'missing' : req.status === 'missing';
+      return req.criticality === 'critical' && isMissing;
+    })
     .map((req) => req.text);
 
   const rawOverall =
@@ -85,6 +116,10 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
     responsibilitiesScore,
     matchedSkillsCount,
     totalSkillsCount,
+    matchedRequirementsCount,
+    totalRequirementsCount: requirements.length,
+    matchedResponsibilitiesCount,
+    totalResponsibilitiesCount: responsibilities.length,
     missingCriticalRequirements,
     verdict,
     verdictTone,

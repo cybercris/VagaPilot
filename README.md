@@ -15,8 +15,12 @@
   3. **Optional 1-Click `Deep Audit (Hydrogen)` (`gemini-4-hydrogen` + `ThinkingLevel.LOW`):** Cached for 24h in SHA-256 server cache (0ms on repeat visits).
 - **1-Click Smart Autofill (`Fill Application for Me`):** Handles `<input>`, `<select>`, ARIA `[role="combobox"]`, `Country (Residence)`, CEFR English levels (`A1`–`C2`), Monthly USD / BRL salary formatting, programmatic PDF attachment into `<input type="file">` (including hidden dropzones via `DataTransfer`), AI screening Q&A fallback, and anti-spam honeypot protection (`Leave this field blank`).
 - **Authentic Short Cover Note Generator:** Strictly 95–135 words, 2 direct paragraphs citing 1–2 real resume projects, cliché-free.
-- **LinkedIn Post → Email Apply + Honest CV Tailor + Gmail OAuth:** Paste a LinkedIn post URL or text to extract the recruiter email, draft a natural PT-BR/EN application email, generate a truth-locked tailored PDF CV (zero fabrication), and send via your **Gmail (`gmail.send`)** only after explicit confirmation.
-- **Chrome Extension (Manifest V3 Side Panel — v2.2.1):** Native HTML/CSS/JS panel (zero `<iframe>`), job-site-only activation (blocks WhatsApp/unrelated sites), per-URL multi-session state isolation, background scan persistence, dual-path API transport (direct CORS + same-origin tab relay), and 1-click exportable ZIP.
+- **Live Multi-ATS Verified Job Harvester (`POST /api/jobs/harvest`):** Queries 7 official public job APIs in parallel (**Greenhouse, Ashby, Lever, Workable, Gupy Brasil, Remotive, Jobicy**) with 5-minute caching, deterministic CV ranking, and real non-expired apply URLs.
+- **Anti-Scam & Brazil/LATAM Eligibility Shield (`src/core/scamDetector.ts`):** Scores every job and recruiter email `0–100` (`verified`, `caution`, `high_risk`), flags upfront fees, Telegram/WhatsApp-only interviews, URL shorteners, free webmail recruiters (`@gmail.com`), and ghost jobs (>60 days), while auto-hiding `US/EU-Only` residency traps so Brazil/LATAM-eligible remote USD/EUR roles rise to the top.
+- **Personal Playwright Autopilot (`npm run autopilot` & `/api/autopilot/*`):** Opens selected ATS forms in real Playwright Chromium, runs the exact extension autofill engine (inputs, `<select>`, ARIA comboboxes, Education/Experience `+ Add` repeaters, PDF `DataTransfer` upload, AI screening answers), captures emerald-highlighted screenshots in `Dry-Run` mode, or submits in user-armed `Auto-Submit` mode with daily cap, URL deduplication (`data/autopilot-history.json`), and clean `needs_human_captcha` pause (never bypasses CAPTCHAs).
+- **Batch Recruiter Email Queue + 1-Click Copy/PDF (`LinkedInEmailApply.tsx`):** Paste multiple LinkedIn hiring posts separated by `---`, run automatic scam vetting on recruiter emails, download tailored PDF + copy body in 1 click, or send sequentially via Gmail (`gmail.send`) with 3.5s spacing and Job Tracker logging.
+- **OwlApply-Inspired Chrome Side Panel (`v2.5.0`, MV3):** Native HTML/CSS/JS panel (zero `<iframe>`), PT-BR/EN auto-localization, crisp PNG brand icons (`16/48/128`), 4-tier requirement matching (`Excelente` / `Bom` / `Regular` / `Não mencionado` + `Crítico` / `Desejável`), 3 quick actions (`Salvar vaga`, `Gerar carta de apresentação`, `Reescrever currículo`), Education/Experience repeater autofill verified across 10 live ATS sites, and live same-origin CV sync.
+- **Production Hardening & Self-Hosted Docker:** Sliding-window AI rate limiter (`60 req/min`), optional per-user Gemini API key header (`X-Gemini-Api-Key`), zero-PII `/api/metrics`, `/privacy` & `/terms` legal routes, and ready-to-run `Dockerfile`.
 - **Resume Studio & ATS Parser:** Multi-CV gallery, structured editor, raw ATS text parser audit, and clean PDF generation (`jsPDF`).
 - **Job Tracker & Mock Interview:** Kanban + Table pipeline views, follow-up drafts, and role-tailored interview practice with scoring.
 - **Android Mobile PWA:** Installable PWA (`manifest.webmanifest`), bottom navigation bar, and **Web Share Target (`/?shared=1`)** to share LinkedIn posts straight into Email Apply from Android.
@@ -81,20 +85,29 @@ npm install
 npm run dev          # Starts Express BFF + Vite middleware on http://localhost:3000
 ```
 
-### 4. Verification, QA & Extension Commands
+### 4. Verification, QA, Autopilot & Extension Commands
 ```bash
 npm run lint             # TypeScript strict check (tsc --noEmit)
-npm test                 # 23 deterministic unit tests (node:test via tsx)
+npm test                 # 31 deterministic unit tests (node:test via tsx)
 npm run build            # Production Vite + PWA bundle
-npm run qa               # Full Playwright E2E + live AssureSoft DOM + 10 screenshots + qa-report.md
-npm run build:extension  # Exports unpacked Chrome Extension MV3 to ./vagapilot-extension/
+npm run build:extension  # Exports unpacked Chrome Extension MV3 + PNG icons to ./vagapilot-extension/
+npm run autopilot        # Personal Playwright Autopilot CLI (defaults to safe --mode=dry_run)
+npm run qa               # Full Playwright E2E + live AssureSoft DOM + screenshots + qa-report.md
+npm run qa:10sites       # 10 live ATS sites autofill & Education/Experience repeater test
+npm run sim:user         # Real-User Recife/PT-BR Playwright Persona + Gemini Vision UX Critic
 npm run mcp              # Starts local VagaPilot MCP Server (stdio)
 ```
 
-### 5. Load Chrome Extension Locally
-1. Run `npm run build:extension` (or download the ZIP inside the app under **Settings → Chrome Extension**).
+### 5. Docker Self-Hosted Run
+```bash
+docker build -t vagapilot .
+docker run -p 3000:3000 -e GEMINI_API_KEY=your_key vagapilot
+```
+
+### 6. Load Chrome Extension Locally
+1. Run `npm run build:extension` (or click **Baixar Extensão Chrome (.zip)** inside the top-right Account menu).
 2. Open `chrome://extensions` in Chrome, enable **Developer mode**, and click **Load unpacked** pointing to `./vagapilot-extension/`.
-3. Pin VagaPilot, open any Ashby/Greenhouse/Gupy/LinkedIn job, and test the live Side Panel.
+3. Pin VagaPilot, open any Greenhouse/Ashby/Lever/Workable/Gupy/LinkedIn job, and use the Side Panel.
 
 ---
 
@@ -111,6 +124,9 @@ npm run mcp              # Starts local VagaPilot MCP Server (stdio)
 | **v2.2** | Android PWA + Google Drive QA Export | `vite-plugin-pwa`, Web Share Target `/?shared=1`, mobile bottom nav, Google Drive OAuth (`drive.file`), `QaDriveReport.tsx` exporting Google Doc + screenshots. |
 | **v2.3** | Progressive Dual-Tier Speed, Multi-Session Extension, Full Autofill & Antigravity Handoff | 3-layer match pipeline (`0ms` local pre-scan → `~5–14s` Flash-Lite `LOW` → 1-click `Deep Audit (Hydrogen)` + 24h cache), per-URL isolated extension sessions, short human cover notes (95–135w), full AssureSoft DOM autofill (`<select>`, `Country (Residence)`, Monthly USD, PDF `DataTransfer` upload, honeypot guard), `.md` QA export, Living SDD, Bilingual Skill & `/init` bootstrap. |
 | **v2.3.1** | Exhaustive JD Skill Recall, Synonym Matching & Clean AssureSoft DOM Scraping | Fixed omitted JD skills (`Event-driven architectures`, `MUI / Ant Design / TanStack`) via 0ms `extractJdCatalogSkills()` recall hints + anti-cherry-picking `/api/ai/match` (`v3` cache), synonym/hyphen normalization in `scoring.ts` & MV3 extension (`v2.3.1`), form-stripped 14k-char DOM extraction + real role heading detection, non-truncating `compactResumeForMatch`, and exhaustive `ThinkingLevel.LOW` PDF resume parsing (`normalizeExtractedResumeText`). |
+| **v2.4.0** | v1.0 Real-User Product Refocus & PT-BR Auto-Localization | Auth-first onboarding (zero pre-loaded Lucas Ferreira demo CV), 4-tab clean user nav, feature-flag gated Dev Mode, Recife/PT-BR & EN auto-localization, live CV sync to Chrome Side Panel, Real-User Persona Simulator + Gemini Vision UX Critic (`npm run sim:user`). |
+| **v2.5.0** | OwlApply Side Panel Parity, 4-Tier Matching & 10-Site Autofill | 4-tier requirement scoring (`Excelente`/`Bom`/`Regular`/`Não mencionado` + `Crítico`/`Desejável`), OwlApply-inspired Side Panel with quick actions (`Salvar vaga`, `Gerar carta`, `Reescrever currículo`), Education/Experience `+ Add` repeater engine verified across 10 live ATS sites (`npm run qa:10sites`). |
+| **v3.0.0** | Personal Job Hunter, Anti-Scam Shield, Live Multi-ATS Harvester & Autopilot | `scamDetector.ts` (0–100 trust score + Brazil/LATAM geo-eligibility filter), `liveJobHarvester.ts` (7 official ATS/job APIs), `autopilotRunner.ts` + CLI (`npm run autopilot`) with Dry-Run/Auto-Submit + clean CAPTCHA handoff, Batch Recruiter Email Queue + 1-click Copy/PDF, rate limiter + custom Gemini key + `/api/metrics` + `/privacy` + `/terms` + PNG brand icons + `Dockerfile`. |
 
 ---
 

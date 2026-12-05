@@ -5,6 +5,9 @@ import {
   extractCountryFromLocation,
   isUneditedTemplateSalary,
   normalizeValidProfileUrl,
+  parseResumeDateParts,
+  resolveEducationRepeaterField,
+  resolveExperienceRepeaterField,
   runHeuristicAutofill,
 } from './autofillEngine';
 import { createSampleSeniorFullStackResume, SIMULATOR_JOBS } from './sampleData';
@@ -187,4 +190,51 @@ test('extractCountryFromLocation normalizes Brazilian and international location
   assert.equal(extractCountryFromLocation('São Paulo, SP, Brazil (Remote — Americas / LATAM)', false), 'Brazil');
   assert.equal(extractCountryFromLocation('Curitiba, PR', true), 'Brasil');
   assert.equal(extractCountryFromLocation('Lisbon, Portugal', false), 'Portugal');
+});
+
+test('parseResumeDateParts and Education/Experience repeater mappers resolve Workable & Greenhouse fields accurately', () => {
+  const resume = createSampleSeniorFullStackResume();
+  const ptDate = parseResumeDateParts('Mai 2022');
+  assert.equal(ptDate.year, '2022');
+  assert.equal(ptDate.monthNumber, 5);
+  assert.equal(ptDate.isoMonth, '2022-05');
+  assert.equal(ptDate.slashMonthYear, '05/2022');
+
+  const presentDate = parseResumeDateParts('Present');
+  assert.equal(presentDate.isPresent, true);
+
+  const edu = resume.education[0];
+  assert.equal(
+    resolveEducationRepeaterField(edu, { keyText: 'school institution', inputType: 'text' }),
+    edu.institution
+  );
+  assert.equal(
+    resolveEducationRepeaterField(edu, { keyText: 'field of study major', inputType: 'text' }),
+    edu.field
+  );
+  assert.equal(
+    resolveEducationRepeaterField(edu, {
+      keyText: 'degree',
+      inputType: 'select',
+      options: ['Select', "Bachelor's", "Master's", 'Doctorate'],
+    }),
+    "Bachelor's"
+  );
+
+  const exp = resume.experiences[0];
+  assert.equal(
+    resolveExperienceRepeaterField(exp, { keyText: 'job title role', inputType: 'text' }),
+    exp.role
+  );
+  assert.equal(
+    resolveExperienceRepeaterField(exp, { keyText: 'company employer', inputType: 'text' }),
+    exp.company
+  );
+  assert.equal(
+    resolveExperienceRepeaterField(exp, { keyText: 'i currently work here', inputType: 'checkbox' }),
+    true
+  );
+  const summary = resolveExperienceRepeaterField(exp, { keyText: 'summary description', inputType: 'textarea' });
+  assert.equal(typeof summary, 'string');
+  assert.ok((summary as string).includes(exp.bullets[0].slice(0, 20)));
 });

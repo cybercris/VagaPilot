@@ -10,3 +10,6 @@ qa-artifacts/
 vagapilot-extension/
 public/Cristiano_Soares_*.pdf
 public/qa-reports/user-sim/
+public/qa-reports/autopilot/
+public/qa-reports/autofill-10-sites/
+data/

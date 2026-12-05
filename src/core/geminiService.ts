@@ -2,9 +2,11 @@ import { sanitizePiiPayload } from './piiSanitizer';
 import type {
   AtsAuditResult,
   AutofillMapping,
+  AutopilotRunState,
   BulletOptimizationResult,
   ChatMessage,
   CoverLetterTone,
+  ExploredJobLead,
   ExploreJobsResult,
   FollowUpChannel,
   FollowUpMessageResult,
@@ -27,6 +29,28 @@ export interface GeminiClientOptions {
   onPiiRedacted?: (count: number) => void;
 }
 
+const BYOK_KEY_STORAGE = 'vagapilot_byok_gemini_key';
+
+export function getStoredByokGeminiKey(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(BYOK_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredByokGeminiKey(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmed = key.trim();
+    if (trimmed) window.localStorage.setItem(BYOK_KEY_STORAGE, trimmed);
+    else window.localStorage.removeItem(BYOK_KEY_STORAGE);
+  } catch {
+    // Ignore storage error
+  }
+}
+
 async function postAi<TResponse, TPayload>(
   endpoint: string,
   payload: TPayload,
@@ -41,9 +65,13 @@ async function postAi<TResponse, TPayload>(
     }
   }
 
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const byok = getStoredByokGeminiKey();
+  if (byok) headers['X-Gemini-Api-Key'] = byok;
+
   const response = await fetch(`/api/ai/${endpoint}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       ...(finalPayload as Record<string, unknown>),
       autoRedact: options.lgpdAutoRedact,
@@ -279,6 +307,63 @@ export async function generateHonestTailoredResume(
   options: GeminiClientOptions
 ): Promise<HonestTailoredResumeResult> {
   return postAi('tailor-resume-honest', params, options);
+}
+
+export interface HarvestLiveJobsResponse extends ExploreJobsResult {
+  stats?: {
+    scannedTotal: number;
+    blockedScams: number;
+    filteredUsOnly: number;
+    sourcesQueried: number;
+  };
+}
+
+export async function harvestLiveJobs(params: {
+  resume: ResumeProfile;
+  query: string;
+  market: 'Both' | 'International' | 'Brazil';
+  workMode: 'Remote' | 'Hybrid' | 'Any';
+  onlyBrazilEligible?: boolean;
+  blockHighRiskScams?: boolean;
+  limit?: number;
+}): Promise<HarvestLiveJobsResponse> {
+  const res = await fetch('/api/jobs/harvest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Failed to parse live harvest response' }));
+  if (!res.ok) throw new Error(data?.error || `Live harvest failed (${res.status})`);
+  return data as HarvestLiveJobsResponse;
+}
+
+export async function startAutopilotRun(params: {
+  jobs: ExploredJobLead[];
+  resume: ResumeProfile;
+  settings: UserSettings;
+  mode: 'dry_run' | 'auto_submit';
+  maxPerDay: number;
+}): Promise<AutopilotRunState> {
+  const res = await fetch('/api/autopilot/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Invalid autopilot response' }));
+  if (!res.ok) throw new Error(data?.error || `Autopilot failed (${res.status})`);
+  return data as AutopilotRunState;
+}
+
+export async function fetchAutopilotStatus(): Promise<AutopilotRunState> {
+  const res = await fetch('/api/autopilot/status');
+  if (!res.ok) throw new Error(`Failed to fetch autopilot status (${res.status})`);
+  return (await res.json()) as AutopilotRunState;
+}
+
+export async function stopAutopilotRunApi(): Promise<{ stopped: boolean; status: AutopilotRunState }> {
+  const res = await fetch('/api/autopilot/stop', { method: 'POST' });
+  if (!res.ok) throw new Error(`Failed to stop autopilot (${res.status})`);
+  return (await res.json()) as { stopped: boolean; status: AutopilotRunState };
 }
 
 

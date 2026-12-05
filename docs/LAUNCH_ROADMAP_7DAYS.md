@@ -32,43 +32,37 @@ flowchart TB
 
 ---
 
-## Plano Dia a Dia (7 Dias até o Go-Live)
+## Plano Dia a Dia (Escopo Pessoal Concluído — Lojas Oficiais Excluídas)
 
-### Dia 1 — Segurança de Produção, Custo & Compliance (Crítico antes de abrir URL pública)
-- [ ] **Rate Limiting + Proteção de Cota em `/api/ai/*` (`server.ts`):** limitar chamadas por IP e por usuário autenticado (`express-rate-limit` / token bucket em memória) para evitar que bots ou uso abusivo estourem sua fatura da `GEMINI_API_KEY`.
-- [ ] **Opção BYOK (*Bring Your Own Key* — opcional para Self-Hosted / Free Tier):** permitir que usuários open-source/beta insiram sua própria `GEMINI_API_KEY` caso queiram uso ilimitado gratuito.
-- [ ] **Páginas `/privacy` e `/terms` (PT-BR + EN):** obrigatórias para LGPD, verificação Google OAuth e aprovação na Chrome Web Store (deixando explícito: zero venda de dados, redação LGPD de CPF/RG, zero envio automático sem confirmação).
+> **Pivot de Escopo (`v3.0.0`):** Foco 100% em **uso pessoal para conseguir um emprego dev melhor no Brasil ou na gringa**, com **Caçador Multi-ATS Real + Escudo Anti-Scam + Piloto Automático (Formulários & E-mails em Lote)**. Submissão na Chrome Web Store e deploy SaaS multi-tenant público foram mantidos fora do escopo pessoal conforme solicitado.
 
-### Dia 2 — Polimento UX v1.0 (Zerando os P1s da IA Crítica)
-- [ ] Corrigir os 3 pontos P1 levantados pela IA Crítica em `public/qa-reports/user-sim/critic-report.md`:
-  1. Tooltip/legenda ainda mais clara explicando **Modo Local** (*"salvo apenas neste navegador"*) vs **Google Cloud**.
-  2. Micro-copy deixando evidente a diferença entre **Explorar Vagas** (encontrar/abrir vagas em portais ATS) e **Candidatura por E-mail** (posts do LinkedIn com e-mail de recrutador).
-  3. Separar visualmente a zona de perigo (**Limpar dados locais**) no popover da conta com modal de confirmação claro.
-- [ ] Adicionar botão **1-clique "Copiar E-mail + Baixar PDF Adaptado"** no **Candidatura por E-mail** (permite uso imediato para usuários ilimitados enquanto o escopo restrito `gmail.send` passa pela verificação oficial do Google!).
+### Dia 1 — Segurança, Cota, BYOK & LGPD
+- [x] **Rate Limiting + Proteção de Cota em `/api/ai/*` (`server.ts`):** token bucket deslizante por IP (padrão `60 req/min`, configurável via `AI_RATE_LIMIT_PER_MIN`).
+- [x] **Opção BYOK (*Bring Your Own Key*):** suporte ao header `X-Gemini-Api-Key` nos 16 endpoints `/api/ai/*` + campo opcional no menu **Conta & Preferências** (`TopNav.tsx`).
+- [x] **Páginas `/privacy` e `/terms` (PT-BR):** servidas diretamente em `server.ts` com links no menu de conta.
 
-### Dia 3 — Extensão Chrome Pronta para Chrome Web Store (`v2.5.0`)
-- [ ] Gerar ícones PNG reais da marca VagaPilot (`16×16`, `48×48`, `128×128`) e declarar `icons` + `action.default_icon` no `manifest.json`.
-- [ ] Testar a extensão em **Chrome *headed* real** (Playwright `--load-extension=./vagapilot-extension`) validando:
-  - `localhost:3000` e `web.whatsapp.com` → Side Panel **bloqueado / nunca abre**;
-  - AssureSoft `?gh_jid=4730866006` + Ashby + Gupy → abre só na aba de vaga, auto-sync de CV via `bridge.js` em `0ms` e autofill com salário calibrado + LinkedIn real;
-  - Troca rápida entre múltiplas abas sem piscar nem misturar sessões.
-- [ ] Preparar o pacote ZIP oficial da Chrome Web Store apontando `DEFAULT_API_ORIGIN` para a URL de produção (mantendo override de `localhost:3000` na Config).
+### Dia 2 — Polimento UX v1.0 (P1s da IA Crítica Zerados)
+- [x] Legenda/tooltip explícita diferenciando **Modo Local** (*"Salvo apenas neste navegador"*) vs **Google Cloud**.
+- [x] Micro-copy clara separando **Explorar Vagas** (portais ATS + Piloto Automático) vs **Candidatura por E-mail** (posts com e-mail de recrutador + lote).
+- [x] Zona de perigo visualmente isolada (**Limpar dados locais**) com confirmação explícita em `TopNav.tsx`.
+- [x] Botão **1-clique "Copiar E-mail + Baixar PDF"** + **Escudo Anti-Scam** + **Fila Automática em Lote** em `LinkedInEmailApply.tsx`.
 
-### Dia 4 — Deploy em Produção (Cloud Run / Railway / Render) + Domínio
-- [ ] Subir o backend Express + `dist/` com `Dockerfile` limpo (Node 22 Alpine, healthcheck `/api/health`).
-- [ ] Configurar domínio próprio (`app.vagapilot.com` ou subdomínio inicial) com HTTPS.
-- [ ] Adicionar o domínio de produção no **Firebase Console → Authorized domains** e no **Google Cloud OAuth Console**.
-- [ ] Validar login Google + Firestore Sync + Gmail OAuth + Extensão apontando para produção.
+### Dia 3 — Extensão Chrome `v2.5.0` (Uso Pessoal Unpacked — sem Chrome Web Store)
+- [x] Ícones PNG reais da marca VagaPilot (`16×16`, `48×48`, `128×128`) gerados automaticamente em `vagapilot-extension/icons/` e declarados no `manifest.json`.
+- [x] Layout nível OwlApply em PT-BR + 3 ações rápidas (**Salvar vaga**, **Gerar carta de apresentação**, **Reescrever currículo**) + **Vagas similares**.
+- [x] Motor multi-ATS com repeaters `Education (+ Add)` / `Experience (+ Add)` testado em **10+ sites reais ao vivo** (`npm run qa:10sites`).
+- [ ] *(Fora do escopo pessoal)* Submissão paga na Chrome Web Store oficial.
 
-### Dia 5 — Submissão na Chrome Web Store + Telemetria Básica
-- [ ] Criar conta de desenvolvedor na Chrome Web Store (taxa única US\$ 5) e submeter o ZIP `v2.5.0` com 4 screenshots `1280×800`, tile `440×280`, Single Purpose claro e link da `/privacy`. *(Revisão costuma levar 1–4 dias — submeter no Dia 5 garante aprovação até o Dia 7!)*
-- [ ] Adicionar logging estruturado mínimo no BFF (latência por endpoint, taxa de cache hit SHA-256, erros 5xx — **sem nunca logar PII nem texto de currículo**).
+### Dia 4 — Portabilidade & Container Local
+- [x] `Dockerfile` (Node 22 Alpine com healthcheck `/api/health`) e `.dockerignore` prontos para rodar isolado a qualquer momento.
+- [ ] *(Fora do escopo pessoal)* Deploy público SaaS com domínio pago.
 
-### Dia 6 — Experiência GitHub Open-Source / Beta Fechado (10–20 Devs Reais)
-- [ ] Revisar `README.md` com GIF/prints reais da v1.0 em PT-BR, passo-a-passo de 2 minutos (`git clone` → `npm install` → `.env` → `npm run build:extension` → `npm run dev`) e link do [GUIA_PRODUTO_V1.md](GUIA_PRODUTO_V1.md).
-- [ ] Convidar 10–20 devs (amigos / comunidade de Recife & Brasil) para testar o beta real (adicionando os e-mails como *Test Users* no Google Cloud OAuth para `gmail.send` funcionar imediatamente) e coletar feedback real.
-- [ ] Rodar `/launch-readiness` + `npm run sim:user` (nota alvo ≥ 92/100, 0 P0).
+### Dia 5 — Caçador Multi-ATS Real, Escudo Anti-Scam & Observabilidade
+- [x] **Caçador de Vagas Reais (`src/core/liveJobHarvester.ts` / `POST /api/jobs/harvest`):** varre 7 fontes oficiais ao vivo (Greenhouse, Ashby, Lever, Workable, Gupy Brasil, Remotive, Jobicy) sem links inventados.
+- [x] **Escudo Anti-Scam & Elegibilidade Brasil/LATAM (`src/core/scamDetector.ts`):** pontua `0–100`, bloqueia golpes (Telegram, taxas, cripto, `@gmail.com`, `bit.ly`) e filtra automaticamente vagas `US/EU-Only`.
+- [x] **Telemetria zero-PII (`GET /api/metrics`):** chamadas por endpoint, latência média, cache SHA-256 e erros 5xx sem nunca logar dados pessoais.
 
-### Dia 7 — Lançamento Público v1.0!
-- [ ] Publicar link da extensão aprovada na Chrome Web Store + link do Web App + post de lançamento no LinkedIn (mostrando o antes/depois real na AssureSoft e o Match honesto + preenchimento sem invenção!).
-- [ ] Monitorar erros 5xx, latência Gemini e feedback dos primeiros usuários para priorizar a `v1.1` (ex.: suporte a `.docx`, melhoria de Mock Interview, mais portais BR como Gupy/Solides/Kenoby).
+### Dia 6 & 7 — Piloto Automático Pessoal (Formulários + E-mail em Lote) & QA Completo
+- [x] **Piloto Automático Playwright (`src/core/autopilotRunner.ts` + `/api/autopilot/*` + `npm run autopilot`):** modo **Simulação (`dry_run`)** e modo **Envio Automático (`auto_submit`)** armado pelo usuário com limite diário, deduplicação (`data/autopilot-history.json`), print de confirmação e **pausa automática em CAPTCHAs humanos** (nunca tenta burlar CAPTCHA).
+- [x] **Piloto Automático de E-mails em Lote (`LinkedInEmailApply.tsx`):** cola vários posts separados por `---`, valida Anti-Scam e envia em sequência via Gmail com intervalo seguro e CV em PDF anexado.
+- [x] **Verificação End-to-End:** `npm run lint` (0 erros), `npm test` (31/31), `npm run build`, `npm run build:extension`, `npm run qa:10sites`, `npm run autopilot` e `npm run sim:user`.

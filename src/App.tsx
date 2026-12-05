@@ -465,9 +465,16 @@ export default function App() {
     [settings.lgpdAutoRedact, user]
   );
 
-  // Support Chrome Side Panel deep link (?jobUrl=...) AND Android PWA Web Share Target (?shared=1&shareUrl=...&shareText=...)
+  // Support Chrome Side Panel deep link (?jobUrl=..., ?explore=...) AND Android PWA Web Share Target (?shared=1&shareUrl=...&shareText=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const exploreParam = params.get('explore');
+    if (exploreParam && exploreParam.trim()) {
+      setExploreSeedQuery(exploreParam.trim());
+      setActiveTab('explore');
+      setDrawerOpen(false);
+      return;
+    }
     const isShared = params.get('shared') === '1';
     const shareTitle = params.get('shareTitle') || '';
     const shareText = params.get('shareText') || '';

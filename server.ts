@@ -15,6 +15,13 @@ import {
   estimateRealisticMarketSalary,
   normalizeValidProfileUrl,
 } from './src/core/autofillEngine.ts';
+import { harvestLiveVerifiedJobs } from './src/core/liveJobHarvester.ts';
+import { evaluateJobTrust } from './src/core/scamDetector.ts';
+import {
+  getAutopilotStatus,
+  startAutopilotBatch,
+  stopAutopilotRun,
+} from './src/core/autopilotRunner.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -89,11 +96,12 @@ function setMatchCache(key: string, evidence: Record<string, unknown>): void {
   MATCH_CACHE.set(key, { evidence, createdAt: Date.now() });
 }
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+function getAiClient(customKey?: string): GoogleGenAI {
+  const trimmedCustom = typeof customKey === 'string' ? customKey.trim() : '';
+  const apiKey = trimmedCustom || process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
-      'GEMINI_API_KEY is not configured. Please add a Gemini API key in Settings > Secrets.'
+      'GEMINI_API_KEY is not configured. Add GEMINI_API_KEY to .env or provide your own key (BYOK).'
     );
   }
   return new GoogleGenAI({
@@ -222,13 +230,61 @@ async function createServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Gemini-Api-Key');
       res.setHeader('Vary', 'Origin');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
     }
+    next();
+  });
+
+  // Zero-PII Structured Telemetry & Sliding-Window Rate Limiter for /api/ai/*
+  const AI_RATE_WINDOW_MS = 60_000;
+  const AI_RATE_MAX_PER_MIN = Number(process.env.AI_RATE_LIMIT_PER_MIN) || 60;
+  const rateBuckets = new Map<string, number[]>();
+  const metrics = {
+    startedAt: new Date().toISOString(),
+    totalApiCalls: 0,
+    error5xxCount: 0,
+    rateLimitedCount: 0,
+    matchCacheHits: 0,
+    byEndpoint: {} as Record<string, { calls: number; totalMs: number; errors: number }>,
+  };
+
+  app.use('/api', (req, res, next) => {
+    const start = Date.now();
+    const ep = `${req.method} ${req.path}`;
+    metrics.totalApiCalls += 1;
+    res.on('finish', () => {
+      const elapsed = Date.now() - start;
+      if (!metrics.byEndpoint[ep]) {
+        metrics.byEndpoint[ep] = { calls: 0, totalMs: 0, errors: 0 };
+      }
+      metrics.byEndpoint[ep].calls += 1;
+      metrics.byEndpoint[ep].totalMs += elapsed;
+      if (res.statusCode >= 500) {
+        metrics.error5xxCount += 1;
+        metrics.byEndpoint[ep].errors += 1;
+      }
+    });
+    next();
+  });
+
+  app.use('/api/ai', (req, res, next) => {
+    const ip = req.ip || req.socket.remoteAddress || 'local';
+    const now = Date.now();
+    const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < AI_RATE_WINDOW_MS);
+    if (recent.length >= AI_RATE_MAX_PER_MIN) {
+      metrics.rateLimitedCount += 1;
+      res.status(429).json({
+        error: `Rate limit reached (${AI_RATE_MAX_PER_MIN} AI requests/min). Please wait a few seconds.`,
+      });
+      return;
+    }
+    recent.push(now);
+    rateBuckets.set(ip, recent);
     next();
   });
 
@@ -242,7 +298,123 @@ async function createServer() {
         accuracy: MODEL_NAME,
         fast: FAST_MATCH_MODEL,
       },
+      rateLimitPerMin: AI_RATE_MAX_PER_MIN,
     });
+  });
+
+  app.get('/api/metrics', (_req, res) => {
+    const summary: Record<string, { calls: number; avgMs: number; errors: number }> = {};
+    for (const [k, v] of Object.entries(metrics.byEndpoint)) {
+      summary[k] = {
+        calls: v.calls,
+        avgMs: v.calls > 0 ? Math.round(v.totalMs / v.calls) : 0,
+        errors: v.errors,
+      };
+    }
+    res.json({
+      startedAt: metrics.startedAt,
+      totalApiCalls: metrics.totalApiCalls,
+      error5xxCount: metrics.error5xxCount,
+      rateLimitedCount: metrics.rateLimitedCount,
+      matchCacheSize: MATCH_CACHE.size,
+      endpoints: summary,
+    });
+  });
+
+  // Legal / LGPD compliance pages (PT-BR + EN)
+  app.get('/privacy', (_req, res) => {
+    res.type('text/html; charset=utf-8').send(`<!doctype html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>Privacidade e LGPD — VagaPilot</title>
+<style>body{font-family:Inter,system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;background:#0d1216;color:#e2e8f0}h1,h2{color:#5eead4}a{color:#2dd4bf}</style></head>
+<body><h1>Política de Privacidade &amp; LGPD — VagaPilot</h1>
+<p><strong>Uso Pessoal &amp; Privacidade em Primeiro Lugar:</strong> O VagaPilot não vende, aluga ou compartilha dados de currículos ou candidaturas com terceiros.</p>
+<h2>1. Armazenamento de Dados</h2>
+<ul><li>No <strong>Modo Local</strong>, seus currículos, configurações e candidaturas ficam salvos exclusivamente no seu navegador (<code>localStorage</code>) e em <code>data/</code> local (ignorado pelo Git).</li>
+<li>Ao conectar sua conta Google (Firebase Auth / Firestore), seus dados são isolados estritamente pelo seu <code>ownerUid</code> com regras <em>default-deny</em>.</li></ul>
+<h2>2. Proteção LGPD e IA</h2>
+<p>O sanitizador LGPD opcional mascara automaticamente padrões de CPF e RG antes de enviar texto para a API do Gemini. Tokens OAuth de Gmail/Drive ficam apenas em memória na sessão ativa.</p>
+<h2>3. Controle do Usuário</h2>
+<p>Você pode exportar seu backup JSON completo ou apagar todos os dados locais a qualquer momento pelo menu <strong>Conta &amp; Preferências</strong>.</p>
+<p><a href="/">← Voltar ao VagaPilot</a></p></body></html>`);
+  });
+
+  app.get('/terms', (_req, res) => {
+    res.type('text/html; charset=utf-8').send(`<!doctype html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>Termos de Uso — VagaPilot</title>
+<style>body{font-family:Inter,system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.6;background:#0d1216;color:#e2e8f0}h1,h2{color:#5eead4}a{color:#2dd4bf}</style></head>
+<body><h1>Termos de Uso — VagaPilot</h1>
+<p>O VagaPilot é um copiloto de carreira para uso pessoal que auxilia na análise honesta de vagas, detecção de golpes (Anti-Scam), adaptação verídica de currículo e preenchimento de candidaturas.</p>
+<h2>Princípios de Uso Responsável</h2>
+<ul><li><strong>Zero Invenção:</strong> o VagaPilot nunca fabrica experiências, habilidades ou salários irreais.</li>
+<li><strong>Respeito a Portais e CAPTCHAs:</strong> o Piloto Automático nunca tenta burlar CAPTCHAs ou proteções anti-bot; quando um portal exige verificação humana, a vaga é pausada para conclusão manual.</li>
+<li><strong>Responsabilidade:</strong> você revisa e controla o modo de envio (Simulação vs Envio Automático com limite diário).</li></ul>
+<p><a href="/">← Voltar ao VagaPilot</a></p></body></html>`);
+  });
+
+  // Live Multi-ATS Verified Job Harvester + Anti-Scam + Brazil/LATAM Eligibility
+  app.post('/api/jobs/harvest', async (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const {
+        resume,
+        query,
+        market,
+        workMode,
+        onlyBrazilEligible,
+        blockHighRiskScams,
+        limit,
+      } = body ?? {};
+      if (!resume) {
+        res.status(400).json({ error: 'An active resume is required to harvest and score jobs.' });
+        return;
+      }
+      const result = await harvestLiveVerifiedJobs({
+        resume,
+        query,
+        market,
+        workMode,
+        onlyBrazilEligible,
+        blockHighRiskScams,
+        limit,
+      });
+      res.json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Personal Autopilot Batch Runner (Dry-Run & User-Armed Auto-Submit with CAPTCHA handoff)
+  app.post('/api/autopilot/run', (req, res) => {
+    try {
+      const { jobs, resume, settings, mode, maxPerDay } = req.body ?? {};
+      if (!resume || !Array.isArray(jobs) || jobs.length === 0) {
+        res.status(400).json({ error: 'Resume and at least one verified job are required.' });
+        return;
+      }
+      const port = Number(process.env.PORT) || 3000;
+      const runState = startAutopilotBatch({
+        jobs,
+        resume,
+        settings: settings || {},
+        mode: mode === 'auto_submit' ? 'auto_submit' : 'dry_run',
+        maxPerDay: Number(maxPerDay) || 10,
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+      res.json(runState);
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Could not start autopilot run.',
+      });
+    }
+  });
+
+  app.get('/api/autopilot/status', (_req, res) => {
+    res.json(getAutopilotStatus());
+  });
+
+  app.post('/api/autopilot/stop', (_req, res) => {
+    const stopped = stopAutopilotRun();
+    res.json({ stopped, status: getAutopilotStatus() });
   });
 
   // 1. Match Evidence Analysis (Progressive 2-Stage Pipeline: Fast Flash-Lite LOW ~4s + Non-Blocking Hydrogen Deep Audit cached 24h)
@@ -250,7 +422,7 @@ async function createServer() {
     const startedAt = Date.now();
     try {
       const body = sanitizeIfRequested(req.body);
-      const { resume, job, forceRefresh, mode } = body ?? {};
+      const { resume, job, forceRefresh, mode, uiLocale } = body ?? {};
       if (!resume || !job || typeof job.description !== 'string') {
         res.status(400).json({ error: 'Both active resume and job description are required.' });
         return;
@@ -265,13 +437,14 @@ async function createServer() {
         .trim()
         .slice(0, 12000);
       const detectedJdSkills = extractJdCatalogSkills(cleanDescription, 20);
+      const outputLang = uiLocale === 'pt-BR' || job.language === 'pt-BR' ? 'pt-BR' : 'en';
 
-      const baseFingerprint = `${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`;
+      const baseFingerprint = `${outputLang}::${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`;
       const deepCacheKey = createHash('sha256')
-        .update(`hydrogen-v3::${baseFingerprint}`)
+        .update(`hydrogen-v4::${baseFingerprint}`)
         .digest('hex');
       const fastCacheKey = createHash('sha256')
-        .update(`fast-low-v3::${baseFingerprint}`)
+        .update(`fast-low-v4::${baseFingerprint}`)
         .digest('hex');
 
       if (!forceRefresh) {
@@ -302,17 +475,31 @@ async function createServer() {
         }
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
+      const reasonLangLabel = outputLang === 'pt-BR' ? 'Brazilian Portuguese (PT-BR)' : 'English';
       const prompt = `You are a strict, evidence-based technical recruiter and ATS analyzer.
-Evaluate the candidate resume against the job posting below. Be precise, comprehensive, and strictly factual.
+Evaluate the candidate resume against the job posting below. Be precise, exhaustive, and strictly factual.
 RULES:
 - Return ONLY evidence explicitly present in the resume. Never invent skills, URLs, or experience.
 - skills: Extract 10 to 18 distinct technical skills, architectural paradigms, cloud/database technologies, testing/CI tools, and frontend/UI library groups mentioned across ALL sections of the job posting (Required/Must-Have AND Preferred/Nice-to-Have).
   * ZERO CHERRY-PICKING: Extract every distinct core skill from the JD FIRST (including architectural patterns like "Event-driven architectures", "Microservices", "Serverless", "Micro Frontends", API styles like "REST APIs", and UI library groups like "Frontend UI libraries (MUI / Ant Design / TanStack)") — NEVER omit a JD skill just because it is architectural, nice-to-have, or absent from the resume.
-  * SYNONYMS & HONESTY: Mark matched=true if supported in the resume via exact term, standard alias, or concrete constituent tech (e.g., MUI = Material UI; TanStack = TanStack Query/Table/Router; Event-driven architectures = Event-Driven, Kafka, RabbitMQ, SQS/SNS; Micro Frontends = Micro-Frontends). For grouped skills (e.g., "Frontend UI libraries (MUI / Ant Design / TanStack)"), mark matched=true if the resume evidences one or more named libraries and cite them in evidence (<= 12 words). Mark matched=false (evidence=null) for genuine gaps (e.g., DynamoDB is NOT matched by MongoDB alone; AWS Lambda is NOT matched by AWS ECS/S3 alone).
-- requirements: Extract 6 to 9 concrete requirements from the posting. Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves. Set status="met", "partial", or "missing". Keep reason <= 14 words.
-- responsibilities: Extract 4 to 6 key responsibilities from the posting. Set status="aligned", "partial", or "missing", aligned=(status==="aligned"), and reason <= 12 words.
-- summaryAdvice: At most 2 crisp sentences in ${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'} naming the top gap or tailoring move.
+  * SYNONYMS & HONESTY: Mark matched=true if supported in the resume via exact term, standard alias, or concrete constituent tech (e.g., MUI = Material UI; TanStack = TanStack Query/Table/Router; Event-driven architectures = Event-Driven, Kafka, RabbitMQ, SQS/SNS; Micro Frontends = Micro-Frontends). For grouped skills (e.g., "Frontend UI libraries (MUI / Ant Design / TanStack)"), mark matched=true if the resume evidences one or more named libraries and cite them in evidence (<= 12 words in ${reasonLangLabel}). Mark matched=false (evidence=null) for genuine gaps (e.g., DynamoDB is NOT matched by MongoDB alone; AWS Lambda is NOT matched by AWS ECS/S3 alone).
+- requirements: EXHAUSTIVELY extract EVERY distinct requirement/qualification from the job posting (typically 8 to 25 items; NEVER merge or drop distinct JD bullet points).
+  * Keep "text" crisp in the job posting's original language (1 concise line per requirement).
+  * Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves/Bonus items.
+  * Classify rating using a strict 4-tier evidence rubric:
+    - "excellent": Strong, direct, repeated hands-on production evidence in the resume clearly meeting or exceeding the requirement.
+    - "good": Solid direct evidence in the resume that satisfies the requirement well.
+    - "fair": Adjacent, partial, or lighter evidence (e.g., fewer years than requested, or partial subset of tools).
+    - "missing": Not mentioned or genuinely absent from the resume.
+  * Set status="met" when rating is "excellent" or "good", status="partial" when rating is "fair", and status="missing" when rating is "missing".
+  * Keep reason <= 14 words in ${reasonLangLabel}.
+- responsibilities: EXHAUSTIVELY extract EVERY distinct day-to-day responsibility/ownership item from the job posting (typically 6 to 24 items; NEVER merge distinct bullet points).
+  * Classify criticality="critical" for core ownership responsibilities and "preferred" for secondary/supporting ones.
+  * Classify rating using the exact same 4-tier rubric ("excellent" | "good" | "fair" | "missing").
+  * Set status="aligned" when rating is "excellent" or "good", status="partial" when rating is "fair", status="missing" when rating is "missing", and aligned=(rating==="excellent" || rating==="good").
+  * Keep reason <= 12 words in ${reasonLangLabel}.
+- summaryAdvice: At most 2 crisp sentences in ${reasonLangLabel} naming the top gap or tailoring move.
 - Do NOT compute percentages or scores.
 
 ${detectedJdSkills.length > 0 ? `JD SKILLS DETECTED IN TEXT (ensure every relevant one is covered in skills[]—individually or in its exact JD group—and strictly verified against the resume):\n${detectedJdSkills.join(', ')}\n` : ''}
@@ -342,10 +529,11 @@ ${resumeDigest}`;
             type: Type.ARRAY,
             items: {
               type: Type.OBJECT,
-              required: ['text', 'criticality', 'status', 'reason'],
+              required: ['text', 'criticality', 'rating', 'status', 'reason'],
               properties: {
                 text: { type: Type.STRING },
                 criticality: { type: Type.STRING, enum: ['critical', 'preferred'] },
+                rating: { type: Type.STRING, enum: ['excellent', 'good', 'fair', 'missing'] },
                 status: { type: Type.STRING, enum: ['met', 'partial', 'missing'] },
                 reason: { type: Type.STRING },
               },
@@ -355,9 +543,11 @@ ${resumeDigest}`;
             type: Type.ARRAY,
             items: {
               type: Type.OBJECT,
-              required: ['text', 'aligned', 'status', 'reason'],
+              required: ['text', 'criticality', 'rating', 'aligned', 'status', 'reason'],
               properties: {
                 text: { type: Type.STRING },
+                criticality: { type: Type.STRING, enum: ['critical', 'preferred'] },
+                rating: { type: Type.STRING, enum: ['excellent', 'good', 'fair', 'missing'] },
                 aligned: { type: Type.BOOLEAN },
                 status: { type: Type.STRING, enum: ['aligned', 'partial', 'missing'] },
                 reason: { type: Type.STRING },
@@ -410,7 +600,7 @@ ${resumeDigest}`;
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
         contents: `Extract structured metadata from this job posting. Detect the ATS platform from the URL or text (Ashby, Greenhouse, Lever, LinkedIn, Workday, Gupy, or Other) and detect language ("pt-BR" if Portuguese, otherwise "en"). If salary is not stated, return "Not specified". Keep cleanedDescription concise and readable.
@@ -469,7 +659,7 @@ ${rawText}`,
         }
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
       const prompt = `You are an ethical, strictly truthful, market-calibrated job application assistant.
 Answer ONLY the listed unresolved ATS application fields using real evidence from the candidate's resume, preferences, employer type, job location, and role requirements.
@@ -483,7 +673,7 @@ STRICT GROUNDING & ANTI-FABRICATION RULES (APPLIES TO EVERY FIELD):
    - Match the exact currency and cadence requested by the field label (e.g., "$6,800 USD/month" for "(Monthly and in USD)", "R$ 20.000/mês" for BRL).
    - In "reasoning", concisely name the exact variables crossed (employer type, location, seniority, CV experience & skill fit).
 4. YEARS OF EXPERIENCE / QUANTITATIVE FIELDS: Calculate strictly from real dates/statements in the resume.
-5. DROPDOWNS ("select"): You MUST return one of the exact option strings provided in "options".
+5. DROPDOWNS ("select" / "isCombobox"): If "options" are provided, you MUST return one of the exact option strings. If "type" is "select" or "isCombobox" is true WITHOUT explicit options and the label is a Yes/No question (e.g. "Are you...", "Will you...", "Have you...", "Do you..."), return ONLY "Yes" or "No" (or "Sim" / "Não" in PT-BR) — NEVER a full sentence.
 6. OPEN-ENDED SCREENING QUESTIONS ("textarea"): Write crisp, authentic 2–4 sentence answers grounded in concrete resume projects/metrics, in the job's language (${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'}).
 7. TRANSPARENT REASONING: Every field MUST include a factual 1-sentence "reasoning" showing the real logic behind the value.
 
@@ -574,7 +764,7 @@ ${JSON.stringify(fields)}`;
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const langLabel = language === 'pt-BR' ? 'Brazilian Portuguese (PT-BR)' : 'English';
       const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
       const response = await generateWithRetry(ai, {
@@ -616,7 +806,7 @@ ${resumeDigest}`,
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const recentHistory = Array.isArray(history) ? history.slice(-10) : [];
       const transcript = recentHistory
         .map((m: { role: string; content: string }) => `${m.role === 'user' ? 'Candidate' : 'Coach'}: ${m.content}`)
@@ -657,7 +847,7 @@ ${JSON.stringify(settings)}`,
       }
 
       const normalizedResumeText = normalizeExtractedResumeText(rawText);
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
         contents: `Parse the following raw resume text into a clean structured JSON profile.
@@ -770,7 +960,7 @@ ${normalizedResumeText}`,
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: MODEL_NAME,
         contents: `Audit this structured resume for ATS parseability, keyword alignment, quantified impact, and readability.
@@ -844,7 +1034,7 @@ ${job ? `TARGET JOB FOR KEYWORD CONTEXT:\n${job.title} at ${job.company}\n${job.
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: MODEL_NAME,
         contents: `Rewrite the following resume ${targetType === 'summary' ? 'professional summary' : 'experience bullet point'} to maximize ATS alignment with the target job.
@@ -897,7 +1087,7 @@ ${JSON.stringify(resume)}`,
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
         contents: `Translate this structured resume into ${targetLanguage}.
@@ -999,7 +1189,7 @@ ${JSON.stringify(resume)}`,
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const langLabel = language === 'pt-BR' ? 'Portuguese (PT-BR)' : 'English';
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
@@ -1042,7 +1232,7 @@ NOTES: ${job.notes || 'Applied 7 days ago'}`,
       const count = questionCount === 5 ? 5 : 3;
       const langLabel = language === 'pt-BR' ? 'Portuguese (PT-BR)' : 'English';
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
         contents: `Generate exactly ${count} realistic pre-interview practice questions in ${langLabel} for a "${interviewType}" round.
@@ -1093,7 +1283,7 @@ RESUME: ${JSON.stringify(resume)}`,
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const langLabel = language === 'pt-BR' ? 'Portuguese (PT-BR)' : 'English';
       const response = await generateWithRetry(ai, {
         model: MODEL_NAME,
@@ -1151,7 +1341,7 @@ ${JSON.stringify(answers)}`,
         return;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const response = await generateWithRetry(ai, {
         model: FAST_MATCH_MODEL,
         contents: `Read the public job posting at this exact URL: ${check.url}
@@ -1243,7 +1433,7 @@ RULES:
           ? 'Hybrid or Remote'
           : 'Any work arrangement';
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
       const explorePrompt = `Use Google Search to find 5 to 6 real, currently open tech job postings matching this candidate's resume and search query.
 Search Query: "${safeQuery}"
 Target Market: ${marketLabel}
@@ -1370,24 +1560,39 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
       }
 
       const validAts = ['Ashby', 'Greenhouse', 'Lever', 'LinkedIn', 'Workday', 'Gupy', 'Other'];
-      const jobs = (parsed.jobs || []).slice(0, 8).map((j, idx) => ({
-        id: `explore-${Date.now()}-${idx}`,
-        title: typeof j.title === 'string' && j.title.trim() ? j.title.trim() : 'Open Engineering Role',
-        company: typeof j.company === 'string' && j.company.trim() ? j.company.trim() : 'Tech Company',
-        location: typeof j.location === 'string' ? j.location : 'Remote',
-        salary: typeof j.salary === 'string' && j.salary.trim() ? j.salary : 'Not specified',
-        atsType: validAts.includes(String(j.atsType)) ? String(j.atsType) : 'Other',
-        language: j.language === 'pt-BR' ? 'pt-BR' : 'en',
-        url:
+      const jobs = (parsed.jobs || []).slice(0, 8).map((j, idx) => {
+        const title = typeof j.title === 'string' && j.title.trim() ? j.title.trim() : 'Open Engineering Role';
+        const company = typeof j.company === 'string' && j.company.trim() ? j.company.trim() : 'Tech Company';
+        const location = typeof j.location === 'string' ? j.location : 'Remote';
+        const salary = typeof j.salary === 'string' && j.salary.trim() ? j.salary : 'Not specified';
+        const url =
           typeof j.url === 'string' && /^https?:\/\//i.test(j.url)
             ? j.url
-            : sources[idx]?.uri || '',
-        summary: typeof j.summary === 'string' ? j.summary : '',
-        whyItFits: typeof j.whyItFits === 'string' ? j.whyItFits : '',
-        matchedSkills: Array.isArray(j.matchedSkills)
-          ? j.matchedSkills.filter((s): s is string => typeof s === 'string').slice(0, 8)
-          : [],
-      }));
+            : sources[idx]?.uri || '';
+        const summary = typeof j.summary === 'string' ? j.summary : '';
+        const trust = evaluateJobTrust({ title, company, location, salary, url, description: summary });
+        return {
+          id: `explore-${Date.now()}-${idx}`,
+          title,
+          company,
+          location,
+          salary,
+          atsType: validAts.includes(String(j.atsType)) ? String(j.atsType) : 'Other',
+          language: j.language === 'pt-BR' ? 'pt-BR' : 'en',
+          url,
+          summary,
+          whyItFits: typeof j.whyItFits === 'string' ? j.whyItFits : '',
+          matchedSkills: Array.isArray(j.matchedSkills)
+            ? j.matchedSkills.filter((s): s is string => typeof s === 'string').slice(0, 8)
+            : [],
+          trustScore: trust.trustScore,
+          trustVerdict: trust.verdict,
+          eligibility: trust.eligibility,
+          isEligibleForBrazil: trust.isEligibleForBrazil,
+          positiveSignals: trust.positiveSignals,
+          redFlags: trust.redFlags,
+        };
+      });
 
       res.json({
         searchNote: parsed.searchNote || 'Live web results grounded via Google Search.',
@@ -1562,7 +1767,7 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
         normalizedUrl = urlCheck.url;
       }
 
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
 
       // If URL was given without pasted text, extract public post content first
       if (!resolvedPostText && normalizedUrl) {
@@ -1740,7 +1945,7 @@ ${resumeDigest}`;
       }
 
       const targetLang = language === 'pt-BR' ? 'Portuguese (PT-BR)' : 'English';
-      const ai = getAiClient();
+      const ai = getAiClient(req.header('x-gemini-api-key'));
 
       const prompt = `You are an ethical, truth-locked career coach and ATS resume editor.
 Tailor the candidate's resume for the target role below so it highlights the candidate's MOST RELEVANT REAL EXPERIENCE — WITHOUT LYING OR INVENTING ANYTHING.

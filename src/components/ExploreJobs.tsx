@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   BookmarkPlus,
+  Bot,
   Building2,
   Check,
+  CheckSquare,
   Chrome,
   Compass,
   Download,
@@ -12,21 +15,31 @@ import {
   Link2,
   Loader2,
   MapPin,
+  Play,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  Square,
+  SquareStop,
   Target,
 } from 'lucide-react';
 import type {
+  AutopilotRunState,
   ExploredJobLead,
-  ExploreJobsResult,
   JobPosting,
   ResumeProfile,
   UserSettings,
 } from '../core/types';
 import {
   exploreJobsWithAi,
+  fetchAutopilotStatus,
   fetchJobFromUrl,
+  harvestLiveJobs,
+  startAutopilotRun,
+  stopAutopilotRunApi,
   type GeminiClientOptions,
+  type HarvestLiveJobsResponse,
 } from '../core/geminiService';
 import {
   buildChromeExtensionFiles,
@@ -35,7 +48,6 @@ import {
   suggestSearchQueryFromResume,
   validatePublicJobUrl,
 } from '../core/urlUtils';
-
 import { getUiCopy, type AppLocale } from '../core/i18n';
 
 interface ExploreJobsProps {
@@ -47,6 +59,33 @@ interface ExploreJobsProps {
   geminiOptions: GeminiClientOptions;
   onOpenJobInCopilot: (job: JobPosting) => void;
   onSaveLeadToTracker: (lead: ExploredJobLead) => void;
+}
+
+function eligibilityBadge(lead: ExploredJobLead, isPt: boolean) {
+  switch (lead.eligibility) {
+    case 'latam_brazil_friendly':
+      return {
+        label: isPt ? 'Remoto LATAM / Brasil' : 'LATAM / Brazil Remote',
+        cls: 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+      };
+    case 'brazil_only':
+      return {
+        label: isPt ? 'Brasil (CLT / PJ)' : 'Brazil Remote',
+        cls: 'border-teal-500/35 bg-teal-500/12 text-teal-700 dark:text-teal-300',
+      };
+    case 'global_remote':
+      return {
+        label: isPt ? 'Remoto Global' : 'Global Remote',
+        cls: 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300',
+      };
+    case 'us_eu_restricted':
+      return {
+        label: isPt ? 'Restrita US / EU' : 'US / EU Restricted',
+        cls: 'border-rose-500/35 bg-rose-500/12 text-rose-700 dark:text-rose-300',
+      };
+    default:
+      return null;
+  }
 }
 
 export function ExploreJobs({
@@ -69,19 +108,29 @@ export function ExploreJobs({
   const [query, setQuery] = useState(initialQuery || suggestedQuery);
   const [market, setMarket] = useState<'Both' | 'International' | 'Brazil'>('Both');
   const [workMode, setWorkMode] = useState<'Remote' | 'Hybrid' | 'Any'>('Remote');
+  const [onlyBrazilEligible, setOnlyBrazilEligible] = useState(true);
+  const [blockHighRiskScams, setBlockHighRiskScams] = useState(true);
 
-  // Sync suggested query automatically when user uploads or switches their active CV
   useEffect(() => {
     if (!initialQuery && suggestedQuery) {
       setQuery(suggestedQuery);
     }
   }, [activeResume.id, suggestedQuery, initialQuery]);
 
-  // AI Explore state
+  // Live Harvester & AI Explore state
   const [searching, setSearching] = useState(false);
+  const [searchingAi, setSearchingAi] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [results, setResults] = useState<ExploreJobsResult | null>(null);
+  const [results, setResults] = useState<HarvestLiveJobsResponse | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+
+  // Personal Autopilot Queue state
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  const [autopilotMode, setAutopilotMode] = useState<'dry_run' | 'auto_submit'>('dry_run');
+  const [maxPerDay, setMaxPerDay] = useState<number>(10);
+  const [autopilotState, setAutopilotState] = useState<AutopilotRunState | null>(null);
+  const [autopilotError, setAutopilotError] = useState<string | null>(null);
+  const syncedAutopilotJobIds = useRef<Set<string>>(new Set());
 
   // Live URL fetch state
   const [liveUrl, setLiveUrl] = useState('');
@@ -98,6 +147,34 @@ export function ExploreJobs({
     }
   }, [initialQuery]);
 
+  // Poll autopilot status while running
+  useEffect(() => {
+    if (!autopilotState?.running) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await fetchAutopilotStatus();
+        setAutopilotState(next);
+        // Auto-save finished filled/submitted jobs into Job Tracker
+        for (const r of next.results || []) {
+          if (
+            (r.status === 'submitted' || r.status === 'filled_dry_run') &&
+            !syncedAutopilotJobIds.current.has(r.jobId)
+          ) {
+            syncedAutopilotJobIds.current.add(r.jobId);
+            const matchLead = results?.jobs.find((j) => j.id === r.jobId);
+            if (matchLead) {
+              onSaveLeadToTracker(matchLead);
+              setSavedIds((prev) => ({ ...prev, [matchLead.id]: true }));
+            }
+          }
+        }
+      } catch {
+        // Ignore transient poll hiccup
+      }
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [autopilotState?.running, results?.jobs, onSaveLeadToTracker]);
+
   const hiringCafeUrl = useMemo(() => buildHiringCafeUrl(query), [query]);
 
   const extensionFiles = useMemo(() => {
@@ -113,10 +190,37 @@ export function ExploreJobs({
     });
   }, [resumes, activeResume.id, settings]);
 
-  const handleExploreAi = async (e?: React.FormEvent) => {
+  const selectedJobs = useMemo(
+    () => (results?.jobs || []).filter((j) => Boolean(selectedIds[j.id])),
+    [results?.jobs, selectedIds]
+  );
+
+  const handleHarvestLive = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setSearchError(null);
     setSearching(true);
+    try {
+      const data = await harvestLiveJobs({
+        resume: activeResume,
+        query: query.trim() || suggestedQuery,
+        market,
+        workMode,
+        onlyBrazilEligible,
+        blockHighRiskScams,
+        limit: 24,
+      });
+      setResults(data);
+      setSelectedIds({});
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : 'Falha ao buscar vagas reais.');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleExploreAiFallback = async () => {
+    setSearchError(null);
+    setSearchingAi(true);
     try {
       const data = await exploreJobsWithAi(
         activeResume,
@@ -126,10 +230,54 @@ export function ExploreJobs({
         geminiOptions
       );
       setResults(data);
+      setSelectedIds({});
     } catch (err) {
-      setSearchError(err instanceof Error ? err.message : 'Failed to discover live jobs.');
+      setSearchError(err instanceof Error ? err.message : 'Falha na busca com IA.');
     } finally {
-      setSearching(false);
+      setSearchingAi(false);
+    }
+  };
+
+  const handleSelectTopDirectAts = () => {
+    if (!results?.jobs?.length) return;
+    const direct = results.jobs
+      .filter(
+        (j) =>
+          j.trustVerdict !== 'high_risk' &&
+          (['Greenhouse', 'Ashby', 'Lever', 'Gupy'].includes(j.atsType) ||
+            /workable\.com|breezy\.hr|recruitee\.com/i.test(j.url))
+      )
+      .slice(0, 5);
+    const pool = direct.length > 0 ? direct : results.jobs.filter((j) => j.trustVerdict !== 'high_risk').slice(0, 5);
+    const next: Record<string, boolean> = {};
+    for (const j of pool) next[j.id] = true;
+    setSelectedIds(next);
+  };
+
+  const handleStartAutopilot = async () => {
+    if (selectedJobs.length === 0) return;
+    setAutopilotError(null);
+    syncedAutopilotJobIds.current.clear();
+    try {
+      const started = await startAutopilotRun({
+        jobs: selectedJobs,
+        resume: activeResume,
+        settings,
+        mode: autopilotMode,
+        maxPerDay,
+      });
+      setAutopilotState(started);
+    } catch (err) {
+      setAutopilotError(err instanceof Error ? err.message : 'Falha ao iniciar Piloto Automático.');
+    }
+  };
+
+  const handleStopAutopilot = async () => {
+    try {
+      const res = await stopAutopilotRunApi();
+      setAutopilotState(res.status);
+    } catch {
+      // Ignore
     }
   };
 
@@ -186,12 +334,12 @@ export function ExploreJobs({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-sidepanel-v2.4.0.zip';
+    a.download = 'vagapilot-sidepanel-v2.5.0.zip';
     a.click();
     URL.revokeObjectURL(url);
-    setDownloadedFile('vagapilot-sidepanel-v2.4.0.zip');
+    setDownloadedFile('vagapilot-sidepanel-v2.5.0.zip');
     window.setTimeout(() => {
-      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.4.0.zip' ? null : curr));
+      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.5.0.zip' ? null : curr));
     }, 2400);
   };
 
@@ -207,19 +355,19 @@ export function ExploreJobs({
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
               {isPt ? (
                 <>
-                  Encontre vagas compatíveis com{' '}
+                  Busque vagas <strong>reais e verificadas</strong> (Greenhouse, Ashby, Lever, Workable, Gupy Brasil, Remotive e Jobicy) com <strong>Escudo Anti-Scam</strong> e <strong>Piloto Automático</strong> para{' '}
                   <span className="font-medium text-zinc-700 dark:text-zinc-200">
                     {activeResume.sourcePdfName || activeResume.label}
                   </span>
-                  , abra buscas no Hiring.cafe ou cole um link real de vaga (Ashby, Greenhouse, Lever, Gupy).
+                  . (Para posts do LinkedIn com e-mail direto de recrutador, use a aba <strong>Candidatura por E-mail</strong>.)
                 </>
               ) : (
                 <>
-                  Discover live roles matched to{' '}
+                  Harvest live verified ATS openings with Anti-Scam vetting &amp; Personal Autopilot matched to{' '}
                   <span className="font-medium text-zinc-700 dark:text-zinc-200">
                     {activeResume.sourcePdfName || activeResume.label}
                   </span>
-                  , launch Hiring.cafe, or paste any real apply link (Ashby, Greenhouse, Lever, Gupy).
+                  .
                 </>
               )}
             </p>
@@ -240,8 +388,8 @@ export function ExploreJobs({
                   ? 'Ocultar guia da Extensão'
                   : 'Hide Chrome Extension Setup'
                 : isPt
-                  ? 'Extensão Chrome (Side Panel v2.4)'
-                  : 'Chrome Extension (Side Panel v2.4)'}
+                  ? 'Extensão Chrome (Side Panel v2.5)'
+                  : 'Chrome Extension (Side Panel v2.5)'}
             </span>
           </button>
         </div>
@@ -255,8 +403,8 @@ export function ExploreJobs({
                   <Chrome className="w-4 h-4 text-emerald-500" />
                   <span>
                     {isPt
-                      ? 'Extensão Chrome v2.4 (Só abre em vagas reais + Auto-Sync de CV)'
-                      : 'Chrome Side Panel Extension v2.4 (Job-Only + Real-Time CV Auto-Sync)'}
+                      ? 'Extensão Chrome v2.5 (Layout OwlApply + Repeaters Formação/Experiência + Auto-Sync)'
+                      : 'Chrome Side Panel Extension v2.5 (OwlApply UI + Education/Experience Repeaters)'}
                   </span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
@@ -270,7 +418,7 @@ export function ExploreJobs({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
-                  {downloadedFile === 'vagapilot-sidepanel-v2.4.0.zip'
+                  {downloadedFile === 'vagapilot-sidepanel-v2.5.0.zip'
                     ? isPt
                       ? 'ZIP baixado!'
                       : 'Downloaded ZIP!'
@@ -282,22 +430,19 @@ export function ExploreJobs({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <ol className="text-xs text-zinc-600 dark:text-zinc-300 space-y-2 list-decimal list-inside bg-zinc-50 dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
                 <li>
-                  Click <strong>Download Extension (.zip)</strong> and extract it into your extension folder (e.g., <span className="font-mono text-zinc-900 dark:text-zinc-100">vagapilot-extension</span>).
+                  Baixe o <strong>.zip</strong> ou use a pasta local <span className="font-mono text-zinc-900 dark:text-zinc-100">vagapilot-extension</span> gerada via <span className="font-mono">npm run build:extension</span>.
                 </li>
                 <li>
-                  Open <span className="font-mono text-zinc-900 dark:text-zinc-100">chrome://extensions</span>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong> (or <strong>Reload</strong> if updating from v2.1).
+                  Abra <span className="font-mono text-zinc-900 dark:text-zinc-100">chrome://extensions</span>, ative <strong>Modo do desenvolvedor</strong> e clique em <strong>Carregar sem compactação</strong> (ou <strong>Recarregar ↻</strong>).
                 </li>
                 <li>
-                  Open any real job posting (Ashby, Breezy, Greenhouse, Lever, Gupy) — click the green <strong>JOB</strong> icon (or press <span className="font-mono text-zinc-900 dark:text-zinc-100">Alt+Shift+V</span>) once; VagaPilot will auto-hide on WhatsApp/other sites and auto-refresh whenever you switch to another job!
-                </li>
-                <li>
-                  Previously scanned jobs load instantly from local cache, and clicking <strong>Save Job to Tracker</strong> syncs them straight into this tab.
+                  Abra qualquer vaga real (Workable, Greenhouse, Ashby, Lever, Breezy, Recruitee, Gupy) e pressione <span className="font-mono text-zinc-900 dark:text-zinc-100">Alt+Shift+V</span> — o Side Panel nunca abre no localhost nem no WhatsApp.
                 </li>
               </ol>
 
               <div className="space-y-2">
                 <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                  Or download individual files (all 6 are included inside the .zip):
+                  Arquivos individuais do pacote MV3:
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   {extensionFiles.map((file) => (
@@ -327,7 +472,6 @@ export function ExploreJobs({
 
         {/* Dual Action Strip: Real Job URL Fetcher + Hiring.cafe Companion */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Card A: Paste Any Real Apply URL */}
           <form
             onSubmit={handleFetchRealUrl}
             className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-3"
@@ -340,14 +484,14 @@ export function ExploreJobs({
                 </h2>
               </div>
               <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
-                Ashby · Greenhouse · Lever · Gupy
+                Ashby · Greenhouse · Lever · Workable · Gupy
               </span>
             </div>
 
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {isPt
-                ? 'Encontrou uma vaga no Hiring.cafe ou LinkedIn? Cole o link direto abaixo para ler a vaga e avaliar o Match com o seu currículo.'
-                : 'Found a job on Hiring.cafe? Paste the direct apply page URL below to fetch the full posting and score it against your active CV.'}
+                ? 'Cole o link direto de qualquer vaga para analisar aderência em 4 níveis (Excelente/Bom/Regular/Não mencionado).'
+                : 'Paste any direct job apply URL to fetch and score it against your active CV.'}
             </p>
 
             <div className="flex flex-col sm:flex-row gap-2">
@@ -387,7 +531,6 @@ export function ExploreJobs({
             )}
           </form>
 
-          {/* Card B: Hiring.cafe Quick Launch */}
           <div className="lg:col-span-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col justify-between gap-3">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
@@ -403,7 +546,7 @@ export function ExploreJobs({
                     <span className="font-mono text-zinc-700 dark:text-zinc-200">
                       &ldquo;{query.trim() || 'front end'}&rdquo;
                     </span>
-                    . Ao abrir qualquer vaga lá, a extensão Chrome do VagaPilot faz o Match e o Autofill direto na página.
+                    . Ao abrir qualquer vaga lá, o Side Panel v2.5 faz o Match e preenche automaticamente.
                   </>
                 ) : (
                   <>
@@ -411,7 +554,7 @@ export function ExploreJobs({
                     <span className="font-mono text-zinc-700 dark:text-zinc-200">
                       &ldquo;{query.trim() || 'front end'}&rdquo;
                     </span>
-                    , open any apply link, then score &amp; autofill via the Chrome Side Panel.
+                    .
                   </>
                 )}
               </p>
@@ -429,13 +572,6 @@ export function ExploreJobs({
               </a>
               <button
                 type="button"
-                onClick={() => setQuery('front end')}
-                className="h-9 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 whitespace-nowrap"
-              >
-                front end
-              </button>
-              <button
-                type="button"
                 onClick={() => setQuery(suggestedQuery)}
                 className="h-9 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 whitespace-nowrap"
               >
@@ -445,87 +581,131 @@ export function ExploreJobs({
           </div>
         </div>
 
-        {/* AI Live Job Discovery (Google Search Grounding) */}
+        {/* Live Multi-ATS Verified Job Harvester + Anti-Scam + Personal Autopilot */}
         <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-500" />
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
                 <span>
-                  {isPt ? 'Descobrir Vagas Abertas com IA' : 'Explore Live Jobs with AI'}
+                  {isPt
+                    ? 'Caçador de Vagas Reais (Multi-ATS + Escudo Anti-Scam + Piloto Automático)'
+                    : 'Live Multi-ATS Job Hunter (Anti-Scam + Personal Autopilot)'}
                 </span>
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                 {isPt
-                  ? 'Busca vagas em portais reais (Ashby, Greenhouse, Lever, Gupy) alinhadas à stack real do seu currículo.'
-                  : 'Searches live ATS boards (Ashby, Greenhouse, Lever, Breezy, Gupy) tailored to your uploaded CV stack.'}
+                  ? 'Coleta vagas abertas direto das APIs oficiais (Greenhouse, Ashby, Lever, Workable, Gupy Brasil, Remotive e Jobicy), filtra golpes e vagas restritas aos EUA, e aplica em lote no Piloto Automático.'
+                  : 'Harvests live openings directly from official ATS APIs, vets for scams & geo-restrictions, and supports Playwright batch autofill.'}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={handleExploreAiFallback}
+              disabled={searchingAi || searching}
+              className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              {searchingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-emerald-500" />}
+              <span>{isPt ? 'Busca complementar via Gemini' : 'Gemini Web Search'}</span>
+            </button>
           </div>
 
-          <form onSubmit={handleExploreAi} className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-            <div className="md:col-span-5">
-              <label htmlFor="explore-query" className="sr-only">
-                {copy.explore.searchPlaceholder}
-              </label>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  id="explore-query"
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={copy.explore.searchPlaceholder}
-                  className="w-full h-9 pl-8 pr-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
+          <form onSubmit={handleHarvestLive} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+              <div className="md:col-span-5">
+                <label htmlFor="explore-query" className="sr-only">
+                  {copy.explore.searchPlaceholder}
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="explore-query"
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={copy.explore.searchPlaceholder}
+                    className="w-full h-9 pl-8 pr-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="md:col-span-2">
+                <select
+                  id="explore-market"
+                  aria-label="Market"
+                  value={market}
+                  onChange={(e) => setMarket(e.target.value as 'Both' | 'International' | 'Brazil')}
+                  className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="Both">{copy.explore.marketBoth}</option>
+                  <option value="International">{copy.explore.marketIntl}</option>
+                  <option value="Brazil">{copy.explore.marketBrazil}</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <select
+                  id="explore-mode"
+                  aria-label="Work mode"
+                  value={workMode}
+                  onChange={(e) => setWorkMode(e.target.value as 'Remote' | 'Hybrid' | 'Any')}
+                  className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="Remote">{copy.explore.modeRemote}</option>
+                  <option value="Hybrid">{copy.explore.modeHybrid}</option>
+                  <option value="Any">{copy.explore.modeAny}</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <button
+                  type="submit"
+                  disabled={searching || searchingAi}
+                  data-testid="harvest-live-jobs-btn"
+                  className="w-full h-9 px-4 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  {searching ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Compass className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {searching
+                      ? isPt
+                        ? 'Varrendo portais...'
+                        : 'Harvesting...'
+                      : isPt
+                        ? 'Buscar Vagas Reais'
+                        : 'Harvest Live Jobs'}
+                  </span>
+                </button>
               </div>
             </div>
 
-            <div className="md:col-span-2">
-              <label htmlFor="explore-market" className="sr-only">
-                Market
+            {/* Anti-Scam & Brazil Eligibility Filter Row */}
+            <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-600 dark:text-zinc-300">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyBrazilEligible}
+                  onChange={(e) => setOnlyBrazilEligible(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>
+                  {isPt ? 'Ocultar vagas restritas a residentes US/EU (só elegíveis Brasil/LATAM/Global)' : 'Hide US/EU-only restricted jobs'}
+                </span>
               </label>
-              <select
-                id="explore-market"
-                value={market}
-                onChange={(e) => setMarket(e.target.value as 'Both' | 'International' | 'Brazil')}
-                className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
-              >
-                <option value="Both">{copy.explore.marketBoth}</option>
-                <option value="International">{copy.explore.marketIntl}</option>
-                <option value="Brazil">{copy.explore.marketBrazil}</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label htmlFor="explore-mode" className="sr-only">
-                Work mode
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={blockHighRiskScams}
+                  onChange={(e) => setBlockHighRiskScams(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>
+                  {isPt ? 'Escudo Anti-Scam ativo (bloquear golpes e vagas suspeitas)' : 'Block high-risk scam postings'}
+                </span>
               </label>
-              <select
-                id="explore-mode"
-                value={workMode}
-                onChange={(e) => setWorkMode(e.target.value as 'Remote' | 'Hybrid' | 'Any')}
-                className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
-              >
-                <option value="Remote">{copy.explore.modeRemote}</option>
-                <option value="Hybrid">{copy.explore.modeHybrid}</option>
-                <option value="Any">{copy.explore.modeAny}</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-3">
-              <button
-                type="submit"
-                disabled={searching}
-                className="w-full h-9 px-4 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                {searching ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Compass className="w-3.5 h-3.5" />
-                )}
-                <span>{searching ? copy.explore.searchingAi : copy.explore.searchAiBtn}</span>
-              </button>
             </div>
           </form>
 
@@ -539,40 +719,255 @@ export function ExploreJobs({
             </div>
           )}
 
+          {/* Personal Autopilot Control Bar */}
+          {(selectedJobs.length > 0 || autopilotState) && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 dark:bg-emerald-950/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <div>
+                    <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-50">
+                      {isPt
+                        ? `Piloto Automático Pessoal (${selectedJobs.length} vaga(s) selecionada(s))`
+                        : `Personal Autopilot (${selectedJobs.length} selected)`}
+                    </h3>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isPt
+                        ? 'Preenche formulários reais (incluindo Formação/Experiência +Add e CV em PDF). Pausa automaticamente se encontrar CAPTCHA humano.'
+                        : 'Fills real ATS forms including Education/Experience repeaters & PDF CV. Automatically pauses on human CAPTCHAs.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Modo do Piloto Automático"
+                    value={autopilotMode}
+                    onChange={(e) => setAutopilotMode(e.target.value as 'dry_run' | 'auto_submit')}
+                    disabled={Boolean(autopilotState?.running)}
+                    className="h-8 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 text-xs font-medium text-zinc-800 dark:text-zinc-200"
+                  >
+                    <option value="dry_run">
+                      {isPt ? 'Modo Simulação (Preenche + Print, sem enviar)' : 'Dry Run (Fill + Screenshot, no submit)'}
+                    </option>
+                    <option value="auto_submit">
+                      {isPt ? 'Modo Envio Automático (Submete sem CAPTCHA)' : 'Auto-Submit (Submit if no CAPTCHA)'}
+                    </option>
+                  </select>
+
+                  <label className="inline-flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-300">
+                    <span>{isPt ? 'Máx/dia:' : 'Cap/day:'}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={25}
+                      value={maxPerDay}
+                      onChange={(e) => setMaxPerDay(Math.max(1, Math.min(25, Number(e.target.value) || 10)))}
+                      disabled={Boolean(autopilotState?.running)}
+                      className="w-12 h-8 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 text-xs font-mono text-center"
+                    />
+                  </label>
+
+                  {autopilotState?.running ? (
+                    <button
+                      type="button"
+                      onClick={handleStopAutopilot}
+                      className="h-8 px-3 rounded-md bg-rose-500 hover:bg-rose-400 text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <SquareStop className="w-3.5 h-3.5" />
+                      <span>{isPt ? 'Parar' : 'Stop'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStartAutopilot}
+                      disabled={selectedJobs.length === 0}
+                      className="h-8 px-3.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>
+                        {autopilotMode === 'auto_submit'
+                          ? isPt
+                            ? 'Aplicar Automaticamente'
+                            : 'Auto-Apply Selected'
+                          : isPt
+                            ? 'Executar Simulação'
+                            : 'Run Dry-Run Fill'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {autopilotError && (
+                <div className="p-2 rounded-md border border-rose-500/40 bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300">
+                  {autopilotError}
+                </div>
+              )}
+
+              {autopilotState && autopilotState.results.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-emerald-500/25">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+                      {autopilotState.running && <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />}
+                      <span>
+                        {autopilotState.running
+                          ? `Processando ${autopilotState.completed}/${autopilotState.total}: ${autopilotState.currentJobLabel || ''}`
+                          : `Concluído: ${autopilotState.completed}/${autopilotState.total} vaga(s) processada(s)`}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Enviadas hoje: {autopilotState.dailyAppliedCount}/{autopilotState.maxPerDay}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                    {autopilotState.results.map((r) => (
+                      <div
+                        key={r.jobId}
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                            {r.title} <span className="font-normal text-zinc-500">@ {r.company}</span>
+                          </div>
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {r.message}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              r.status === 'submitted'
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                : r.status === 'filled_dry_run'
+                                  ? 'border-teal-500/40 bg-teal-500/15 text-teal-600 dark:text-teal-300'
+                                  : r.status === 'needs_human_captcha'
+                                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                                    : r.status === 'running'
+                                      ? 'border-sky-500/40 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                                      : 'border-rose-500/40 bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                            }`}
+                          >
+                            {r.status === 'submitted'
+                              ? 'ENVIADA'
+                              : r.status === 'filled_dry_run'
+                                ? `SIMULADA (${r.fieldsFilled} campos)`
+                                : r.status === 'needs_human_captcha'
+                                  ? 'CAPTCHA HUMANO'
+                                  : r.status === 'running'
+                                    ? 'RODANDO...'
+                                    : r.status === 'queued'
+                                      ? 'NA FILA'
+                                      : r.status.toUpperCase()}
+                          </span>
+                          {r.screenshotUrl && (
+                            <a
+                              href={r.screenshotUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] text-emerald-600 dark:text-emerald-400 underline"
+                            >
+                              Ver print
+                            </a>
+                          )}
+                          <a
+                            href={r.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                            title="Abrir vaga no navegador"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {!results ? (
             <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-800 p-8 text-center space-y-2">
               <Compass className="w-6 h-6 text-emerald-500 mx-auto" />
               <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
                 {isPt
-                  ? 'Pronto para descobrir vagas alinhadas ao seu currículo'
-                  : 'Ready to discover live openings matched to your CV'}
+                  ? 'Pronto para caçar vagas reais e verificadas no Brasil e na gringa'
+                  : 'Ready to harvest live verified openings'}
               </p>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 max-w-lg mx-auto">
-                {copy.explore.emptyHint}
+                {isPt
+                  ? 'Clique em "Buscar Vagas Reais" para varrer Greenhouse, Ashby, Lever, Workable, Gupy Brasil, Remotive e Jobicy em segundos — já com nota Anti-Scam e filtro contra vagas US-Only.'
+                  : copy.explore.emptyHint}
               </p>
             </div>
           ) : (
             <div className="space-y-4">
-              {results.searchNote && (
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">{results.searchNote}</p>
-              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {results.searchNote && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">{results.searchNote}</p>
+                )}
+                {results.jobs.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSelectTopDirectAts}
+                      className="h-7 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold"
+                    >
+                      {isPt ? 'Selecionar Top 5 para Piloto' : 'Select Top 5 for Autopilot'}
+                    </button>
+                    {selectedJobs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds({})}
+                        className="h-7 px-2 rounded-md border border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+                      >
+                        {isPt ? 'Limpar seleção' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {results.jobs.length === 0 ? (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 py-4">
-                  No direct postings matched those filters. Try broadening the query or switching Market to Intl + Brazil.
+                  Nenhuma vaga aberta passou nesses filtros agora. Tente ampliar os termos ou desmarcar o filtro de restrição geográfica.
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {results.jobs.map((lead) => {
                     const isSaved = Boolean(savedIds[lead.id]);
+                    const isSelected = Boolean(selectedIds[lead.id]);
+                    const geoBadge = eligibilityBadge(lead, isPt);
+                    const trustVerdict = lead.trustVerdict || 'caution';
                     return (
                       <article
                         key={lead.id}
-                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 p-4 flex flex-col justify-between gap-3"
+                        className={`rounded-lg border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                          isSelected
+                            ? 'border-emerald-500 bg-emerald-500/5 dark:bg-emerald-950/20'
+                            : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70'
+                        }`}
                       >
                         <div className="space-y-2">
                           <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedIds((prev) => ({ ...prev, [lead.id]: !prev[lead.id] }))
+                              }
+                              className="mt-0.5 text-zinc-400 hover:text-emerald-500 shrink-0"
+                              title={isPt ? 'Selecionar para Piloto Automático' : 'Select for Autopilot'}
+                            >
+                              {isSelected ? (
+                                <CheckSquare className="w-4 h-4 text-emerald-500" />
+                              ) : (
+                                <Square className="w-4 h-4" />
+                              )}
+                            </button>
+                            <div className="min-w-0 flex-1">
                               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-snug">
                                 {lead.title}
                               </h3>
@@ -592,6 +987,53 @@ export function ExploreJobs({
                               {lead.atsType}
                             </span>
                           </div>
+
+                          {/* Trust Anti-Scam + Eligibility + Match Chips */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {typeof lead.matchEstimate === 'number' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
+                                ~{lead.matchEstimate}% match
+                              </span>
+                            )}
+                            {typeof lead.trustScore === 'number' && (
+                              <span
+                                title={(lead.positiveSignals || []).concat(lead.redFlags || []).join(' • ')}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                  trustVerdict === 'verified'
+                                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : trustVerdict === 'caution'
+                                      ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                      : 'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                }`}
+                              >
+                                {trustVerdict === 'verified' ? (
+                                  <ShieldCheck className="w-3 h-3" />
+                                ) : trustVerdict === 'caution' ? (
+                                  <AlertTriangle className="w-3 h-3" />
+                                ) : (
+                                  <ShieldAlert className="w-3 h-3" />
+                                )}
+                                <span>
+                                  {trustVerdict === 'verified'
+                                    ? `Verificada ${lead.trustScore}`
+                                    : trustVerdict === 'caution'
+                                      ? `Revisar ${lead.trustScore}`
+                                      : `Risco Scam ${lead.trustScore}`}
+                                </span>
+                              </span>
+                            )}
+                            {geoBadge && (
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${geoBadge.cls}`}>
+                                {geoBadge.label}
+                              </span>
+                            )}
+                          </div>
+
+                          {lead.redFlags && lead.redFlags.length > 0 && (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-md px-2 py-1">
+                              ⚠ {lead.redFlags[0]}
+                            </p>
+                          )}
 
                           {lead.salary && lead.salary !== 'Not specified' && (
                             <p className="font-mono text-xs tabular-nums text-emerald-700 dark:text-emerald-400">
@@ -636,7 +1078,7 @@ export function ExploreJobs({
                                 atsType: lead.atsType,
                                 language: lead.language,
                                 url: lead.url || undefined,
-                                description: `${lead.title} at ${lead.company} (${lead.location})\n\n${lead.summary}`,
+                                description: lead.fullDescription || `${lead.title} at ${lead.company} (${lead.location})\n\n${lead.summary}`,
                                 customQuestions: [],
                                 isSimulator: false,
                               })
@@ -644,7 +1086,7 @@ export function ExploreJobs({
                             className="flex-1 h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                           >
                             <Target className="w-3.5 h-3.5" />
-                            <span>Score in Copilot</span>
+                            <span>{isPt ? 'Analisar Match' : 'Score in Copilot'}</span>
                           </button>
 
                           <button
@@ -661,7 +1103,7 @@ export function ExploreJobs({
                             ) : (
                               <BookmarkPlus className="w-3.5 h-3.5" />
                             )}
-                            <span>{isSaved ? 'Saved' : 'Save'}</span>
+                            <span>{isSaved ? (isPt ? 'Salva' : 'Saved') : isPt ? 'Salvar' : 'Save'}</span>
                           </button>
 
                           {lead.url && (
@@ -669,11 +1111,11 @@ export function ExploreJobs({
                               href={lead.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title="Open original job posting"
+                              title="Abrir vaga original"
                               className="h-8 px-2.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1 whitespace-nowrap"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
-                              <span>Apply</span>
+                              <span>{isPt ? 'Abrir' : 'Apply'}</span>
                             </a>
                           )}
                         </div>
@@ -683,20 +1125,19 @@ export function ExploreJobs({
                 </div>
               )}
 
-              {/* Verified Google Search Sources */}
               {results.sources.length > 0 && (
                 <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                    Verified Google Search Sources ({results.sources.length})
+                    {isPt ? `Fontes Oficiais Consultadas (${results.sources.length})` : `Verified Sources (${results.sources.length})`}
                   </h3>
                   <div className="flex flex-wrap gap-2">
-                    {results.sources.slice(0, 10).map((src) => (
+                    {results.sources.slice(0, 12).map((src) => (
                       <a
-                        key={src.uri}
+                        key={`${src.title}-${src.uri}`}
                         href={src.uri}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:border-emerald-500/40 text-[11px] text-zinc-700 dark:text-zinc-300 max-w-[260px]"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:border-emerald-500/40 text-[11px] text-zinc-700 dark:text-zinc-300 max-w-[240px]"
                       >
                         <ExternalLink className="w-3 h-3 text-emerald-500 shrink-0" />
                         <span className="truncate">{src.title}</span>
