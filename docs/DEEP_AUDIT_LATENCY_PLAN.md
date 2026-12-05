@@ -1,6 +1,6 @@
 # Plano de Otimização de Latência — Deep Audit (`gemini-4-hydrogen`)
 
-> **Escopo deste documento:** Análise técnica e plano incremental de otimização de performance para o **Deep Audit** (`POST /api/ai/match` com `mode: 'deep'` usando `gemini-4-hydrogen`), preservando **100% da precisão, veracidade e motor determinístico** (`computeMatchScore`). **Nenhuma linha do código atual do Deep Audit foi alterada neste momento**, conforme solicitado.
+> **Status:** ✅ **Fases 1, 2 e 3 (exceto SSE) implementadas na `v3.2.0`!** (`stripJdBoilerplate`, schema enxuto com derivação determinística de `status`/`aligned`, execução paralela em 2 chamadas `gemini-4-hydrogen` com prefixo compartilhado e cache SHA-256 persistente em `data/match-cache.json` de 7 dias).
 
 ---
 

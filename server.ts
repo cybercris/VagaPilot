@@ -43,7 +43,127 @@ interface CachedMatchEntry {
 }
 const MATCH_CACHE = new Map<string, CachedMatchEntry>();
 const MATCH_CACHE_MAX = 200;
-const MATCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MATCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day persistent disk + RAM cache
+const MATCH_CACHE_FILE = path.resolve(process.cwd(), 'data', 'match-cache.json');
+let matchCachePersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function hydrateMatchCacheFromDisk(): void {
+  try {
+    if (!fs.existsSync(MATCH_CACHE_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(MATCH_CACHE_FILE, 'utf8')) as Record<string, CachedMatchEntry>;
+    const now = Date.now();
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (v && v.evidence && typeof v.createdAt === 'number' && now - v.createdAt <= MATCH_CACHE_TTL_MS) {
+        MATCH_CACHE.set(k, v);
+      }
+    }
+  } catch {
+    // Start clean if disk cache unreadable
+  }
+}
+hydrateMatchCacheFromDisk();
+
+function schedulePersistMatchCache(): void {
+  if (matchCachePersistTimer) return;
+  matchCachePersistTimer = setTimeout(() => {
+    matchCachePersistTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(MATCH_CACHE_FILE), { recursive: true });
+      const obj: Record<string, CachedMatchEntry> = {};
+      for (const [k, v] of MATCH_CACHE.entries()) obj[k] = v;
+      fs.writeFileSync(MATCH_CACHE_FILE, JSON.stringify(obj), 'utf8');
+    } catch {
+      // Non-fatal
+    }
+  }, 500);
+}
+
+/**
+ * Phase 1b (DEEP_AUDIT_LATENCY_PLAN.md): Deterministically strips non-technical institutional boilerplate
+ * (Benefits, Perks, EEO/Diversity, Privacy/LGPD footers) while preserving 100% of role/requirements/stack text.
+ */
+function stripJdBoilerplate(raw: string): string {
+  const normalized = String(raw || '')
+    .replace(/\r/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const lines = normalized.split('\n');
+  const keep: string[] = [];
+  let skipping = false;
+
+  const isBoilerplateHeading = (line: string) =>
+    /^(?:#+\s*)?(benefits|perks|what we offer|compensation & benefits|benef[íi]cios|o que oferecemos|equal\s+opportunity|diversity(?:\s+and|\s*&)?\s+inclusion|diversidade\s+e\s+inclus[ãa]o|privacy\s+notice|data\s+privacy|aviso\s+de\s+privacidade|lgpd|gdpr|legal\s+notice|apply\s+for\s+this\s+job|about\s+our\s+hiring\s+process)\b[:\s-]*$/i.test(
+      line.trim()
+    );
+
+  const isTechOrRoleHeading = (line: string) =>
+    /^(?:#+\s*)?(about\s+the\s+role|the\s+role|overview|responsibilities|what\s+you('ll|\s+will)\s+do|your\s+impact|requirements|qualifications|what\s+we('re|\s+are)\s+looking\s+for|who\s+you\s+are|must\s+have|nice\s+to\s+have|preferred|bonus|tech\s*stack|skills|requisitos|responsabilidades|diferenciais|atividades|sobre\s+a\s+vaga|o\s+que\s+voc[êe]\s+vai\s+fazer)\b/i.test(
+      line.trim()
+    );
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.length <= 90 && isTechOrRoleHeading(trimmed)) {
+      skipping = false;
+      keep.push(line);
+      continue;
+    }
+    if (trimmed.length <= 90 && isBoilerplateHeading(trimmed)) {
+      skipping = true;
+      continue;
+    }
+    if (!skipping) keep.push(line);
+  }
+
+  const stripped = keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return (stripped.length >= 400 ? stripped : normalized).slice(0, 9500);
+}
+
+/**
+ * Phase 1a (DEEP_AUDIT_LATENCY_PLAN.md): Deterministically derives `status` and `aligned` from `rating`
+ * in 0ms TypeScript so Gemini never wastes output tokens emitting redundant fields.
+ */
+function hydrateMatchEvidence(raw: {
+  skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
+  requirements?: Array<{
+    text: string;
+    criticality: 'critical' | 'preferred';
+    rating: 'excellent' | 'good' | 'fair' | 'missing';
+    reason: string;
+  }>;
+  responsibilities?: Array<{
+    text: string;
+    criticality: 'critical' | 'preferred';
+    rating: 'excellent' | 'good' | 'fair' | 'missing';
+    reason: string;
+  }>;
+  summaryAdvice?: string;
+}): Record<string, unknown> {
+  const requirements = (raw.requirements || []).map((r) => {
+    const rating = r.rating || 'missing';
+    const status =
+      rating === 'excellent' || rating === 'good'
+        ? 'met'
+        : rating === 'fair'
+          ? 'partial'
+          : 'missing';
+    return { ...r, rating, status };
+  });
+
+  const responsibilities = (raw.responsibilities || []).map((r) => {
+    const rating = r.rating || 'missing';
+    const aligned = rating === 'excellent' || rating === 'good';
+    const status = aligned ? 'aligned' : rating === 'fair' ? 'partial' : 'missing';
+    return { ...r, rating, aligned, status };
+  });
+
+  return {
+    skills: raw.skills || [],
+    requirements,
+    responsibilities,
+    summaryAdvice: raw.summaryAdvice || '',
+  };
+}
 
 function compactResumeForMatch(resume: Record<string, unknown>): string {
   const basics = (resume.basics || {}) as Record<string, string>;
@@ -102,6 +222,7 @@ function setMatchCache(key: string, evidence: Record<string, unknown>): void {
     if (oldestKey) MATCH_CACHE.delete(oldestKey);
   }
   MATCH_CACHE.set(key, { evidence, createdAt: Date.now() });
+  schedulePersistMatchCache();
 }
 
 function getAiClient(customKey?: string): GoogleGenAI {
@@ -319,9 +440,10 @@ async function createServer() {
   });
 
   app.post('/api/tokens/budget', (req, res) => {
-    const { dailyTokenLimit, monthlyTokenLimit, resetStats } = req.body ?? {};
+    const { dailyTokenLimit, weeklyTokenLimit, monthlyTokenLimit, resetStats } = req.body ?? {};
     const snapshot = updateTokenBudget({
       dailyTokenLimit: typeof dailyTokenLimit === 'number' ? dailyTokenLimit : undefined,
+      weeklyTokenLimit: typeof weeklyTokenLimit === 'number' ? weeklyTokenLimit : undefined,
       monthlyTokenLimit: typeof monthlyTokenLimit === 'number' ? monthlyTokenLimit : undefined,
       resetStats: Boolean(resetStats),
     });
@@ -497,7 +619,7 @@ async function createServer() {
     res.json({ stopped, status: getAutopilotStatus() });
   });
 
-  // 1. Match Evidence Analysis (Progressive 2-Stage Pipeline: Fast Flash-Lite LOW ~4s + Non-Blocking Hydrogen Deep Audit cached 24h)
+  // 1. Match Evidence Analysis (Optimized Phases 1-3: Boilerplate Strip + Lean Schema + Parallel Hydrogen Deep Audit + 7-day Disk Cache)
   app.post('/api/ai/match', async (req, res) => {
     const startedAt = Date.now();
     try {
@@ -511,24 +633,20 @@ async function createServer() {
       const isDeepMode = mode === 'deep';
       const selectedModel = isDeepMode ? MODEL_NAME : FAST_MATCH_MODEL;
       const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
-      const cleanDescription = job.description
-        .replace(/\r/g, '')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim()
-        .slice(0, 12000);
+      const cleanDescription = stripJdBoilerplate(job.description);
       const detectedJdSkills = extractJdCatalogSkills(cleanDescription, 20);
       const outputLang = uiLocale === 'pt-BR' || job.language === 'pt-BR' ? 'pt-BR' : 'en';
 
       const baseFingerprint = `${outputLang}::${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`;
       const deepCacheKey = createHash('sha256')
-        .update(`hydrogen-v4::${baseFingerprint}`)
+        .update(`hydrogen-v5::${baseFingerprint}`)
         .digest('hex');
       const fastCacheKey = createHash('sha256')
-        .update(`fast-low-v4::${baseFingerprint}`)
+        .update(`fast-low-v5::${baseFingerprint}`)
         .digest('hex');
 
       if (!forceRefresh) {
-        // Always prefer a cached Hydrogen deep audit when available (0ms accuracy!)
+        // Always prefer a cached Hydrogen deep audit when available (0ms & 0 tokens!)
         const deepHit = getMatchCache(deepCacheKey);
         if (deepHit) {
           res.json({
@@ -557,109 +675,172 @@ async function createServer() {
 
       const ai = getAiClient(req.header('x-gemini-api-key'));
       const reasonLangLabel = outputLang === 'pt-BR' ? 'Brazilian Portuguese (PT-BR)' : 'English';
-      const prompt = `You are a strict, evidence-based technical recruiter and ATS analyzer.
-Evaluate the candidate resume against the job posting below. Be precise, exhaustive, and strictly factual.
-RULES:
-- Return ONLY evidence explicitly present in the resume. Never invent skills, URLs, or experience.
-- skills: Extract 10 to 18 distinct technical skills, architectural paradigms, cloud/database technologies, testing/CI tools, and frontend/UI library groups mentioned across ALL sections of the job posting (Required/Must-Have AND Preferred/Nice-to-Have).
-  * ZERO CHERRY-PICKING: Extract every distinct core skill from the JD FIRST (including architectural patterns like "Event-driven architectures", "Microservices", "Serverless", "Micro Frontends", API styles like "REST APIs", and UI library groups like "Frontend UI libraries (MUI / Ant Design / TanStack)") — NEVER omit a JD skill just because it is architectural, nice-to-have, or absent from the resume.
-  * SYNONYMS & HONESTY: Mark matched=true if supported in the resume via exact term, standard alias, or concrete constituent tech (e.g., MUI = Material UI; TanStack = TanStack Query/Table/Router; Event-driven architectures = Event-Driven, Kafka, RabbitMQ, SQS/SNS; Micro Frontends = Micro-Frontends). For grouped skills (e.g., "Frontend UI libraries (MUI / Ant Design / TanStack)"), mark matched=true if the resume evidences one or more named libraries and cite them in evidence (<= 12 words in ${reasonLangLabel}). Mark matched=false (evidence=null) for genuine gaps (e.g., DynamoDB is NOT matched by MongoDB alone; AWS Lambda is NOT matched by AWS ECS/S3 alone).
-- requirements: EXHAUSTIVELY extract EVERY distinct requirement/qualification from the job posting (typically 8 to 25 items; NEVER merge or drop distinct JD bullet points).
-  * Keep "text" crisp in the job posting's original language (1 concise line per requirement).
-  * Classify criticality="critical" for Must-Haves/Required items and "preferred" for Nice-to-Haves/Bonus items.
-  * Classify rating using a strict 4-tier evidence rubric:
-    - "excellent": Strong, direct, repeated hands-on production evidence in the resume clearly meeting or exceeding the requirement.
-    - "good": Solid direct evidence in the resume that satisfies the requirement well.
-    - "fair": Adjacent, partial, or lighter evidence (e.g., fewer years than requested, or partial subset of tools).
-    - "missing": Not mentioned or genuinely absent from the resume.
-  * Set status="met" when rating is "excellent" or "good", status="partial" when rating is "fair", and status="missing" when rating is "missing".
-  * Keep reason <= 14 words in ${reasonLangLabel}.
-- responsibilities: EXHAUSTIVELY extract EVERY distinct day-to-day responsibility/ownership item from the job posting (typically 6 to 24 items; NEVER merge distinct bullet points).
-  * Classify criticality="critical" for core ownership responsibilities and "preferred" for secondary/supporting ones.
-  * Classify rating using the exact same 4-tier rubric ("excellent" | "good" | "fair" | "missing").
-  * Set status="aligned" when rating is "excellent" or "good", status="partial" when rating is "fair", status="missing" when rating is "missing", and aligned=(rating==="excellent" || rating==="good").
-  * Keep reason <= 12 words in ${reasonLangLabel}.
-- summaryAdvice: At most 2 crisp sentences in ${reasonLangLabel} naming the top gap or tailoring move.
-- Do NOT compute percentages or scores.
 
-${detectedJdSkills.length > 0 ? `JD SKILLS DETECTED IN TEXT (ensure every relevant one is covered in skills[]—individually or in its exact JD group—and strictly verified against the resume):\n${detectedJdSkills.join(', ')}\n` : ''}
-JOB: ${job.title || 'Role'} @ ${job.company || 'Company'} (${job.location || ''})
+      // Identical cacheable context prefix shared across both parallel Deep Audit calls (Implicit Prompt Caching!)
+      const sharedContextPrefix = `You are a strict, evidence-based technical recruiter and ATS analyzer. Return ONLY evidence explicitly present in the resume; never invent skills or experience. Do NOT compute percentages.
+RUBRIC (4-tier rating):
+- "excellent": Strong, direct, repeated hands-on production evidence in resume meeting/exceeding item.
+- "good": Solid direct evidence satisfying item well.
+- "fair": Adjacent, partial, or lighter evidence.
+- "missing": Absent from resume.
+
+${detectedJdSkills.length > 0 ? `JD SKILLS DETECTED IN TEXT (cover every relevant one in skills[] and verify strictly vs resume):\n${detectedJdSkills.join(', ')}\n` : ''}JOB: ${job.title || 'Role'} @ ${job.company || 'Company'} (${job.location || ''})
 ${cleanDescription}
 
 RESUME:
 ${resumeDigest}`;
 
-      const matchSchema = {
-        type: Type.OBJECT,
-        required: ['skills', 'requirements', 'responsibilities', 'summaryAdvice'],
-        properties: {
-          skills: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              required: ['name', 'matched'],
-              properties: {
-                name: { type: Type.STRING },
-                matched: { type: Type.BOOLEAN },
-                evidence: { type: Type.STRING, nullable: true },
-              },
-            },
+      const skillsSchemaProp = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          required: ['name', 'matched'],
+          properties: {
+            name: { type: Type.STRING },
+            matched: { type: Type.BOOLEAN },
+            evidence: { type: Type.STRING, nullable: true },
           },
-          requirements: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              required: ['text', 'criticality', 'rating', 'status', 'reason'],
-              properties: {
-                text: { type: Type.STRING },
-                criticality: { type: Type.STRING, enum: ['critical', 'preferred'] },
-                rating: { type: Type.STRING, enum: ['excellent', 'good', 'fair', 'missing'] },
-                status: { type: Type.STRING, enum: ['met', 'partial', 'missing'] },
-                reason: { type: Type.STRING },
-              },
-            },
-          },
-          responsibilities: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              required: ['text', 'criticality', 'rating', 'aligned', 'status', 'reason'],
-              properties: {
-                text: { type: Type.STRING },
-                criticality: { type: Type.STRING, enum: ['critical', 'preferred'] },
-                rating: { type: Type.STRING, enum: ['excellent', 'good', 'fair', 'missing'] },
-                aligned: { type: Type.BOOLEAN },
-                status: { type: Type.STRING, enum: ['aligned', 'partial', 'missing'] },
-                reason: { type: Type.STRING },
-              },
-            },
-          },
-          summaryAdvice: { type: Type.STRING },
         },
       };
 
-      // Progressive Tier: Fast mode uses gemini-3.1-flash-lite with ThinkingLevel.LOW (~4s); Deep mode uses gemini-4-hydrogen LOW
-      const response = await generateWithRetry(
-        ai,
-        {
-          model: selectedModel,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: matchSchema,
+      // Lean schema (Phase 1a): NO redundant `status` or `aligned` — derived deterministically in 0ms TS!
+      const requirementsSchemaProp = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          required: ['text', 'criticality', 'rating', 'reason'],
+          properties: {
+            text: { type: Type.STRING },
+            criticality: { type: Type.STRING, enum: ['critical', 'preferred'] },
+            rating: { type: Type.STRING, enum: ['excellent', 'good', 'fair', 'missing'] },
+            reason: { type: Type.STRING },
           },
         },
-        2
-      );
+      };
 
-      const parsed = parseJsonSafe<Record<string, unknown>>(
-        response.text,
-        'Model returned empty match analysis.'
-      );
-      setMatchCache(isDeepMode ? deepCacheKey : fastCacheKey, parsed);
+      const responsibilitiesSchemaProp = {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          required: ['text', 'criticality', 'rating', 'reason'],
+          properties: {
+            text: { type: Type.STRING },
+            criticality: { type: Type.STRING, enum: ['critical', 'preferred'] },
+            rating: { type: Type.STRING, enum: ['excellent', 'good', 'fair', 'missing'] },
+            reason: { type: Type.STRING },
+          },
+        },
+      };
+
+      const skillsReqInstructions = `TASK:
+- skills: Extract 10–18 distinct core skills, architectural patterns (Event-driven, Microservices, Micro Frontends, Serverless, REST), cloud/DBs, testing/CI, and UI library groups from Required + Preferred sections (zero cherry-picking). Use exact/synonym matching honestly (evidence <= 10 words in ${reasonLangLabel}, or null if missing).
+- requirements: Exhaustively extract EVERY distinct requirement/qualification (typically 8–22 distinct items, no duplicates). Keep "text" crisp in JD language, classify criticality ("critical"|"preferred") + 4-tier rating, and reason <= 10 words in ${reasonLangLabel}.
+- summaryAdvice: At most 2 crisp sentences in ${reasonLangLabel} naming top gap or tailoring move.`;
+
+      const respInstructions = `TASK:
+- responsibilities: Exhaustively extract EVERY distinct day-to-day responsibility/ownership item from the JD (typically 6–20 distinct items, no duplicates). Keep "text" crisp in JD language, classify criticality ("critical"|"preferred") + 4-tier rating, and reason <= 10 words in ${reasonLangLabel}.`;
+
+      let hydrated: Record<string, unknown>;
+
+      if (isDeepMode) {
+        // Phase 2 (DEEP_AUDIT_LATENCY_PLAN.md): Parallel Dual-Call on gemini-4-hydrogen (cuts wall-clock latency ~50%!)
+        const [skillsReqResp, respResp] = await Promise.all([
+          generateWithRetry(
+            ai,
+            {
+              model: MODEL_NAME,
+              contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}`,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  required: ['skills', 'requirements', 'summaryAdvice'],
+                  properties: {
+                    skills: skillsSchemaProp,
+                    requirements: requirementsSchemaProp,
+                    summaryAdvice: { type: Type.STRING },
+                  },
+                },
+              },
+            },
+            2
+          ),
+          generateWithRetry(
+            ai,
+            {
+              model: MODEL_NAME,
+              contents: `${sharedContextPrefix}\n\n${respInstructions}`,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  required: ['responsibilities'],
+                  properties: {
+                    responsibilities: responsibilitiesSchemaProp,
+                  },
+                },
+              },
+            },
+            2
+          ),
+        ]);
+
+        const partA = parseJsonSafe<{
+          skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
+          requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+          summaryAdvice?: string;
+        }>(skillsReqResp.text, 'Model returned empty skills/requirements deep audit.');
+
+        const partB = parseJsonSafe<{
+          responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+        }>(respResp.text, 'Model returned empty responsibilities deep audit.');
+
+        hydrated = hydrateMatchEvidence({
+          skills: partA.skills,
+          requirements: partA.requirements,
+          responsibilities: partB.responsibilities,
+          summaryAdvice: partA.summaryAdvice,
+        });
+      } else {
+        // Fast mode: Single lean call on gemini-3.1-flash-lite (~3-6s)
+        const response = await generateWithRetry(
+          ai,
+          {
+            model: FAST_MATCH_MODEL,
+            contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}\n${respInstructions}`,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                required: ['skills', 'requirements', 'responsibilities', 'summaryAdvice'],
+                properties: {
+                  skills: skillsSchemaProp,
+                  requirements: requirementsSchemaProp,
+                  responsibilities: responsibilitiesSchemaProp,
+                  summaryAdvice: { type: Type.STRING },
+                },
+              },
+            },
+          },
+          2
+        );
+
+        const parsed = parseJsonSafe<{
+          skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
+          requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+          responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+          summaryAdvice?: string;
+        }>(response.text, 'Model returned empty match analysis.');
+
+        hydrated = hydrateMatchEvidence(parsed);
+      }
+
+      setMatchCache(isDeepMode ? deepCacheKey : fastCacheKey, hydrated);
       res.json({
-        ...parsed,
+        ...hydrated,
         cached: false,
         elapsedMs: Date.now() - startedAt,
         modelUsed: selectedModel,

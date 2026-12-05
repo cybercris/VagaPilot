@@ -2290,13 +2290,48 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
     const jobSnapshot = domRes.pageJob;
     state.inFlightMatches[cacheKey] = { startedAt, normUrl: targetNormUrl };
 
-    const evidence = await apiPost('match', {
-      resume: cv,
-      job: jobSnapshot,
-      forceRefresh: Boolean(forceRefresh || mode === 'deep'),
-      mode,
-      uiLocale: state.locale,
-    });
+    let evidence;
+    if (mode === 'deep' && !state.preferTabRelay && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      // Delegate Deep Audit to MV3 Service Worker so switching tabs or visiting localhost:3000 NEVER cancels it!
+      const bgRes = await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          {
+            type: 'VP_BG_DEEP_AUDIT',
+            apiOrigin: state.apiOrigin,
+            cacheKey,
+            jobSnapshot,
+            reqBody: {
+              resume: cv,
+              job: jobSnapshot,
+              forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+              mode: 'deep',
+              uiLocale: state.locale,
+              autoRedact: Boolean(state.settings.lgpdAutoRedact),
+            },
+          },
+          (r) => resolve(r || { ok: false, error: 'Background worker unavailable' })
+        );
+      });
+      if (bgRes && bgRes.ok && bgRes.data) {
+        evidence = bgRes.data;
+      } else {
+        evidence = await apiPost('match', {
+          resume: cv,
+          job: jobSnapshot,
+          forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+          mode,
+          uiLocale: state.locale,
+        });
+      }
+    } else {
+      evidence = await apiPost('match', {
+        resume: cv,
+        job: jobSnapshot,
+        forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+        mode,
+        uiLocale: state.locale,
+      });
+    }
 
     delete state.inFlightMatches[cacheKey];
 
@@ -3022,6 +3057,19 @@ async function handleTabContextChange(allowAutoScan = true) {
 
     const cv = getActiveResume();
     const cacheKey = getCacheKey(normUrl, cv?.id || '');
+    // Refresh scanCache & background inflight status so returning from another tab resumes or displays completed Deep Audits immediately
+    try {
+      const freshBg = await chrome.storage.local.get([SCAN_CACHE_KEY, 'vp_inflight_matches']);
+      if (freshBg[SCAN_CACHE_KEY] && typeof freshBg[SCAN_CACHE_KEY] === 'object') {
+        state.scanCache = freshBg[SCAN_CACHE_KEY];
+      }
+      const bgStart = freshBg.vp_inflight_matches?.[cacheKey];
+      if (typeof bgStart === 'number' && Date.now() - bgStart < 120000) {
+        state.inFlightMatches[cacheKey] = { startedAt: bgStart, normUrl };
+      }
+    } catch {
+      // Non-fatal
+    }
     const cachedHit = cv ? state.scanCache[cacheKey] : null;
     const savedSession = state.sessions[normUrl] || null;
     const inflight = state.inFlightMatches[cacheKey] || null;
@@ -3160,6 +3208,18 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
   if (changes.vp_settings && changes.vp_settings.newValue && typeof changes.vp_settings.newValue === 'object') {
     state.settings = { ...state.settings, ...changes.vp_settings.newValue };
+  }
+  if (changes[SCAN_CACHE_KEY] && changes[SCAN_CACHE_KEY].newValue && typeof changes[SCAN_CACHE_KEY].newValue === 'object') {
+    state.scanCache = changes[SCAN_CACHE_KEY].newValue;
+    const activeCv = getActiveResume();
+    const curKey = getCacheKey(state.currentNormalizedUrl, activeCv?.id || '');
+    const updatedHit = state.scanCache[curKey];
+    if (updatedHit && updatedHit.evidence && state.loading) {
+      state.matchEvidence = updatedHit.evidence;
+      state.cachedScanMeta = { cached: false, savedAt: updatedHit.savedAt };
+      stopLoading();
+      render();
+    }
   }
   if (changes.vp_locale && (changes.vp_locale.newValue === 'pt-BR' || changes.vp_locale.newValue === 'en')) {
     state.locale = changes.vp_locale.newValue;

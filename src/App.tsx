@@ -148,6 +148,7 @@ export default function App() {
   // Firebase Auth, friendly auth error & local session fallback (zero fake pre-filled data)
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [cloudResumesHydrated, setCloudResumesHydrated] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [localSessionActive, setLocalSessionActive] = useState<boolean>(() => {
@@ -368,14 +369,20 @@ export default function App() {
 
   // Subscribe to Firebase Auth & in-memory Gmail token state
   useEffect(() => {
+    const fallbackTimer = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 2500);
     const unsubAuth = subscribeToAuth((nextUser) => {
+      window.clearTimeout(fallbackTimer);
       setUser(nextUser);
       setAuthReady(true);
+      if (!nextUser) setCloudResumesHydrated(true);
     });
     const unsubGmail = subscribeGmailAccessToken((nextToken) => {
       setGmailAccessToken(nextToken);
     });
     return () => {
+      window.clearTimeout(fallbackTimer);
       unsubAuth();
       unsubGmail();
     };
@@ -385,8 +392,11 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !user) return;
     const uid = user.uid;
+    setCloudResumesHydrated(false);
+    const cloudFallback = window.setTimeout(() => setCloudResumesHydrated(true), 2500);
 
     const handleSyncError = (err: Error) => {
+      setCloudResumesHydrated(true);
       showToast(`Cloud sync notice: ${err.message.slice(0, 120)}`);
     };
 
@@ -411,9 +421,11 @@ export default function App() {
     const unsubResumes = subscribeUserResumes(
       uid,
       (cloudResumes) => {
+        window.clearTimeout(cloudFallback);
         if (cloudResumes.length > 0) {
           setResumes(cloudResumes);
         }
+        setCloudResumesHydrated(true);
       },
       handleSyncError
     );
@@ -439,6 +451,7 @@ export default function App() {
     );
 
     return () => {
+      window.clearTimeout(cloudFallback);
       unsubSettings();
       unsubResumes();
       unsubJobs();
@@ -983,6 +996,32 @@ export default function App() {
   const isSharedMobileIntent =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('shared') === '1';
+
+  // Wait cleanly for Firebase Auth + initial Cloud Resume hydration before deciding whether to show Onboarding
+  // (prevents flashing the login/onboarding screen for users who are already signed in with Google!)
+  const isHydratingSession =
+    !devMode &&
+    !isSharedMobileIntent &&
+    (!authReady || (Boolean(user) && resumes.length === 0 && !cloudResumesHydrated && !onboardingSkipped));
+
+  if (isHydratingSession) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 px-4">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-teal-400 to-emerald-500 text-zinc-950 font-black text-xl flex items-center justify-center shadow-lg shadow-emerald-500/20">
+            V
+          </div>
+          <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>
+              {locale === 'pt-BR' ? 'Restaurando sua sessão VagaPilot...' : 'Restoring your VagaPilot session...'}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const showOnboardingGate =
     !devMode &&
     !isSharedMobileIntent &&

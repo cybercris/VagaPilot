@@ -43,6 +43,7 @@ export interface ActionTokenEstimate {
 
 export interface TokenBudgetConfig {
   dailyTokenLimit: number;
+  weeklyTokenLimit: number;
   monthlyTokenLimit: number;
 }
 
@@ -77,12 +78,19 @@ interface PersistedTokenStore {
 
 export interface TokenUsageSnapshot {
   todayKey: string;
+  weekStartKey: string;
+  weekEndKey: string;
   monthKey: string;
   today: {
     calls: number;
     promptTokens: number;
     outputTokens: number;
     thoughtsTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+  };
+  week: {
+    calls: number;
     totalTokens: number;
     estimatedCostUsd: number;
   };
@@ -98,10 +106,13 @@ export interface TokenUsageSnapshot {
   };
   budget: {
     dailyTokenLimit: number;
+    weeklyTokenLimit: number;
     monthlyTokenLimit: number;
     remainingToday: number;
+    remainingWeek: number;
     remainingMonth: number;
     percentUsedToday: number;
+    percentUsedWeek: number;
     percentUsedMonth: number;
     quotaNote: string;
   };
@@ -118,6 +129,7 @@ const MAX_RECENT_EVENTS = 40;
 
 const DEFAULT_BUDGET: TokenBudgetConfig = {
   dailyTokenLimit: 1_000_000,
+  weeklyTokenLimit: 5_000_000,
   monthlyTokenLimit: 15_000_000,
 };
 
@@ -240,6 +252,7 @@ function loadStore(): PersistedTokenStore {
       cachedStore = {
         budget: {
           dailyTokenLimit: Number(parsed.budget?.dailyTokenLimit) || DEFAULT_BUDGET.dailyTokenLimit,
+          weeklyTokenLimit: Number(parsed.budget?.weeklyTokenLimit) || DEFAULT_BUDGET.weeklyTokenLimit,
           monthlyTokenLimit: Number(parsed.budget?.monthlyTokenLimit) || DEFAULT_BUDGET.monthlyTokenLimit,
         },
         byDay: parsed.byDay || {},
@@ -384,6 +397,9 @@ export function updateTokenBudget(partial: Partial<TokenBudgetConfig> & { resetS
   if (typeof partial.dailyTokenLimit === 'number' && partial.dailyTokenLimit >= 10_000) {
     store.budget.dailyTokenLimit = Math.round(partial.dailyTokenLimit);
   }
+  if (typeof partial.weeklyTokenLimit === 'number' && partial.weeklyTokenLimit >= 25_000) {
+    store.budget.weeklyTokenLimit = Math.round(partial.weeklyTokenLimit);
+  }
   if (typeof partial.monthlyTokenLimit === 'number' && partial.monthlyTokenLimit >= 50_000) {
     store.budget.monthlyTokenLimit = Math.round(partial.monthlyTokenLimit);
   }
@@ -391,9 +407,23 @@ export function updateTokenBudget(partial: Partial<TokenBudgetConfig> & { resetS
   return getTokenUsageSnapshot();
 }
 
+function getCurrentWeekBounds(now: Date): { weekStartKey: string; weekEndKey: string } {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dayOfWeek = d.getUTCDay(); // 0=Sun, 1=Mon, ...
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = new Date(d.getTime() + diffToMonday * 86_400_000);
+  const sunday = new Date(monday.getTime() + 6 * 86_400_000);
+  return {
+    weekStartKey: monday.toISOString().slice(0, 10),
+    weekEndKey: sunday.toISOString().slice(0, 10),
+  };
+}
+
 export function getTokenUsageSnapshot(): TokenUsageSnapshot {
   const store = loadStore();
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const todayKey = now.toISOString().slice(0, 10);
+  const { weekStartKey, weekEndKey } = getCurrentWeekBounds(now);
   const monthKey = todayKey.slice(0, 7);
 
   const today = store.byDay[todayKey] || {
@@ -405,6 +435,9 @@ export function getTokenUsageSnapshot(): TokenUsageSnapshot {
     estimatedCostUsd: 0,
   };
 
+  let weekCalls = 0;
+  let weekTokens = 0;
+  let weekCost = 0;
   let monthCalls = 0;
   let monthTokens = 0;
   let monthCost = 0;
@@ -416,6 +449,11 @@ export function getTokenUsageSnapshot(): TokenUsageSnapshot {
     allCalls += stats.calls;
     allTokens += stats.totalTokens;
     allCost += stats.estimatedCostUsd;
+    if (day >= weekStartKey && day <= weekEndKey) {
+      weekCalls += stats.calls;
+      weekTokens += stats.totalTokens;
+      weekCost += stats.estimatedCostUsd;
+    }
     if (day.startsWith(monthKey)) {
       monthCalls += stats.calls;
       monthTokens += stats.totalTokens;
@@ -424,8 +462,10 @@ export function getTokenUsageSnapshot(): TokenUsageSnapshot {
   }
 
   const dailyLimit = store.budget.dailyTokenLimit;
+  const weeklyLimit = store.budget.weeklyTokenLimit;
   const monthlyLimit = store.budget.monthlyTokenLimit;
   const remainingToday = Math.max(0, dailyLimit - today.totalTokens);
+  const remainingWeek = Math.max(0, weeklyLimit - weekTokens);
   const remainingMonth = Math.max(0, monthlyLimit - monthTokens);
 
   const byAction: ActionTokenSummary[] = Object.entries(store.byAction)
@@ -445,8 +485,15 @@ export function getTokenUsageSnapshot(): TokenUsageSnapshot {
 
   return {
     todayKey,
+    weekStartKey,
+    weekEndKey,
     monthKey,
     today,
+    week: {
+      calls: weekCalls,
+      totalTokens: weekTokens,
+      estimatedCostUsd: Number(weekCost.toFixed(5)),
+    },
     month: {
       calls: monthCalls,
       totalTokens: monthTokens,
@@ -459,13 +506,16 @@ export function getTokenUsageSnapshot(): TokenUsageSnapshot {
     },
     budget: {
       dailyTokenLimit: dailyLimit,
+      weeklyTokenLimit: weeklyLimit,
       monthlyTokenLimit: monthlyLimit,
       remainingToday,
+      remainingWeek,
       remainingMonth,
-      percentUsedToday: Math.min(100, Math.round((today.totalTokens / Math.max(1, dailyLimit)) * 100)),
-      percentUsedMonth: Math.min(100, Math.round((monthTokens / Math.max(1, monthlyLimit)) * 100)),
+      percentUsedToday: Math.min(100, Number(((today.totalTokens / Math.max(1, dailyLimit)) * 100).toFixed(1))),
+      percentUsedWeek: Math.min(100, Number(((weekTokens / Math.max(1, weeklyLimit)) * 100).toFixed(1))),
+      percentUsedMonth: Math.min(100, Number(((monthTokens / Math.max(1, monthlyLimit)) * 100).toFixed(1))),
       quotaNote:
-        'A API do Gemini não expõe endpoint público de saldo financeiro. O VagaPilot contabiliza o usageMetadata oficial exato de cada resposta contra a sua cota diária/mensal configurável abaixo.',
+        'A API do Gemini não expõe endpoint público de saldo financeiro. O VagaPilot soma o usageMetadata exato de cada resposta contra suas cotas Diária, Semanal e Mensal configuráveis.',
     },
     byAction,
     estimates: ACTION_TOKEN_ESTIMATES,

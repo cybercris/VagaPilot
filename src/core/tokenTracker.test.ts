@@ -34,5 +34,10 @@ test('tokenTracker: records usageMetadata with AsyncLocalStorage action context'
   assert.equal(ev.actionKey, 'unit_test_action');
   const after = getTokenUsageSnapshot();
   assert.ok(after.today.totalTokens >= before + 1500);
+  assert.ok(after.week.totalTokens >= after.today.totalTokens);
+  assert.ok(after.month.totalTokens >= after.today.totalTokens);
+  assert.ok(after.budget.weeklyTokenLimit >= 25_000);
+  assert.ok(typeof after.budget.remainingWeek === 'number');
+  assert.ok(typeof after.budget.percentUsedWeek === 'number');
   assert.ok(after.estimates.some((e) => e.actionKey === 'match_deep'));
 });
