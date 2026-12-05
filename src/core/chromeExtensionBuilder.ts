@@ -367,6 +367,77 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
     })
     .catch(() => {});
 });
+
+// Background-persisted Deep Audit runner: keeps Deep Audit alive in the MV3 Service Worker
+// even when the user switches to localhost:3000 or another tab (writes directly to chrome.storage.local).
+const BG_SCAN_CACHE_KEY = 'vp_scan_cache_v4';
+const BG_INFLIGHT_KEY = 'vp_inflight_matches';
+const BG_SCAN_CACHE_MAX = 30;
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.type !== 'VP_BG_DEEP_AUDIT') return false;
+  (async () => {
+    const { apiOrigin, cacheKey, jobSnapshot, reqBody } = msg;
+    const startedAt = Date.now();
+    try {
+      const st0 = await chrome.storage.local.get([BG_INFLIGHT_KEY]);
+      const inflight = { ...(st0[BG_INFLIGHT_KEY] || {}), [cacheKey]: startedAt };
+      await chrome.storage.local.set({ [BG_INFLIGHT_KEY]: inflight });
+
+      const url = String(apiOrigin || '').replace(/\\/+$/, '') + '/api/ai/match';
+      const resp = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reqBody),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || 'Deep audit failed (' + resp.status + ')');
+
+      const st1 = await chrome.storage.local.get([BG_SCAN_CACHE_KEY, BG_INFLIGHT_KEY]);
+      const cache = { ...(st1[BG_SCAN_CACHE_KEY] || {}) };
+      const prevSaved = Boolean(cache[cacheKey]?.savedToTracker);
+      cache[cacheKey] = {
+        job: jobSnapshot
+          ? {
+              title: jobSnapshot.title,
+              company: jobSnapshot.company,
+              location: jobSnapshot.location,
+              salary: jobSnapshot.salary,
+              url: jobSnapshot.url,
+              language: jobSnapshot.language,
+              description: String(jobSnapshot.description || '').slice(0, 400),
+            }
+          : null,
+        evidence: data,
+        savedAt: Date.now(),
+        savedToTracker: prevSaved,
+      };
+      const keys = Object.keys(cache);
+      if (keys.length > BG_SCAN_CACHE_MAX) {
+        keys
+          .sort((a, b) => (cache[a]?.savedAt || 0) - (cache[b]?.savedAt || 0))
+          .slice(0, keys.length - BG_SCAN_CACHE_MAX)
+          .forEach((oldKey) => delete cache[oldKey]);
+      }
+      const nextInflight = { ...(st1[BG_INFLIGHT_KEY] || {}) };
+      delete nextInflight[cacheKey];
+      await chrome.storage.local.set({ [BG_SCAN_CACHE_KEY]: cache, [BG_INFLIGHT_KEY]: nextInflight });
+      sendResponse({ ok: true, data });
+    } catch (err) {
+      try {
+        const stErr = await chrome.storage.local.get([BG_INFLIGHT_KEY]);
+        const nextInflight = { ...(stErr[BG_INFLIGHT_KEY] || {}) };
+        delete nextInflight[cacheKey];
+        await chrome.storage.local.set({ [BG_INFLIGHT_KEY]: nextInflight });
+      } catch {
+        // Ignore cleanup error
+      }
+      sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Deep audit error' });
+    }
+  })();
+  return true;
+});
 `;
 
   const sidepanelCss = `*, *::before, *::after { box-sizing: border-box; }

@@ -140,7 +140,7 @@
 
 ---
 
-### `v3.1.0` — Monitor de Tokens Gemini, Caçador Paginado (20+/pág, Perfil Profundo), LinkedIn Orgânico (≤7d), Autofill Universal React-Select & Extensão v2.6.0 Zero-Freeze *(Versão Atual)*
+### `v3.1.0` — Monitor de Tokens Gemini, Caçador Paginado (20+/pág, Perfil Profundo), LinkedIn Orgânico (≤7d), Autofill Universal React-Select & Extensão v2.6.0 Zero-Freeze (`086507e`)
 - **Prompt-chave:**
   - Visibilidade total de gasto/saldo de tokens Gemini por ação, plano documentado de otimização de latência do Deep Audit (sem alterar o código do Deep Audit), corrigir o Caçador de Vagas (HTML escapado, falsos positivos `Less`/`.NET`, só 6 vagas VTEX → 20+ vagas paginadas e extremamente aderentes ao perfil Frontend/Full-Stack com data de postagem), motor de vagas orgânicas do LinkedIn (≤7 dias) com roteamento automático para E-mail/Formulário, autofill universal 100% funcional nos campos VTEX Greenhouse + Gupy + ATS gringos, desativar Side Panel em `localhost:3000`, resolver travamentos/memória da extensão Chrome, e criar skill de Clean Code & Refactor + varredura de bugs.
 - **Estado entregue & verificado:**
@@ -151,6 +151,18 @@
   - **Autofill Universal React-Select (`chromeExtensionSidepanel.ts`):** corrigida interação com React-Select / Greenhouse Remix (`PointerEvent` + `MouseEvent(button:0)` em `.select__control` + `aria-controls` + filtro de opções visíveis excluindo `.iti__country`), heuristics de compliance (Privacy/LGPD, AI transcription, Brasil, Inglês, PCD, parentes) e skip de `requiredInput` — **15/15 campos e 5/5 dropdowns React-Select preenchidos ao vivo na vaga real da VTEX (`5224072004`)**.
   - **Extensão Chrome `v2.6.0` Leve / Zero-Freeze (`chromeExtensionBuilder.ts`, `chromeExtensionSidepanel.ts`):** memoização `tabStateCache` (fim do storm de `tabs.onUpdated`), mensagens apenas para aba ativa, dedup no `bridge.js`, cache compacto (`30` entradas sem JDs de 14KB → -95% de storage), cap de `12` sessões em RAM e auto-fechamento estrito em `localhost:3000`/`127.0.0.1`.
   - **Skill de Clean Code & Refactor:** `.agent/skills/vagapilot-clean-code-refactor/SKILL.md` + `36/36` testes unitários passando.
+
+---
+
+### `v3.2.0` — Otimização Paralela do Deep Audit (`gemini-4-hydrogen`), Cotas Diária/Semanal/Mensal de Tokens, Correção do Flash de Onboarding, Deep Audit em Background na Extensão & Estratégia Open-Source Multi-LLM *(Versão Atual)*
+- **Prompt-chave:**
+  - Implementar o plano de latência do Deep Audit (`docs/DEEP_AUDIT_LATENCY_PLAN.md`), dar visão completa estilo GitHub Copilot para tokens (Diário, Semanal e Mensal — gasto vs. restante), manter o Deep Audit vivo ao trocar de aba na extensão, eliminar o flash da tela de onboarding ao abrir `localhost:3000` já logado no Google, e criar documentação estratégica separada (visão PO + arquitetura Multi-LLM Gemini/Claude/OpenAI/Ollama) para uma futura versão Open-Source pública.
+- **Estado entregue & verificado:**
+  - **Deep Audit Otimizado (Fases 1–3 em `server.ts`):** `stripJdBoilerplate()`, schema enxuto com derivação determinística de `status`/`aligned` em 0ms TS, execução paralela em 2 chamadas `gemini-4-hydrogen` (`Promise.all` com prefixo compartilhado cacheável) e cache SHA-256 persistente em disco (`data/match-cache.json`, TTL 7 dias → `0ms` e `0 tokens` em revisitas).
+  - **Orçamento Completo de Tokens (`src/core/tokenTracker.ts` + `TokenUsageWidget.tsx`):** 3 barras claras estilo GitHub Copilot (**Diário**, **Semanal Seg–Dom** e **Mensal**) exibindo gasto, limite, saldo restante, `% usado` e custo estimado, todas editáveis.
+  - **Zero Flash de Onboarding (`src/App.tsx`):** splash de restauração de sessão enquanto `authReady` + hidratação inicial de currículos do Firestore resolvem — usuários já logados no Google entram direto na área logada sem piscar onboarding.
+  - **Deep Audit Persistente em Background na Extensão (`chromeExtensionBuilder.ts` + `chromeExtensionSidepanel.ts`):** delegado ao MV3 Service Worker (`VP_BG_DEEP_AUDIT`), escrevendo direto em `chrome.storage.local` e retomando/exibindo automaticamente ao voltar para a aba da vaga.
+  - **Estratégia Open-Source & Multi-LLM (`docs/VAGAPILOT_OPENSOURCE_STRATEGY.md`):** plano completo de produto PO (VagaPilot Personal vs. `vagapilot-oss`), corte de escopo, arquitetura `LlmProvider` agnóstica (**Gemini, Claude, OpenAI, Ollama local**), distribuição zero-backend e playbook de lançamento no LinkedIn.
 
 ---
 

@@ -382,6 +382,7 @@ export async function fetchTokenUsage() {
 
 export async function updateTokenBudgetApi(payload: {
   dailyTokenLimit?: number;
+  weeklyTokenLimit?: number;
   monthlyTokenLimit?: number;
   resetStats?: boolean;
 }) {
