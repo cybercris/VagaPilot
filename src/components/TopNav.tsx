@@ -29,6 +29,7 @@ import type { User } from 'firebase/auth';
 import type { ResumeProfile, UserSettings } from '../core/types';
 import type { FeatureFlags } from '../core/featureFlags';
 import { getUiCopy, type AppLocale } from '../core/i18n';
+import { getStoredByokGeminiKey, setStoredByokGeminiKey } from '../core/geminiService';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type WorkspaceTab =
@@ -97,6 +98,7 @@ export function TopNav({
   const copy = getUiCopy(locale);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [byokKey, setByokKey] = useState(() => getStoredByokGeminiKey());
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -279,9 +281,22 @@ export function TopNav({
                     <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                       {user ? user.displayName || user.email : copy.nav.localModeBadge}
                     </p>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
-                      <Cloud className="w-3 h-3 text-emerald-500" />
-                      {user ? copy.nav.cloudSyncBadge : copy.onboarding.localHint}
+                    <p
+                      className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1"
+                      title={
+                        user
+                          ? 'Dados sincronizados na sua conta Google Cloud Firestore.'
+                          : 'Modo Local: dados salvos apenas neste navegador (não sobem para a nuvem até você entrar com Google).'
+                      }
+                    >
+                      <Cloud className="w-3 h-3 text-emerald-500 shrink-0" />
+                      <span>
+                        {user
+                          ? copy.nav.cloudSyncBadge
+                          : locale === 'pt-BR'
+                            ? 'Salvo apenas neste navegador (Modo Local)'
+                            : 'Saved in this browser only (Local Mode)'}
+                      </span>
                     </p>
                   </div>
                   {user ? (
@@ -424,8 +439,30 @@ export function TopNav({
                   </p>
                 </div>
 
-                {/* Dev Mode Toggle + Clear Local Data */}
-                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+                {/* Optional Custom Gemini API Key */}
+                <div className="space-y-1">
+                  <label htmlFor="byok-gemini-key" className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 block">
+                    {locale === 'pt-BR' ? 'Chave API Gemini Própria (Opcional)' : 'Custom Gemini API Key (Optional)'}
+                  </label>
+                  <input
+                    id="byok-gemini-key"
+                    type="password"
+                    value={byokKey}
+                    onChange={(e) => {
+                      setByokKey(e.target.value);
+                      setStoredByokGeminiKey(e.target.value);
+                    }}
+                    placeholder={
+                      locale === 'pt-BR'
+                        ? 'AIza... (vazio usa a chave padrão do servidor)'
+                        : 'AIza... (leave blank to use server key)'
+                    }
+                    className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px] font-mono"
+                  />
+                </div>
+
+                {/* Dev Mode Toggle + Legal + Isolated Danger Zone */}
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
                   <label className="flex items-start justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
                     <span className="flex items-start gap-1.5">
                       <Code2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -444,28 +481,49 @@ export function TopNav({
                     />
                   </label>
 
-                  <div className="flex justify-end">
+                  <div className="flex items-center gap-3 text-[10px] text-zinc-500">
+                    <a href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-emerald-500 underline">
+                      {locale === 'pt-BR' ? 'Privacidade & LGPD' : 'Privacy'}
+                    </a>
+                    <a href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-emerald-500 underline">
+                      {locale === 'pt-BR' ? 'Termos de Uso' : 'Terms'}
+                    </a>
+                  </div>
+
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/8 p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                      {locale === 'pt-BR' ? 'Zona de perigo' : 'Danger zone'}
+                    </span>
                     {!confirmReset ? (
                       <button
                         type="button"
                         onClick={() => setConfirmReset(true)}
-                        className="text-[11px] text-rose-500 hover:text-rose-400 flex items-center gap-1"
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1"
                       >
                         <Trash2 className="w-3 h-3" />
                         {copy.account.clearData}
                       </button>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmReset(false);
-                          setMenuOpen(false);
-                          onClearAllData();
-                        }}
-                        className="px-2.5 py-1 rounded bg-rose-500 text-white text-[11px] font-semibold"
-                      >
-                        {copy.account.confirmClear}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmReset(false)}
+                          className="px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-[10px]"
+                        >
+                          {locale === 'pt-BR' ? 'Cancelar' : 'Cancel'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmReset(false);
+                            setMenuOpen(false);
+                            onClearAllData();
+                          }}
+                          className="px-2.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-bold"
+                        >
+                          {copy.account.confirmClear}
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>

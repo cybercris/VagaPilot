@@ -2,18 +2,23 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileCheck2,
   FileText,
+  Layers,
   Link2,
   Loader2,
   Mail,
   Paperclip,
+  Plus,
   RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   Wand2,
   X,
@@ -37,6 +42,7 @@ import {
   sendGmailMessage,
 } from '../core/gmailService';
 import { generateResumePdf } from '../core/resumePdfGenerator';
+import { evaluateJobTrust } from '../core/scamDetector';
 
 const SAMPLE_LINKEDIN_POST_PT = `🚀 Estamos contratando: Desenvolvedor Front-End Sênior (100% Remoto | CLT ou PJ) na Getronics!
 
@@ -149,6 +155,7 @@ export function LinkedInEmailApply({
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [sending, setSending] = useState<boolean>(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [copiedBundle, setCopiedBundle] = useState<boolean>(false);
   const [sentInfo, setSentInfo] = useState<{
     messageId: string;
     to: string;
@@ -156,6 +163,36 @@ export function LinkedInEmailApply({
     attachmentName: string;
     sentAt: string;
   } | null>(null);
+
+  // Batch Email Queue state (paste multiple recruiter posts separated by --- or enqueue drafts)
+  interface QueuedEmailItem {
+    id: string;
+    jobTitle: string;
+    company: string;
+    to: string;
+    subject: string;
+    body: string;
+    language: JobLanguage;
+    trustScore: number;
+    trustVerdict: 'verified' | 'caution' | 'high_risk';
+    redFlags: string[];
+    status: 'ready' | 'sending' | 'sent' | 'blocked_scam' | 'error';
+    statusMsg?: string;
+  }
+  const [emailQueue, setEmailQueue] = useState<QueuedEmailItem[]>([]);
+  const [batchRawInput, setBatchRawInput] = useState<string>('');
+  const [batchParsing, setBatchParsing] = useState<boolean>(false);
+  const [batchSending, setBatchSending] = useState<boolean>(false);
+
+  const emailTrust = useMemo(() => {
+    if (!toEmail.trim() && !postText.trim()) return null;
+    return evaluateJobTrust({
+      title: draft?.jobTitle,
+      company: draft?.company,
+      recruiterEmail: toEmail.trim(),
+      description: postText || draft?.extractedJobDescription || '',
+    });
+  }, [toEmail, postText, draft]);
 
   // Generate PDF bytes lazily for whichever attachment mode is active
   const activePdfAttachment = useMemo(() => {
@@ -168,6 +205,174 @@ export function LinkedInEmailApply({
         : activeResume;
     return generateResumePdf(sourceCv, draft?.jobTitle);
   }, [attachmentMode, customPdf, tailoredResult, activeResume, draft?.jobTitle]);
+
+  const handleCopyEmailAndDownloadPdf = async () => {
+    const clip = `Para: ${toEmail}\nAssunto: ${subject}\n\n${body}`;
+    try {
+      await navigator.clipboard.writeText(clip);
+    } catch {
+      // Clipboard optional
+    }
+    const url = URL.createObjectURL(activePdfAttachment.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = activePdfAttachment.filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    setCopiedBundle(true);
+    window.setTimeout(() => setCopiedBundle(false), 2600);
+  };
+
+  const handleAddCurrentToBatchQueue = () => {
+    if (!recipientValid || !subject.trim() || !body.trim()) return;
+    const trust = evaluateJobTrust({
+      title: draft?.jobTitle,
+      company: draft?.company,
+      recruiterEmail: toEmail.trim(),
+      description: postText || draft?.extractedJobDescription || '',
+    });
+    const item: QueuedEmailItem = {
+      id: `eq-${Date.now()}`,
+      jobTitle: draft?.jobTitle || subject.trim().slice(0, 60),
+      company: draft?.company || toEmail.split('@')[1] || 'Empresa',
+      to: toEmail.trim(),
+      subject: subject.trim(),
+      body: body.trim(),
+      language: draft?.language || (isPt ? 'pt-BR' : 'en'),
+      trustScore: trust.trustScore,
+      trustVerdict: trust.verdict,
+      redFlags: trust.redFlags,
+      status: trust.verdict === 'high_risk' ? 'blocked_scam' : 'ready',
+      statusMsg: trust.verdict === 'high_risk' ? trust.redFlags[0] : undefined,
+    };
+    setEmailQueue((prev) => {
+      if (prev.some((q) => q.to.toLowerCase() === item.to.toLowerCase() && q.subject === item.subject)) {
+        return prev;
+      }
+      return [...prev, item];
+    });
+  };
+
+  const handleParseBatchPosts = async () => {
+    const chunks = batchRawInput
+      .split(/\n\s*---+\s*\n/)
+      .map((c) => c.trim())
+      .filter((c) => c.length >= 25)
+      .slice(0, 10);
+    if (chunks.length === 0) return;
+    setBatchParsing(true);
+    try {
+      for (const chunk of chunks) {
+        try {
+          const parsed = await analyzeLinkedInPostForEmail(
+            {
+              postText: chunk,
+              resume: activeResume,
+              settings,
+              languageOverride: 'auto',
+              includeSalary: true,
+            },
+            geminiOptions
+          );
+          if (!parsed.recruiterEmail || !isValidEmailAddress(parsed.recruiterEmail)) continue;
+          const trust = evaluateJobTrust({
+            title: parsed.jobTitle,
+            company: parsed.company,
+            recruiterEmail: parsed.recruiterEmail,
+            description: chunk,
+          });
+          setEmailQueue((prev) => {
+            if (prev.some((q) => q.to.toLowerCase() === parsed.recruiterEmail.toLowerCase() && q.subject === parsed.emailSubject)) {
+              return prev;
+            }
+            return [
+              ...prev,
+              {
+                id: `eq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                jobTitle: parsed.jobTitle || 'Vaga',
+                company: parsed.company || 'Empresa',
+                to: parsed.recruiterEmail,
+                subject: parsed.emailSubject || `Candidatura — ${parsed.jobTitle}`,
+                body: parsed.emailBody || '',
+                language: parsed.language || 'pt-BR',
+                trustScore: trust.trustScore,
+                trustVerdict: trust.verdict,
+                redFlags: trust.redFlags,
+                status: trust.verdict === 'high_risk' ? 'blocked_scam' : 'ready',
+                statusMsg: trust.verdict === 'high_risk' ? trust.redFlags[0] : undefined,
+              },
+            ];
+          });
+        } catch {
+          // Skip unparseable chunk
+        }
+      }
+      setBatchRawInput('');
+    } finally {
+      setBatchParsing(false);
+    }
+  };
+
+  const handleSendBatchQueueViaGmail = async () => {
+    let token = gmailAccessToken;
+    if (!token) {
+      token = await onConnectGmail();
+    }
+    if (!token) return;
+    setBatchSending(true);
+    try {
+      const readyItems = emailQueue.filter((q) => q.status === 'ready');
+      for (let idx = 0; idx < readyItems.length; idx += 1) {
+        const item = readyItems[idx];
+        setEmailQueue((prev) =>
+          prev.map((q) => (q.id === item.id ? { ...q, status: 'sending', statusMsg: 'Enviando...' } : q))
+        );
+        try {
+          const pdf = generateResumePdf(activeResume, item.jobTitle);
+          const sent = await sendGmailMessage(token, {
+            to: item.to,
+            subject: item.subject,
+            body: item.body,
+            pdfFilename: pdf.filename,
+            pdfBase64: pdf.base64,
+          });
+          setEmailQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? { ...q, status: 'sent', statusMsg: `Enviado (${new Date().toLocaleTimeString()})` }
+                : q
+            )
+          );
+          onRecordSentApplication({
+            jobTitle: item.jobTitle,
+            company: item.company,
+            location: 'Remote / E-mail em lote',
+            salary: 'Not specified',
+            language: item.language,
+            description: item.body,
+            recruiterEmail: item.to,
+            emailSubject: item.subject,
+            usedTailoredCv: false,
+            gmailMessageId: sent.id,
+          });
+          // Anti-spam 3.5s spacing between automated recruiter emails
+          if (idx < readyItems.length - 1) {
+            await new Promise((r) => setTimeout(r, 3500));
+          }
+        } catch (err) {
+          setEmailQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? { ...q, status: 'error', statusMsg: err instanceof Error ? err.message : 'Falha no envio' }
+                : q
+            )
+          );
+        }
+      }
+    } finally {
+      setBatchSending(false);
+    }
+  };
 
   const handleLoadSample = () => {
     setInputMode('text');
@@ -883,6 +1088,29 @@ export function LinkedInEmailApply({
                         : 'border-zinc-200 dark:border-zinc-800'
                     }`}
                   />
+                  {emailTrust && toEmail.trim() && (
+                    <div
+                      className={`mt-1.5 rounded-md border px-2.5 py-1.5 text-[11px] flex items-start gap-1.5 ${
+                        emailTrust.verdict === 'verified'
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : emailTrust.verdict === 'caution'
+                            ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            : 'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {emailTrust.verdict === 'high_risk' ? (
+                        <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      )}
+                      <span>
+                        <strong>Anti-Scam ({emailTrust.trustScore}/100):</strong>{' '}
+                        {emailTrust.redFlags.length > 0
+                          ? emailTrust.redFlags.join(' · ')
+                          : emailTrust.positiveSignals[0] || 'Domínio corporativo verificado.'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -970,7 +1198,35 @@ export function LinkedInEmailApply({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleCopyEmailAndDownloadPdf}
+                    disabled={!subject.trim() && !body.trim()}
+                    className="h-10 px-3.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 text-zinc-800 dark:text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>
+                      {copiedBundle
+                        ? isPt
+                          ? 'Copiado + PDF baixado!'
+                          : 'Copied + PDF Downloaded!'
+                        : isPt
+                          ? 'Copiar E-mail + Baixar PDF'
+                          : 'Copy Email + Download PDF'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleAddCurrentToBatchQueue}
+                    disabled={!recipientValid || !subject.trim() || !body.trim()}
+                    className="h-10 px-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isPt ? 'Enfileirar' : 'Queue'}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleOpenConfirmModal}
@@ -978,13 +1234,128 @@ export function LinkedInEmailApply({
                     className="h-10 px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-bold flex items-center gap-2 transition-colors"
                   >
                     <Send className="w-4 h-4" />
-                    <span>Review &amp; Send via Gmail</span>
+                    <span>{isPt ? 'Revisar e Enviar via Gmail' : 'Review & Send via Gmail'}</span>
                   </button>
                 </div>
               </div>
             </section>
           </div>
         </div>
+
+        {/* Batch Email Autopilot Queue */}
+        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-500" />
+                <span>
+                  {isPt
+                    ? `Piloto Automático de E-mails em Lote (${emailQueue.length} na fila)`
+                    : `Batch Recruiter Email Queue (${emailQueue.length})`}
+                </span>
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                {isPt
+                  ? 'Cole vários posts/vagas com e-mail de recrutador separados por "---" em uma linha. O VagaPilot extrai os e-mails, bloqueia golpes (Anti-Scam) e envia tudo em sequência via Gmail com intervalo seguro e CV em PDF anexado.'
+                  : 'Paste multiple recruiter posts separated by "---" on its own line. VagaPilot extracts emails, blocks scams, and sends sequentially via Gmail with PDF CV attached.'}
+              </p>
+            </div>
+            {emailQueue.some((q) => q.status === 'ready') && (
+              <button
+                type="button"
+                onClick={handleSendBatchQueueViaGmail}
+                disabled={batchSending}
+                className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-bold flex items-center gap-1.5"
+              >
+                {batchSending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>
+                  {batchSending
+                    ? isPt
+                      ? 'Enviando fila...'
+                      : 'Sending queue...'
+                    : isPt
+                      ? `Enviar ${emailQueue.filter((q) => q.status === 'ready').length} E-mail(s) via Gmail`
+                      : `Send ${emailQueue.filter((q) => q.status === 'ready').length} Queued via Gmail`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <textarea
+              rows={3}
+              value={batchRawInput}
+              onChange={(e) => setBatchRawInput(e.target.value)}
+              placeholder={
+                isPt
+                  ? 'Cole 2 a 10 posts de vagas com e-mail separados por uma linha com ---\n\nPost 1 com email@empresa1.com...\n---\nPost 2 com talentos@empresa2.com...'
+                  : 'Paste 2–10 recruiter posts separated by --- on a line...'
+              }
+              className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleParseBatchPosts}
+                disabled={batchParsing || batchRawInput.trim().length < 25}
+                className="h-8 px-3.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
+              >
+                {batchParsing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>{batchParsing ? 'Extraindo lote...' : 'Extrair e Validar Lote (Anti-Scam)'}</span>
+              </button>
+            </div>
+          </div>
+
+          {emailQueue.length > 0 && (
+            <div className="space-y-2">
+              {emailQueue.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                      {item.jobTitle} <span className="font-normal text-zinc-500">@ {item.company}</span>
+                    </div>
+                    <div className="font-mono text-[11px] text-zinc-500 truncate">
+                      Para: {item.to} · Assunto: {item.subject}
+                    </div>
+                    {item.statusMsg && (
+                      <div className="text-[11px] text-zinc-500 mt-0.5">{item.statusMsg}</div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        item.status === 'sent'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                          : item.status === 'blocked_scam' || item.status === 'error'
+                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                            : 'border-teal-500/40 bg-teal-500/10 text-teal-600 dark:text-teal-300'
+                      }`}
+                    >
+                      {item.status === 'sent'
+                        ? 'ENVIADO'
+                        : item.status === 'blocked_scam'
+                          ? `SCAM (${item.trustScore})`
+                          : item.status === 'sending'
+                            ? 'ENVIANDO...'
+                            : `PRONTO (${item.trustScore}/100)`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEmailQueue((prev) => prev.filter((q) => q.id !== item.id))}
+                      className="p-1 text-zinc-400 hover:text-rose-500"
+                      title="Remover da fila"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* MANDATORY Explicit Confirmation Modal before sending email via Gmail */}

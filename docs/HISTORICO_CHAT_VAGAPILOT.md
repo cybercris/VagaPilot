@@ -107,13 +107,36 @@
 
 ---
 
-### `v2.4` — Pivot Real-User v1.0, PT-BR Automático, Extensão Nível OwlApply (`bridge.js`), Onboarding Limpo & MCP Simulador de Usuário Real *(Versão Atual)*
+### `v2.4` — Pivot Real-User v1.0, PT-BR Automático, Extensão Nível OwlApply (`bridge.js`), Onboarding Limpo & MCP Simulador de Usuário Real (`41139bd`)
 - **Prompt-chave:**
   - Revisão crítica na visão de usuário real: esconder abas desnecessárias para v1.0 sem apagá-las (`Copilot`, `QA & Drive`, `Mock Interview`, `Settings`), remover pré-preenchimento do Lucas Ferreira exigindo entrada + upload do CV real, traduzir automaticamente para **PT-BR** (Recife/Brasil), eliminar jargões (*"Non-Destructive Tailor"*), corrigir auto-sync de CV para o Side Panel aberto, impedir o Side Panel de abrir no `localhost:3000`, explicar/tratar `auth/unauthorized-domain`, e construir um **MCP Playwright simulador de usuário real + IA crítica de UX**.
 - **Estado entregue & verificado:**
   - **Superfície v1.0 limpa (`src/core/featureFlags.ts` + `src/core/i18n.ts` + `OnboardingGate.tsx` + `TopNav.tsx`):** apenas 4 abas core em PT-BR (**Explorar Vagas**, **Candidatura por E-mail**, **Meus Currículos**, **Minhas Candidaturas**), menu consolidado **Conta & Preferências**, onboarding 1-passo com upload real de PDF (zero Lucas Ferreira) e recuperação amigável do `auth/unauthorized-domain`.
   - **Extensão Chrome `v2.4.0` (`chromeExtensionBuilder.ts`):** `setOptions({ enabled: false })` global + abertura estrita por `tabId` (nunca abre em `localhost`/`127.0.0.1`/WhatsApp), correção das chaves `vagapilot_v1_active_resume_id` e `vagapilot_v1_tracked_jobs`, e `bridge.js` + `chrome.storage.onChanged` atualizando o Side Panel aberto em `0ms` ao subir um novo CV.
   - **MCP Simulador de Usuário Real + IA Crítica (`scripts/sim-user-critic.mjs` + `mcp/vagapilot-mcp-server.ts`):** ferramentas `vagapilot_sim_user_journey` e `vagapilot_critique_ux_as_user` + `npm run sim:user` + guia de produto em `docs/GUIA_PRODUTO_V1.md`.
+
+---
+
+### `v2.5.0` — Side Panel Nível OwlApply (PT-BR + 3 Ações Rápidas), Classificação Exaustiva em 4 Níveis & Motor Multi-ATS com `Education`/`Experience (+ Add)`
+- **Prompt-chave:**
+  - Comparar e superar o layout do OwlApply no Side Panel com ações rápidas (**Salvar vaga**, **Gerar carta de apresentação**, **Reescrever currículo** + **Vagas similares**), elevar a classificação de **Requisitos** e **Responsabilidades** para 4 níveis (`Excelente`, `Bom`, `Regular`, `Não mencionado` + `Crítico`/`Desejável` + contadores `X/Y`), corrigir o preenchimento automático de **Education** e **Experience** (incluindo botões dinâmicos `+ Add`), e validar o motor de autofill em **pelo menos 10 sites/vagas reais diferentes**.
+- **Estado entregue & verificado:**
+  - **Classificação 4-tier exaustiva (`types.ts`, `scoring.ts`, `server.ts` `/api/ai/match` `v4`, `CopilotDrawer.tsx`):** extração granular de requisitos (`8–25`) e responsabilidades (`6–24`) com pesos determinísticos (`excellent=1.0`, `good=0.8`, `fair=0.5`, `missing=0.0`), contadores `X/Y` e `uiLocale` em PT-BR.
+  - **Redesign do Side Panel `v2.5.0` (`chromeExtensionBuilder.ts` + `chromeExtensionSidepanel.ts`):** abas no topo (`Início`, `Preenchimento`, `Carta`, `Chat`), hero card com localização/salário, barra gradiente + sub-barras, card **Currículo atual** + 3 blocos de ação rápida (**Salvar vaga**, **Gerar carta de apresentação**, **Reescrever currículo** com diff honesto + download de PDF adaptado + ativação 1-clique), accordions colapsáveis e **Vagas similares** (`/?explore=...`, Hiring.cafe, LinkedIn).
+  - **Motor de Autofill Multi-ATS + Repeaters (`autofillEngine.ts` + `injectFieldsAndRepeaters`):** abre e preenche dinamicamente seções `Education (+ Add)` e `Experience (+ Add)` (Workable, Greenhouse, SmartRecruiters, Breezy), trata Shadow DOM + iframes same-origin, React-Select comboboxes (`skipBlur`), ignora `Photo (Optional)` e `Cover Letter` file uploads, e nunca envia formulários automaticamente.
+  - **Validação ao vivo em 10+ sites reais (`scripts/qa-autofill-10-sites.mjs` / `npm run qa:10sites`):** **10/10 sites públicos sem CAPTCHA aprovados** (AssureSoft, Workable `skroutz` com repeater `Experience + Add` ao vivo, Greenhouse `gitlab` & `cloudflare`, Ashby `linear` & `supabase`, Lever `palantir` & `spotify`, Recruitee `personio`, Breezy HR `breezy`) + fixture Workable `Photo + Education (+Add) + Experience (+Add)` 100% verificado.
+
+---
+
+### `v3.0.0` — Caçador Pessoal Multi-ATS Ao Vivo, Escudo Anti-Scam, Piloto Automático (Formulários + E-mail em Lote) & Conclusão do Roadmap Pessoal *(Versão Atual)*
+- **Prompt-chave:**
+  - Concluir 100% do roadmap para **uso pessoal** (excluindo publicação em lojas oficiais), focado em encontrar vagas dev reais e confiáveis no Brasil e na gringa (filtrando scams e empresas não confiáveis) e automatizar candidaturas em formulários e e-mails de recrutadores.
+- **Estado entregue & verificado:**
+  - **Escudo Anti-Scam & Elegibilidade Brasil/LATAM (`src/core/scamDetector.ts` + testes unitários):** avalia cada vaga/e-mail (`0–100`), bloqueia golpes (Telegram, taxas antecipadas, cripto, encurtadores `bit.ly`, e-mails gratuitos suspeitos) e oculta automaticamente vagas restritas a residentes US/EU (`56` filtradas em tempo real).
+  - **Caçador Multi-ATS Real (`src/core/liveJobHarvester.ts` + `POST /api/jobs/harvest`):** coleta vagas reais e ativas diretamente das APIs oficiais de **Greenhouse**, **Ashby**, **Lever**, **Workable**, **Gupy Brasil**, **Remotive** e **Jobicy** (`103` vagas analisadas em ~4s), ranqueadas por Match × Confiança.
+  - **Piloto Automático Pessoal (`src/core/autopilotRunner.ts` + `/api/autopilot/*` + `scripts/autopilot-apply.mjs` + UI em `ExploreJobs.tsx`):** modos `Simulação (dry_run)` e `Envio Automático (auto_submit)` com limite diário, deduplicação (`data/autopilot-history.json`), print de evidência, sincronização automática com **Minhas Candidaturas** e pausa segura em CAPTCHAs humanos (`needs_human_captcha`).
+  - **Candidatura por E-mail em Lote + Copiar/PDF 1-Clique (`LinkedInEmailApply.tsx`):** escudo Anti-Scam no e-mail do recrutador, botão 1-clique **Copiar E-mail + Baixar PDF**, e **Fila em Lote** que extrai múltiplos posts (`---`), bloqueia golpes e envia via Gmail com espaçamento anti-spam.
+  - **Hardening completo do Roadmap Pessoal:** Rate limiting (`/api/ai/*`), BYOK (`X-Gemini-Api-Key`), telemetria zero-PII (`/api/metrics`), `/privacy` e `/terms`, polimento UX `TopNav.tsx` (Modo Local vs Cloud + Zona de Perigo), ícones PNG da marca (`16/48/128`) na extensão e `Dockerfile`.
 
 ---
 

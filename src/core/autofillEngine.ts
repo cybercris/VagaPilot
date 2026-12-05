@@ -676,6 +676,116 @@ export function runHeuristicAutofill(
       continue;
     }
 
+    if (
+      hint === 'currentcompany' ||
+      /current\s*(company|employer|organization)|empresa\s*atual|\bcompany\b(?!.*size)/.test(keyText)
+    ) {
+      const currentCompany = resume.experiences?.[0]?.company || '';
+      if (currentCompany) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: currentCompany,
+          source: 'heuristic',
+          reasoning: 'Matched latest employer from Resume Experience',
+        });
+        continue;
+      }
+    }
+
+    if (
+      hint === 'currenttitle' ||
+      /current\s*(title|role|position|job)|cargo\s*atual|\bheadline\b/.test(keyText)
+    ) {
+      const currentTitle = resume.experiences?.[0]?.role || resume.basics.headline || '';
+      if (currentTitle) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: currentTitle,
+          source: 'heuristic',
+          reasoning: 'Matched latest role / headline from Resume Experience',
+        });
+        continue;
+      }
+    }
+
+    if (
+      hint === 'school' ||
+      /\b(school|university|college|institution|universidade|faculdade|institui[çc][aã]o)\b/.test(keyText)
+    ) {
+      const school = resume.education?.[0]?.institution || '';
+      if (school) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: school,
+          source: 'heuristic',
+          reasoning: 'Matched primary institution from Resume Education',
+        });
+        continue;
+      }
+    }
+
+    if (
+      hint === 'degree' ||
+      /\b(degree|grau|forma[çc][aã]o|escolaridade|diploma)\b/.test(keyText)
+    ) {
+      const degree = resume.education?.[0]?.degree || '';
+      if (degree) {
+        const val =
+          field.type === 'select' && field.options?.length
+            ? matchOptionValue(field.options, [
+                degree,
+                /\b(bachelor|bacharel|b\.?s\.?c?|b\.?a\.?|gradua[çc][aã]o)\b/i.test(degree) ? "Bachelor's" : '',
+                /\b(master|mestr|m\.?s\.?c?|m\.?a\.?|mba)\b/i.test(degree) ? "Master's" : '',
+                /technolog|tecn[oó]logo|associate/i.test(degree) ? 'Associate' : '',
+              ].filter(Boolean)) || degree
+            : degree;
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: val,
+          source: 'heuristic',
+          reasoning: 'Matched degree from Resume Education',
+        });
+        continue;
+      }
+    }
+
+    if (
+      hint === 'fieldofstudy' ||
+      /field\s*of\s*study|\b(major|discipline|curso|[áa]rea\s*de\s*forma[çc][aã]o)\b/.test(keyText)
+    ) {
+      const studyField = resume.education?.[0]?.field || '';
+      if (studyField) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value: studyField,
+          source: 'heuristic',
+          reasoning: 'Matched field of study from Resume Education',
+        });
+        continue;
+      }
+    }
+
+    if (/years?\s*(of)?\s*(professional\s*)?experience|anos\s*de\s*experi[êe]ncia/.test(keyText)) {
+      const yrs = inferYearsOfExperience(resume);
+      const val =
+        field.type === 'select' && field.options?.length
+          ? matchOptionValue(field.options, [`${yrs}+`, `${yrs}`, '5+', '5-7', '3-5']) || String(yrs)
+          : String(yrs);
+      resolved.push({
+        fieldId: field.id,
+        label: field.label,
+        value: val,
+        source: 'heuristic',
+        reasoning: `Computed ${yrs} years strictly from Resume Experience dates`,
+      });
+      continue;
+    }
+
     if (/english|ingl[êe]s/.test(keyText)) {
       const val = matchEnglishLevelOption(field.options, resume, isPortuguese);
       resolved.push({
@@ -749,4 +859,220 @@ export function runHeuristicAutofill(
   }
 
   return { resolved, unresolved };
+}
+
+export interface ParsedResumeDate {
+  raw: string;
+  year: string;
+  monthNumber: number | null;
+  monthPadded: string;
+  monthNameEn: string;
+  monthShortEn: string;
+  monthNamePt: string;
+  isoMonth: string;
+  slashMonthYear: string;
+  isPresent: boolean;
+}
+
+const MONTH_NAMES_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const MONTH_SHORTS_EN = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+const MONTH_NAMES_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+const MONTH_LOOKUP: Array<[RegExp, number]> = [
+  [/\b(jan|janeiro|january)\b/i, 1],
+  [/\b(feb|fev|fevereiro|february)\b/i, 2],
+  [/\b(mar|mar[çc]o|march)\b/i, 3],
+  [/\b(apr|abr|abril|april)\b/i, 4],
+  [/\b(may|mai|maio)\b/i, 5],
+  [/\b(jun|junho|june)\b/i, 6],
+  [/\b(jul|julho|july)\b/i, 7],
+  [/\b(aug|ago|agosto|august)\b/i, 8],
+  [/\b(sep|sept|set|setembro|september)\b/i, 9],
+  [/\b(oct|out|outubro|october)\b/i, 10],
+  [/\b(nov|novembro|november)\b/i, 11],
+  [/\b(dec|dez|dezembro|december)\b/i, 12],
+];
+
+/**
+ * Parses resume dates in EN/PT-BR/ISO/slash formats ("Jan 2025", "Mai 2022", "2023-05", "05/2021", "Present").
+ */
+export function parseResumeDateParts(rawDate: string | undefined): ParsedResumeDate {
+  const raw = String(rawDate || '').trim();
+  const isPresent = /\b(present|current|atual|atualmente|now|ongoing|hoje)\b/i.test(raw);
+  const yearMatch = raw.match(/\b((?:19|20)\d{2})\b/);
+  const year = yearMatch ? yearMatch[1] : '';
+
+  let monthNumber: number | null = null;
+  const isoMatch = raw.match(/\b(?:19|20)\d{2}[-/](0?[1-9]|1[0-2])\b/);
+  const slashMatch = raw.match(/\b(0?[1-9]|1[0-2])[-/](?:19|20)\d{2}\b/);
+  if (isoMatch) {
+    monthNumber = Number(isoMatch[1]);
+  } else if (slashMatch) {
+    monthNumber = Number(slashMatch[1]);
+  } else {
+    for (const [rx, mNum] of MONTH_LOOKUP) {
+      if (rx.test(raw)) {
+        monthNumber = mNum;
+        break;
+      }
+    }
+  }
+
+  const mIdx = monthNumber ? monthNumber - 1 : -1;
+  const monthPadded = monthNumber ? String(monthNumber).padStart(2, '0') : '';
+  const monthNameEn = mIdx >= 0 ? MONTH_NAMES_EN[mIdx] : '';
+  const monthShortEn = mIdx >= 0 ? MONTH_SHORTS_EN[mIdx] : '';
+  const monthNamePt = mIdx >= 0 ? MONTH_NAMES_PT[mIdx] : '';
+  const isoMonth = year && monthPadded ? `${year}-${monthPadded}` : year ? `${year}-01` : '';
+  const slashMonthYear = year && monthPadded ? `${monthPadded}/${year}` : year;
+
+  return {
+    raw,
+    year,
+    monthNumber,
+    monthPadded,
+    monthNameEn,
+    monthShortEn,
+    monthNamePt,
+    isoMonth,
+    slashMonthYear,
+    isPresent,
+  };
+}
+
+export interface RepeaterFieldDescriptor {
+  keyText: string;
+  inputType: string;
+  placeholder?: string;
+  options?: string[];
+}
+
+function formatDateFieldValue(
+  parsed: ParsedResumeDate,
+  desc: RepeaterFieldDescriptor
+): string | null {
+  if (parsed.isPresent || (!parsed.year && !parsed.monthNumber)) return null;
+  const key = desc.keyText.toLowerCase();
+  const ph = (desc.placeholder || '').toLowerCase();
+  const isMonthOnly = /\b(month|m[eê]s)\b/.test(key) && !/\b(year|ano)\b/.test(key);
+  const isYearOnly = /\b(year|ano)\b/.test(key) && !/\b(month|m[eê]s)\b/.test(key);
+
+  if (desc.inputType === 'month') {
+    return parsed.isoMonth || null;
+  }
+  if (desc.inputType === 'date') {
+    return parsed.isoMonth ? `${parsed.isoMonth}-01` : null;
+  }
+  if (desc.inputType === 'select' && desc.options?.length) {
+    if (isYearOnly) {
+      return matchOptionValue(desc.options, [parsed.year]) || null;
+    }
+    if (isMonthOnly) {
+      return (
+        matchOptionValue(
+          desc.options,
+          [
+            parsed.monthNameEn,
+            parsed.monthShortEn,
+            parsed.monthNamePt,
+            parsed.monthPadded,
+            parsed.monthNumber ? String(parsed.monthNumber) : '',
+          ].filter(Boolean)
+        ) || null
+      );
+    }
+    return matchOptionValue(desc.options, [parsed.year, parsed.slashMonthYear].filter(Boolean)) || null;
+  }
+  if (isYearOnly) return parsed.year || null;
+  if (isMonthOnly) return parsed.monthPadded || parsed.monthNameEn || null;
+  if (/yyyy\s*-\s*mm/.test(ph)) return parsed.isoMonth || null;
+  if (/mm\s*\/\s*yyyy/.test(ph)) return parsed.slashMonthYear || null;
+  return parsed.slashMonthYear || parsed.year || null;
+}
+
+/**
+ * Maps a single Education repeater sub-field (Workable, Greenhouse, SmartRecruiters, Breezy, Gupy)
+ * to the right value from a structured EducationItem.
+ */
+export function resolveEducationRepeaterField(
+  edu: ResumeProfile['education'][number],
+  desc: RepeaterFieldDescriptor
+): string | null {
+  const key = `${desc.keyText} ${desc.placeholder || ''}`.toLowerCase();
+  if (/\b(school|university|college|institution|universidade|faculdade|institui[çc][aã]o|escola)\b/.test(key)) {
+    return edu.institution || null;
+  }
+  if (/field\s*of\s*study|\b(major|discipline|curso|[áa]rea|study|especialidade)\b/.test(key)) {
+    return edu.field || null;
+  }
+  if (/\b(degree|grau|forma[çc][aã]o|escolaridade|diploma|t[ií]tulo)\b/.test(key)) {
+    if (desc.inputType === 'select' && desc.options?.length) {
+      return (
+        matchOptionValue(
+          desc.options,
+          [
+            edu.degree,
+            /\b(bachelor|bacharel|b\.?s\.?c?|b\.?a\.?|gradua[çc][aã]o)\b/i.test(edu.degree) ? "Bachelor's" : '',
+            /\b(master|mestr|m\.?s\.?c?|m\.?a\.?|mba)\b/i.test(edu.degree) ? "Master's" : '',
+            /technolog|tecn[oó]logo|associate/i.test(edu.degree) ? 'Associate' : '',
+            /phd|ph\.d|doctor|doutor/i.test(edu.degree) ? 'Doctorate' : '',
+          ].filter(Boolean)
+        ) || edu.degree || null
+      );
+    }
+    return edu.degree || null;
+  }
+  if (/\b(start|from|in[ií]cio|de)\b/.test(key) && /\b(date|month|year|data|m[eê]s|ano|from|start|in[ií]cio)\b/.test(key)) {
+    return formatDateFieldValue(parseResumeDateParts(edu.startDate), desc);
+  }
+  if (/\b(end|to|graduat|t[eé]rmino|fim|conclus[aã]o|at[eé])\b/.test(key)) {
+    return formatDateFieldValue(parseResumeDateParts(edu.endDate), desc);
+  }
+  return null;
+}
+
+/**
+ * Maps a single Experience repeater sub-field (Workable, Greenhouse, SmartRecruiters, Breezy, Gupy)
+ * to the right value from a structured WorkExperience.
+ */
+export function resolveExperienceRepeaterField(
+  exp: ResumeProfile['experiences'][number],
+  desc: RepeaterFieldDescriptor
+): string | boolean | null {
+  const key = `${desc.keyText} ${desc.placeholder || ''}`.toLowerCase();
+  if (desc.inputType === 'checkbox' && /current|present|still\s*work|atual|trabalho\s*aqui/.test(key)) {
+    return Boolean(exp.current || parseResumeDateParts(exp.endDate).isPresent);
+  }
+  if (/\b(title|role|position|cargo|fun[çc][aã]o|job\s*title)\b/.test(key)) {
+    return exp.role || null;
+  }
+  if (/\b(company|employer|organization|empresa|organiza[çc][aã]o)\b/.test(key)) {
+    return exp.company || null;
+  }
+  if (/\b(location|city|cidade|local)\b/.test(key)) {
+    return exp.location || null;
+  }
+  if (
+    desc.inputType === 'textarea' ||
+    /\b(summary|description|responsibilities|atividades|descri[çc][aã]o|resumo)\b/.test(key)
+  ) {
+    if (!Array.isArray(exp.bullets) || exp.bullets.length === 0) return null;
+    return exp.bullets.map((b) => `• ${b}`).join('\n');
+  }
+  if (/\b(start|from|in[ií]cio)\b/.test(key) && /\b(date|month|year|data|m[eê]s|ano|from|start|in[ií]cio)\b/.test(key)) {
+    return formatDateFieldValue(parseResumeDateParts(exp.startDate), desc);
+  }
+  if (/\b(end|to|t[eé]rmino|fim|at[eé])\b/.test(key)) {
+    if (exp.current) return null;
+    return formatDateFieldValue(parseResumeDateParts(exp.endDate), desc);
+  }
+  return null;
 }

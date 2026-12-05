@@ -105,17 +105,22 @@ export interface SkillEvidence {
   evidence: string | null;
 }
 
+export type EvidenceRating = 'excellent' | 'good' | 'fair' | 'missing';
+
 export interface RequirementEvidence {
   text: string;
   criticality: 'critical' | 'preferred';
   status: 'met' | 'partial' | 'missing';
+  rating?: EvidenceRating;
   reason: string;
 }
 
 export interface ResponsibilityEvidence {
   text: string;
   aligned: boolean;
+  criticality?: 'critical' | 'preferred';
   status?: 'aligned' | 'partial' | 'missing';
+  rating?: EvidenceRating;
   reason?: string;
 }
 
@@ -142,6 +147,10 @@ export interface MatchScoreBreakdown {
   responsibilitiesScore: number;
   matchedSkillsCount: number;
   totalSkillsCount: number;
+  matchedRequirementsCount: number;
+  totalRequirementsCount: number;
+  matchedResponsibilitiesCount: number;
+  totalResponsibilitiesCount: number;
   missingCriticalRequirements: string[];
   verdict: FitVerdict;
   verdictTone: 'emerald' | 'amber' | 'rose';
@@ -307,6 +316,15 @@ export interface GroundingSource {
   uri: string;
 }
 
+export type TrustVerdict = 'verified' | 'caution' | 'high_risk';
+
+export type GeoEligibility =
+  | 'latam_brazil_friendly'
+  | 'global_remote'
+  | 'brazil_only'
+  | 'us_eu_restricted'
+  | 'unknown';
+
 export interface ExploredJobLead {
   id: string;
   title: string;
@@ -319,6 +337,56 @@ export interface ExploredJobLead {
   summary: string;
   whyItFits: string;
   matchedSkills: string[];
+  matchEstimate?: number;
+  trustScore?: number;
+  trustVerdict?: TrustVerdict;
+  eligibility?: GeoEligibility;
+  isEligibleForBrazil?: boolean;
+  positiveSignals?: string[];
+  redFlags?: string[];
+  publishedAt?: string;
+  sourceName?: string;
+  recruiterEmail?: string;
+  fullDescription?: string;
+}
+
+export interface AutopilotJobResult {
+  jobId: string;
+  title: string;
+  company: string;
+  atsType: string;
+  url: string;
+  status:
+    | 'queued'
+    | 'running'
+    | 'filled_dry_run'
+    | 'submitted'
+    | 'needs_human_captcha'
+    | 'skipped_duplicate'
+    | 'skipped_low_trust'
+    | 'failed';
+  fieldsDetected: number;
+  fieldsFilled: number;
+  repeaterEduFilled: number;
+  repeaterExpFilled: number;
+  captchaDetected: boolean;
+  screenshotUrl?: string;
+  message: string;
+  finishedAt?: string;
+}
+
+export interface AutopilotRunState {
+  runId: string;
+  running: boolean;
+  mode: 'dry_run' | 'auto_submit';
+  startedAt: string;
+  finishedAt?: string;
+  total: number;
+  completed: number;
+  dailyAppliedCount: number;
+  maxPerDay: number;
+  currentJobLabel?: string;
+  results: AutopilotJobResult[];
 }
 
 export interface ExploreJobsResult {

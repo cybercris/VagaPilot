@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.env.*
+data
+vagapilot-extension
+public/Cristiano_Soares_*.pdf
+public/qa-reports
+.git

@@ -674,55 +674,104 @@ export function CopilotDrawer({
 
                 {/* Requirements Checklist */}
                 <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                    Requirements Checklist
-                  </h4>
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                      Requirements Checklist
+                    </h4>
+                    <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                      {scoreBreakdown.matchedRequirementsCount}/{scoreBreakdown.totalRequirementsCount}
+                    </span>
+                  </div>
                   <ul className="space-y-2">
-                    {currentEvidence.requirements.map((req, idx) => (
-                      <li
-                        key={`${req.text}-${idx}`}
-                        className="p-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 space-y-1"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 leading-snug">
-                            {req.text}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {req.criticality === 'critical' && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
-                                Critical
-                              </span>
-                            )}
-                            <span
-                              className={`text-[10px] font-mono uppercase font-semibold ${
-                                req.status === 'met'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : req.status === 'partial'
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-rose-600 dark:text-rose-400'
-                              }`}
-                            >
-                              {req.status}
+                    {currentEvidence.requirements.map((req, idx) => {
+                      const rating =
+                        req.rating ||
+                        (req.status === 'met' ? 'excellent' : req.status === 'partial' ? 'fair' : 'missing');
+                      const ratingLabel =
+                        rating === 'excellent'
+                          ? 'Excelente'
+                          : rating === 'good'
+                          ? 'Bom'
+                          : rating === 'fair'
+                          ? 'Regular'
+                          : 'Não mencionado';
+                      const ratingTone =
+                        rating === 'excellent'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : rating === 'good'
+                          ? 'text-teal-600 dark:text-teal-400'
+                          : rating === 'fair'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400';
+                      return (
+                        <li
+                          key={`${req.text}-${idx}`}
+                          className="p-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 space-y-1"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 leading-snug">
+                              {req.text}
                             </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  req.criticality === 'critical'
+                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                                    : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border-zinc-500/25'
+                                }`}
+                              >
+                                {req.criticality === 'critical' ? 'Crítico' : 'Desejável'}
+                              </span>
+                              <span className={`text-[10px] font-semibold ${ratingTone}`}>
+                                {ratingLabel}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                          {req.reason}
-                        </p>
-                      </li>
-                    ))}
+                          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                            {req.reason}
+                          </p>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
 
                 {/* Responsibilities Checklist */}
                 {currentEvidence.responsibilities.length > 0 && (
                   <div className="space-y-2">
-                    <h4 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                      Responsibilities Alignment
-                    </h4>
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                        Responsibilities Alignment
+                      </h4>
+                      <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                        {scoreBreakdown.matchedResponsibilitiesCount}/{scoreBreakdown.totalResponsibilitiesCount}
+                      </span>
+                    </div>
                     <ul className="space-y-2">
                       {currentEvidence.responsibilities.map((resp, idx) => {
-                        const status = resp.status || (resp.aligned ? 'aligned' : 'missing');
+                        const rating =
+                          resp.rating ||
+                          (resp.status === 'aligned' || (!resp.status && resp.aligned)
+                            ? 'excellent'
+                            : resp.status === 'partial'
+                            ? 'fair'
+                            : 'missing');
+                        const ratingLabel =
+                          rating === 'excellent'
+                            ? 'Excelente'
+                            : rating === 'good'
+                            ? 'Bom'
+                            : rating === 'fair'
+                            ? 'Regular'
+                            : 'Não mencionado';
+                        const ratingTone =
+                          rating === 'excellent'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : rating === 'good'
+                            ? 'text-teal-600 dark:text-teal-400'
+                            : rating === 'fair'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400';
                         return (
                           <li
                             key={`${resp.text}-${idx}`}
@@ -732,17 +781,22 @@ export function CopilotDrawer({
                               <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200 leading-snug">
                                 {resp.text}
                               </span>
-                              <span
-                                className={`text-[10px] font-mono uppercase font-semibold shrink-0 ${
-                                  status === 'aligned'
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : status === 'partial'
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-rose-600 dark:text-rose-400'
-                                }`}
-                              >
-                                {status}
-                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {resp.criticality && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                      resp.criticality === 'critical'
+                                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                                        : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border-zinc-500/25'
+                                    }`}
+                                  >
+                                    {resp.criticality === 'critical' ? 'Crítico' : 'Desejável'}
+                                  </span>
+                                )}
+                                <span className={`text-[10px] font-semibold shrink-0 ${ratingTone}`}>
+                                  {ratingLabel}
+                                </span>
+                              </div>
                             </div>
                             {resp.reason && (
                               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
