@@ -345,8 +345,11 @@ export interface ExploredJobLead {
   positiveSignals?: string[];
   redFlags?: string[];
   publishedAt?: string;
+  postedDaysAgo?: number | null;
+  domainFitLabel?: string;
   sourceName?: string;
   recruiterEmail?: string;
+  applicationChannel?: LinkedInApplicationChannel;
   fullDescription?: string;
 }
 

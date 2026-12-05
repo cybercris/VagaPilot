@@ -5,15 +5,19 @@ import {
   BookmarkPlus,
   Bot,
   Building2,
+  Calendar,
   Check,
   CheckSquare,
+  ChevronRight,
   Chrome,
   Compass,
   Download,
   ExternalLink,
   Globe,
   Link2,
+  Linkedin,
   Loader2,
+  Mail,
   MapPin,
   Play,
   Search,
@@ -36,6 +40,7 @@ import {
   fetchAutopilotStatus,
   fetchJobFromUrl,
   harvestLiveJobs,
+  huntOrganicLinkedInJobs,
   startAutopilotRun,
   stopAutopilotRunApi,
   type GeminiClientOptions,
@@ -59,6 +64,7 @@ interface ExploreJobsProps {
   geminiOptions: GeminiClientOptions;
   onOpenJobInCopilot: (job: JobPosting) => void;
   onSaveLeadToTracker: (lead: ExploredJobLead) => void;
+  onRouteToEmailApply?: (lead: ExploredJobLead) => void;
 }
 
 function eligibilityBadge(lead: ExploredJobLead, isPt: boolean) {
@@ -97,6 +103,7 @@ export function ExploreJobs({
   geminiOptions,
   onOpenJobInCopilot,
   onSaveLeadToTracker,
+  onRouteToEmailApply,
 }: ExploreJobsProps) {
   const copy = getUiCopy(locale);
   const isPt = locale === 'pt-BR';
@@ -110,6 +117,10 @@ export function ExploreJobs({
   const [workMode, setWorkMode] = useState<'Remote' | 'Hybrid' | 'Any'>('Remote');
   const [onlyBrazilEligible, setOnlyBrazilEligible] = useState(true);
   const [blockHighRiskScams, setBlockHighRiskScams] = useState(true);
+  const [maxDaysOld, setMaxDaysOld] = useState<number>(30);
+  const [page, setPage] = useState<number>(1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [huntingLinkedIn, setHuntingLinkedIn] = useState(false);
 
   useEffect(() => {
     if (!initialQuery && suggestedQuery) {
@@ -195,10 +206,11 @@ export function ExploreJobs({
     [results?.jobs, selectedIds]
   );
 
-  const handleHarvestLive = async (e?: React.FormEvent) => {
+  const handleHarvestLive = async (e?: React.FormEvent, targetPage = 1, append = false) => {
     if (e) e.preventDefault();
     setSearchError(null);
-    setSearching(true);
+    if (append) setLoadingMore(true);
+    else setSearching(true);
     try {
       const data = await harvestLiveJobs({
         resume: activeResume,
@@ -207,14 +219,50 @@ export function ExploreJobs({
         workMode,
         onlyBrazilEligible,
         blockHighRiskScams,
-        limit: 24,
+        maxDaysOld,
+        page: targetPage,
+        pageSize: 20,
       });
-      setResults(data);
-      setSelectedIds({});
+      setPage(targetPage);
+      if (append && results) {
+        const seen = new Set(results.jobs.map((j) => j.url));
+        const extra = data.jobs.filter((j) => !seen.has(j.url));
+        setResults({
+          ...data,
+          jobs: [...results.jobs, ...extra],
+        });
+      } else {
+        setResults(data);
+        setSelectedIds({});
+      }
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'Falha ao buscar vagas reais.');
     } finally {
       setSearching(false);
+      setLoadingMore(false);
+    }
+  };
+
+  const handleHuntOrganicLinkedIn = async () => {
+    setSearchError(null);
+    setHuntingLinkedIn(true);
+    try {
+      const data = await huntOrganicLinkedInJobs({
+        resume: activeResume,
+        query: query.trim() || suggestedQuery,
+        market,
+        maxDaysOld: 7,
+        includeRecruiterPosts: true,
+      });
+      setPage(1);
+      setResults(data);
+      setSelectedIds({});
+    } catch (err) {
+      setSearchError(
+        err instanceof Error ? err.message : 'Falha ao caçar vagas orgânicas no LinkedIn.'
+      );
+    } finally {
+      setHuntingLinkedIn(false);
     }
   };
 
@@ -599,15 +647,44 @@ export function ExploreJobs({
                   : 'Harvests live openings directly from official ATS APIs, vets for scams & geo-restrictions, and supports Playwright batch autofill.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleExploreAiFallback}
-              disabled={searchingAi || searching}
-              className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5 whitespace-nowrap"
-            >
-              {searchingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-emerald-500" />}
-              <span>{isPt ? 'Busca complementar via Gemini' : 'Gemini Web Search'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleHuntOrganicLinkedIn}
+                disabled={huntingLinkedIn || searching || searchingAi}
+                data-testid="hunt-linkedin-organic-btn"
+                title={
+                  isPt
+                    ? 'Busca vagas recentes no LinkedIn (≤7 dias) e posts orgânicos com e-mail direto ou link ATS (~0–2.8k tokens)'
+                    : 'Hunt recent organic LinkedIn jobs & recruiter posts (<=7d)'
+                }
+                className="h-8 px-3 rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-60 text-[11px] font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {huntingLinkedIn ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Linkedin className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {huntingLinkedIn
+                    ? isPt
+                      ? 'Caçando LinkedIn (≤7d)...'
+                      : 'Hunting LinkedIn...'
+                    : isPt
+                      ? 'LinkedIn Orgânico (≤7d · E-mail/Form)'
+                      : 'Organic LinkedIn (≤7d)'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExploreAiFallback}
+                disabled={searchingAi || searching || huntingLinkedIn}
+                className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {searchingAi ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-emerald-500" />}
+                <span>{isPt ? 'Busca Web IA (~2.5k tok)' : 'Gemini Web Search'}</span>
+              </button>
+            </div>
           </div>
 
           <form onSubmit={handleHarvestLive} className="space-y-3">
@@ -682,8 +759,23 @@ export function ExploreJobs({
               </div>
             </div>
 
-            {/* Anti-Scam & Brazil Eligibility Filter Row */}
+            {/* Anti-Scam, Recency & Brazil Eligibility Filter Row */}
             <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-600 dark:text-zinc-300">
+              <label className="inline-flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{isPt ? 'Postagem:' : 'Posted:'}</span>
+                <select
+                  aria-label="Filtro de data da vaga"
+                  value={maxDaysOld}
+                  onChange={(e) => setMaxDaysOld(Number(e.target.value))}
+                  className="h-7 rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 text-[11px] text-zinc-800 dark:text-zinc-200"
+                >
+                  <option value={7}>{isPt ? 'Últimos 7 dias' : 'Last 7 days'}</option>
+                  <option value={14}>{isPt ? 'Últimos 14 dias' : 'Last 14 days'}</option>
+                  <option value={30}>{isPt ? 'Últimos 30 dias' : 'Last 30 days'}</option>
+                  <option value={0}>{isPt ? 'Qualquer data' : 'Any time'}</option>
+                </select>
+              </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -692,7 +784,7 @@ export function ExploreJobs({
                   className="accent-emerald-500"
                 />
                 <span>
-                  {isPt ? 'Ocultar vagas restritas a residentes US/EU (só elegíveis Brasil/LATAM/Global)' : 'Hide US/EU-only restricted jobs'}
+                  {isPt ? 'Ocultar vagas US/EU-Only' : 'Hide US/EU-only restricted jobs'}
                 </span>
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
@@ -703,9 +795,12 @@ export function ExploreJobs({
                   className="accent-emerald-500"
                 />
                 <span>
-                  {isPt ? 'Escudo Anti-Scam ativo (bloquear golpes e vagas suspeitas)' : 'Block high-risk scam postings'}
+                  {isPt ? 'Escudo Anti-Scam ativo' : 'Block high-risk scam postings'}
                 </span>
               </label>
+              <span className="ml-auto text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                {isPt ? 'APIs ATS: 0 tokens IA · 20 vagas/pág' : 'ATS APIs: 0 AI tokens · 20/page'}
+              </span>
             </div>
           </form>
 
@@ -1027,6 +1122,21 @@ export function ExploreJobs({
                                 {geoBadge.label}
                               </span>
                             )}
+                            {typeof lead.postedDaysAgo === 'number' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
+                                {lead.postedDaysAgo === 0
+                                  ? isPt ? 'Hoje' : 'Today'
+                                  : lead.postedDaysAgo === 1
+                                    ? isPt ? 'Ontem' : '1d ago'
+                                    : isPt ? `Há ${lead.postedDaysAgo}d` : `${lead.postedDaysAgo}d ago`}
+                              </span>
+                            )}
+                            {lead.recruiterEmail && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300 inline-flex items-center gap-1">
+                                <Mail className="w-3 h-3" />
+                                {lead.recruiterEmail}
+                              </span>
+                            )}
                           </div>
 
                           {lead.redFlags && lead.redFlags.length > 0 && (
@@ -1106,6 +1216,17 @@ export function ExploreJobs({
                             <span>{isSaved ? (isPt ? 'Salva' : 'Saved') : isPt ? 'Salvar' : 'Save'}</span>
                           </button>
 
+                          {lead.recruiterEmail && onRouteToEmailApply && (
+                            <button
+                              type="button"
+                              onClick={() => onRouteToEmailApply(lead)}
+                              className="h-8 px-2.5 rounded-md border border-sky-500/40 bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                              <span>{isPt ? 'Aplicar por E-mail' : 'Email Apply'}</span>
+                            </button>
+                          )}
+
                           {lead.url && (
                             <a
                               href={lead.url}
@@ -1122,6 +1243,30 @@ export function ExploreJobs({
                       </article>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Pagination / Load More (+20 jobs) */}
+              {results.hasMore && (
+                <div className="flex items-center justify-center pt-2">
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={() => void handleHarvestLive(undefined, page + 1, true)}
+                    data-testid="load-more-jobs-btn"
+                    className="h-9 px-5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-2 transition-colors"
+                  >
+                    {loadingMore ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isPt
+                        ? `Carregar mais vagas (exibindo ${results.jobs.length} de ${results.totalMatched || results.jobs.length})`
+                        : `Load more jobs (showing ${results.jobs.length} of ${results.totalMatched || results.jobs.length})`}
+                    </span>
+                  </button>
                 </div>
               )}
 

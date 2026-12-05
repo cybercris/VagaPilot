@@ -16,7 +16,15 @@ import {
   normalizeValidProfileUrl,
 } from './src/core/autofillEngine.ts';
 import { harvestLiveVerifiedJobs } from './src/core/liveJobHarvester.ts';
+import { huntOrganicLinkedInJobs } from './src/core/linkedinOrganicHunter.ts';
 import { evaluateJobTrust } from './src/core/scamDetector.ts';
+import {
+  getTokenUsageSnapshot,
+  recordGeminiUsage,
+  resolveActionFromRoute,
+  tokenContext,
+  updateTokenBudget,
+} from './src/core/tokenTracker.ts';
 import {
   getAutopilotStatus,
   startAutopilotBatch,
@@ -132,7 +140,12 @@ async function generateWithRetry(
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      return await ai.models.generateContent(mergedParams);
+      const resp = await ai.models.generateContent(mergedParams);
+      recordGeminiUsage({
+        model: String(mergedParams.model || MODEL_NAME),
+        usageMetadata: resp.usageMetadata,
+      });
+      return resp;
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
@@ -151,7 +164,7 @@ async function generateWithRetry(
         const fallbackThinking =
           fallbackModel === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
         try {
-          return await ai.models.generateContent({
+          const fallbackResp = await ai.models.generateContent({
             ...mergedParams,
             model: fallbackModel,
             config: {
@@ -159,6 +172,11 @@ async function generateWithRetry(
               thinkingConfig: { thinkingLevel: fallbackThinking },
             },
           });
+          recordGeminiUsage({
+            model: fallbackModel,
+            usageMetadata: fallbackResp.usageMetadata,
+          });
+          return fallbackResp;
         } catch {
           throw err;
         }
@@ -275,6 +293,12 @@ async function createServer() {
   app.use('/api/ai', (req, res, next) => {
     const ip = req.ip || req.socket.remoteAddress || 'local';
     const now = Date.now();
+    // Prune stale IP buckets occasionally to keep memory bounded
+    if (rateBuckets.size > 200) {
+      for (const [k, stamps] of rateBuckets.entries()) {
+        if (stamps.every((ts) => now - ts >= AI_RATE_WINDOW_MS)) rateBuckets.delete(k);
+      }
+    }
     const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < AI_RATE_WINDOW_MS);
     if (recent.length >= AI_RATE_MAX_PER_MIN) {
       metrics.rateLimitedCount += 1;
@@ -285,7 +309,23 @@ async function createServer() {
     }
     recent.push(now);
     rateBuckets.set(ip, recent);
-    next();
+    const ctx = resolveActionFromRoute(req.path, req.body as Record<string, unknown> | undefined);
+    tokenContext.run(ctx, () => next());
+  });
+
+  // Live Gemini AI Token Usage & Quota Budget endpoints
+  app.get('/api/tokens/usage', (_req, res) => {
+    res.json(getTokenUsageSnapshot());
+  });
+
+  app.post('/api/tokens/budget', (req, res) => {
+    const { dailyTokenLimit, monthlyTokenLimit, resetStats } = req.body ?? {};
+    const snapshot = updateTokenBudget({
+      dailyTokenLimit: typeof dailyTokenLimit === 'number' ? dailyTokenLimit : undefined,
+      monthlyTokenLimit: typeof monthlyTokenLimit === 'number' ? monthlyTokenLimit : undefined,
+      resetStats: Boolean(resetStats),
+    });
+    res.json(snapshot);
   });
 
   app.get('/api/health', (_req, res) => {
@@ -351,7 +391,7 @@ async function createServer() {
 <p><a href="/">← Voltar ao VagaPilot</a></p></body></html>`);
   });
 
-  // Live Multi-ATS Verified Job Harvester + Anti-Scam + Brazil/LATAM Eligibility
+  // Live Multi-ATS Verified Job Harvester + Anti-Scam + Brazil/LATAM Eligibility + Pagination
   app.post('/api/jobs/harvest', async (req, res) => {
     try {
       const body = sanitizeIfRequested(req.body);
@@ -362,6 +402,9 @@ async function createServer() {
         workMode,
         onlyBrazilEligible,
         blockHighRiskScams,
+        maxDaysOld,
+        page,
+        pageSize,
         limit,
       } = body ?? {};
       if (!resume) {
@@ -375,8 +418,45 @@ async function createServer() {
         workMode,
         onlyBrazilEligible,
         blockHighRiskScams,
+        maxDaysOld,
+        page,
+        pageSize,
         limit,
       });
+      res.json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Organic LinkedIn Recent Jobs & Hiring Posts Hunter (<= 7 days, Direct Email & ATS Link Auto-Routing)
+  app.post('/api/jobs/linkedin-organic', async (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { resume, query, market, maxDaysOld, includeRecruiterPosts } = body ?? {};
+      if (!resume) {
+        res.status(400).json({ error: 'An active resume is required to hunt organic LinkedIn jobs.' });
+        return;
+      }
+      let ai: GoogleGenAI | undefined;
+      try {
+        ai = getAiClient(req.header('x-gemini-api-key'));
+      } catch {
+        ai = undefined; // Public LinkedIn guest search still works with 0 AI tokens
+      }
+      const result = await tokenContext.run(
+        { actionKey: 'linkedin_organic', actionLabel: 'Caçador LinkedIn Orgânico (≤7 dias)' },
+        () =>
+          huntOrganicLinkedInJobs({
+            resume,
+            query,
+            market,
+            maxDaysOld: Number(maxDaysOld) || 7,
+            includeRecruiterPosts: includeRecruiterPosts !== false,
+            ai,
+            fastModel: FAST_MATCH_MODEL,
+          })
+      );
       res.json(result);
     } catch (err) {
       handleError(res, err);

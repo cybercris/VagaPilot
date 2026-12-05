@@ -1,0 +1,397 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Coins, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import type { TokenUsageSnapshot } from '../core/tokenTracker';
+import { fetchTokenUsage, updateTokenBudgetApi } from '../core/geminiService';
+
+interface TokenUsageWidgetProps {
+  locale: 'pt-BR' | 'en';
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
+export const TokenUsageWidget: React.FC<TokenUsageWidgetProps> = ({ locale }) => {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<TokenUsageSnapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<'usage' | 'estimates' | 'recent'>('usage');
+  const [editingBudget, setEditingBudget] = useState(false);
+  const [dailyInput, setDailyInput] = useState('1000000');
+  const [monthlyInput, setMonthlyInput] = useState('15000000');
+  const ref = useRef<HTMLDivElement>(null);
+
+  const loadUsage = async () => {
+    setLoading(true);
+    try {
+      const snap = await fetchTokenUsage();
+      setData(snap);
+      setDailyInput(String(snap.budget.dailyTokenLimit));
+      setMonthlyInput(String(snap.budget.monthlyTokenLimit));
+    } catch {
+      // Non-fatal if server offline
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadUsage();
+    const onUpdated = () => {
+      void loadUsage();
+    };
+    window.addEventListener('vagapilot:tokens-updated', onUpdated);
+    return () => window.removeEventListener('vagapilot:tokens-updated', onUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void loadUsage();
+    const onClickOutside = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, [open]);
+
+  const handleSaveBudget = async () => {
+    const daily = Number(dailyInput.replace(/[^\d]/g, ''));
+    const monthly = Number(monthlyInput.replace(/[^\d]/g, ''));
+    if (daily < 10_000 || monthly < 50_000) return;
+    try {
+      const snap = await updateTokenBudgetApi({
+        dailyTokenLimit: daily,
+        monthlyTokenLimit: monthly,
+      });
+      setData(snap);
+      setEditingBudget(false);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleReset = async () => {
+    try {
+      const snap = await updateTokenBudgetApi({ resetStats: true });
+      setData(snap);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const pct = data?.budget.percentUsedToday ?? 0;
+  const barTone =
+    pct >= 85 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-500' : 'bg-emerald-500';
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        data-testid="token-usage-btn"
+        title={
+          locale === 'pt-BR'
+            ? 'Consumo de Tokens Gemini e Cota Disponível'
+            : 'Gemini Token Usage & Available Quota'
+        }
+        className="h-8 px-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 shrink-0 transition-colors"
+      >
+        <Coins className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+        <span className="font-mono text-[11px] tabular-nums">
+          {data ? `${fmtTokens(data.today.totalTokens)}` : '0'}
+        </span>
+        <span className="hidden md:inline text-[10px] text-zinc-500 dark:text-zinc-400">
+          / {data ? fmtTokens(data.budget.dailyTokenLimit) : '1M'}
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute right-0 mt-2 w-[380px] max-w-[calc(100vw-1.5rem)] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl p-4 space-y-3 z-50">
+          {/* Header */}
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200 dark:border-zinc-800">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-500" />
+              <div>
+                <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                  {locale === 'pt-BR' ? 'Monitor de Tokens Gemini' : 'Gemini Token Monitor'}
+                </h3>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  {locale === 'pt-BR'
+                    ? 'Gasto real por ação e saldo da sua cota'
+                    : 'Actual usage per action and remaining quota'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void loadUsage()}
+                className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+                title={locale === 'pt-BR' ? 'Atualizar' : 'Refresh'}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingBudget((v) => !v)}
+                className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+                title={locale === 'pt-BR' ? 'Configurar cota' : 'Configure quota'}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Summary KPIs */}
+          {data && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    {locale === 'pt-BR' ? 'Gasto Hoje' : 'Spent Today'}
+                  </div>
+                  <div className="text-base font-bold font-mono text-zinc-900 dark:text-zinc-100 mt-0.5">
+                    {fmtTokens(data.today.totalTokens)}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 mt-0.5">
+                    {data.today.calls} {locale === 'pt-BR' ? 'chamadas' : 'calls'} · ~US$
+                    {data.today.estimatedCostUsd.toFixed(4)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/8 p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                    {locale === 'pt-BR' ? 'Disponível Hoje' : 'Remaining Today'}
+                  </div>
+                  <div className="text-base font-bold font-mono text-emerald-700 dark:text-emerald-300 mt-0.5">
+                    {fmtTokens(data.budget.remainingToday)}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {locale === 'pt-BR' ? 'Mês restante:' : 'Month left:'}{' '}
+                    <span className="font-mono">{fmtTokens(data.budget.remainingMonth)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Progress bar */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-zinc-500">
+                  <span>
+                    {locale === 'pt-BR' ? 'Uso da cota diária' : 'Daily quota used'} ({pct}%)
+                  </span>
+                  <span className="font-mono">
+                    {fmtTokens(data.today.totalTokens)} / {fmtTokens(data.budget.dailyTokenLimit)}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${barTone}`}
+                    style={{ width: `${Math.max(2, pct)}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Optional Budget Editor */}
+              {editingBudget && (
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 p-2.5 space-y-2">
+                  <div className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                    {locale === 'pt-BR' ? 'Ajustar Cota Pessoal de Tokens' : 'Adjust Token Quota'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-zinc-500 block">
+                        {locale === 'pt-BR' ? 'Limite Diário' : 'Daily Limit'}
+                      </label>
+                      <input
+                        type="number"
+                        value={dailyInput}
+                        onChange={(e) => setDailyInput(e.target.value)}
+                        className="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-zinc-500 block">
+                        {locale === 'pt-BR' ? 'Limite Mensal' : 'Monthly Limit'}
+                      </label>
+                      <input
+                        type="number"
+                        value={monthlyInput}
+                        onChange={(e) => setMonthlyInput(e.target.value)}
+                        className="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleReset()}
+                      className="text-[11px] text-rose-500 hover:underline flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {locale === 'pt-BR' ? 'Zerar histórico' : 'Reset stats'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveBudget()}
+                      className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-semibold"
+                    >
+                      {locale === 'pt-BR' ? 'Salvar Cota' : 'Save Quota'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-tabs */}
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 dark:bg-zinc-950 p-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTab('usage')}
+                  className={`py-1 rounded-md font-medium ${
+                    tab === 'usage'
+                      ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                      : 'text-zinc-500'
+                  }`}
+                >
+                  {locale === 'pt-BR' ? 'Por Ação' : 'By Action'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('estimates')}
+                  className={`py-1 rounded-md font-medium ${
+                    tab === 'estimates'
+                      ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                      : 'text-zinc-500'
+                  }`}
+                >
+                  {locale === 'pt-BR' ? 'Estimativa' : 'Estimates'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('recent')}
+                  className={`py-1 rounded-md font-medium ${
+                    tab === 'recent'
+                      ? 'bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
+                      : 'text-zinc-500'
+                  }`}
+                >
+                  {locale === 'pt-BR' ? 'Recentes' : 'Recent'}
+                </button>
+              </div>
+
+              {/* Tab Content */}
+              <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
+                {tab === 'usage' &&
+                  (data.byAction.length === 0 ? (
+                    <p className="text-[11px] text-zinc-500 py-3 text-center">
+                      {locale === 'pt-BR'
+                        ? 'Nenhuma chamada IA registrada ainda nesta sessão. Veja a aba "Estimativa" para saber quanto cada ação consome.'
+                        : 'No AI calls recorded yet. Check the "Estimates" tab to see expected token costs.'}
+                    </p>
+                  ) : (
+                    data.byAction.map((a) => (
+                      <div
+                        key={a.actionKey}
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                            {a.actionLabel}
+                          </div>
+                          <div className="text-[10px] text-zinc-500">
+                            {a.calls}x · {locale === 'pt-BR' ? 'média' : 'avg'}{' '}
+                            <span className="font-mono">{fmtTokens(a.avgTokensPerCall)}</span> ·{' '}
+                            {locale === 'pt-BR' ? 'última' : 'last'}{' '}
+                            <span className="font-mono">{fmtTokens(a.lastTokens)}</span>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                            {fmtTokens(a.totalTokens)}
+                          </div>
+                          <div className="text-[10px] text-zinc-500 font-mono">
+                            ~US${a.estimatedCostUsd.toFixed(4)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ))}
+
+                {tab === 'estimates' &&
+                  data.estimates.map((e) => (
+                    <div
+                      key={e.actionKey}
+                      className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-2 space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                          {e.actionLabel}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded ${
+                            e.typicalTokens.startsWith('0')
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {e.typicalTokens}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-zinc-500 leading-snug">
+                        <span className="font-mono text-zinc-400">{e.model}</span> — {e.note}
+                      </div>
+                    </div>
+                  ))}
+
+                {tab === 'recent' &&
+                  (data.recentEvents.length === 0 ? (
+                    <p className="text-[11px] text-zinc-500 py-3 text-center">
+                      {locale === 'pt-BR' ? 'Sem chamadas recentes.' : 'No recent calls.'}
+                    </p>
+                  ) : (
+                    data.recentEvents.slice(0, 15).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                            {ev.actionLabel}
+                          </div>
+                          <div className="text-[10px] text-zinc-500 font-mono">
+                            in:{fmtTokens(ev.promptTokens)} · think:{fmtTokens(ev.thoughtsTokens)} · out:
+                            {fmtTokens(ev.outputTokens)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[11px] font-mono font-bold text-zinc-800 dark:text-zinc-100">
+                            {fmtTokens(ev.totalTokens)}
+                          </div>
+                          <div className="text-[9px] text-zinc-500">
+                            {ev.timestamp.slice(11, 19)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ))}
+              </div>
+
+              <p className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug border-t border-zinc-200 dark:border-zinc-800 pt-2">
+                {data.budget.quotaNote}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

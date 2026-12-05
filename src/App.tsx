@@ -1094,6 +1094,14 @@ export default function App() {
               geminiOptions={geminiOptions}
               onOpenJobInCopilot={handleOpenExploredJobInCopilot}
               onSaveLeadToTracker={handleSaveExploredLead}
+              onRouteToEmailApply={(lead) => {
+                setSharedLinkedInUrl(lead.url || '');
+                setSharedLinkedInText(
+                  `${lead.title} @ ${lead.company} (${lead.location})\nRecruiter Email: ${lead.recruiterEmail || ''}\n\n${lead.fullDescription || lead.summary}`
+                );
+                setActiveTab('email-apply');
+                showToast(`Vaga roteada para E-mail Direto (${lead.recruiterEmail || lead.company}).`);
+              }}
             />
           )}
 
