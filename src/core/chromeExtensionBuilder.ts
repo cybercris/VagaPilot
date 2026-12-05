@@ -59,9 +59,9 @@ export function buildNativeChromeExtensionFiles(
   const manifest = {
     manifest_version: 3,
     name: 'VagaPilot Copilot Side Panel',
-    version: '2.5.0',
+    version: '2.6.0',
     description:
-      'OwlApply-grade Chrome Side Panel for VagaPilot: PT-BR/EN auto-locale, 4-tier exhaustive match scoring, 1-click Save/Cover/Rewrite CV, and multi-ATS Education/Experience repeater autofill.',
+      'Lightweight, zero-freeze Chrome Side Panel for VagaPilot: disabled on localhost/non-job tabs, PT-BR/EN auto-locale, 4-tier match scoring, and universal React-Select + repeater autofill.',
     permissions: ['sidePanel', 'activeTab', 'tabs', 'scripting', 'storage'],
     host_permissions: ['<all_urls>'],
     action: {
@@ -93,6 +93,20 @@ export function buildNativeChromeExtensionFiles(
   const bridgeJs = `// Real-time bridge between the open VagaPilot Web App and the Chrome Extension storage.
 // Runs ONLY on VagaPilot web app origins (localhost:3000 / configured appOrigin).
 (function () {
+  let lastSyncedSig = '';
+
+  function pushToExtensionStorage(payload) {
+    if (!payload || Object.keys(payload).length === 0) return;
+    try {
+      const sig = JSON.stringify(payload);
+      if (sig === lastSyncedSig) return;
+      lastSyncedSig = sig;
+      chrome.storage.local.set(payload).catch(() => {});
+    } catch {
+      // Ignore serialization errors
+    }
+  }
+
   function syncLocalStorageToExtension() {
     try {
       const rawResumes = localStorage.getItem('vagapilot_v1_resumes');
@@ -114,9 +128,7 @@ export function buildNativeChromeExtensionFiles(
       if (rawLocale === 'pt-BR' || rawLocale === 'en') {
         payload.vp_locale = rawLocale;
       }
-      if (Object.keys(payload).length > 0) {
-        chrome.storage.local.set(payload).catch(() => {});
-      }
+      pushToExtensionStorage(payload);
     } catch {
       // Ignore parse errors
     }
@@ -139,9 +151,7 @@ export function buildNativeChromeExtensionFiles(
       if (event.data.locale === 'pt-BR' || event.data.locale === 'en') {
         payload.vp_locale = event.data.locale;
       }
-      if (Object.keys(payload).length > 0) {
-        chrome.storage.local.set(payload).catch(() => {});
-      }
+      pushToExtensionStorage(payload);
     }
   });
 
@@ -250,31 +260,48 @@ function isJobApplicationUrl(rawUrl) {
   return false;
 }
 
-// Keep action.onClicked in control so we can synchronously open window-level Side Panel
-// on job/career tabs while strictly refusing to open on WhatsApp, Gmail, YouTube, etc.
+// Always enforce Side Panel disabled globally on every MV3 service worker boot
+// so it NEVER opens on localhost:3000, WhatsApp, Gmail, or non-job tabs.
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: false })
-  .catch((err) => console.error('VagaPilot setPanelBehavior error:', err));
+  .catch(() => {});
+chrome.sidePanel
+  .setOptions({ enabled: false })
+  .catch(() => {});
 
-function syncTabSidePanel(tabId, url, title) {
+// Per-tab memoization prevents Chrome IPC storms / freezes on noisy SPA tabs.
+const tabStateCache = new Map();
+
+function syncTabSidePanel(tabId, url, title, isActiveTab) {
   if (!tabId) return;
-  const isJob = isJobApplicationUrl(url);
-  if (isJob) {
-    chrome.sidePanel
-      .setOptions({ tabId, path: 'sidepanel.html', enabled: true })
-      .catch(() => {});
-    chrome.action.setBadgeText({ tabId, text: 'JOB' }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ tabId, color: '#10b981' }).catch(() => {});
-  } else {
-    chrome.sidePanel
-      .setOptions({ tabId, enabled: false })
-      .catch(() => {});
-    chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+  const cleanUrl = String(url || '');
+  const isJob = isJobApplicationUrl(cleanUrl);
+  const prev = tabStateCache.get(tabId);
+  const stateChanged = !prev || prev.isJob !== isJob;
+  const urlChanged = !prev || prev.url !== cleanUrl;
+
+  if (!stateChanged && !urlChanged) return;
+  tabStateCache.set(tabId, { url: cleanUrl, isJob });
+
+  if (stateChanged) {
+    if (isJob) {
+      chrome.sidePanel
+        .setOptions({ tabId, path: 'sidepanel.html', enabled: true })
+        .catch(() => {});
+      chrome.action.setBadgeText({ tabId, text: 'JOB' }).catch(() => {});
+      chrome.action.setBadgeBackgroundColor({ tabId, color: '#10b981' }).catch(() => {});
+    } else {
+      chrome.sidePanel
+        .setOptions({ tabId, enabled: false })
+        .catch(() => {});
+      chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+    }
   }
 
-  if (url) {
+  // Only notify Side Panel for the ACTIVE tab when its URL actually changed (zero background tab spam!)
+  if (isActiveTab && urlChanged && cleanUrl) {
     chrome.runtime
-      .sendMessage({ type: 'VP_TAB_CHANGED', tabId, url, title: title || '', isJob })
+      .sendMessage({ type: 'VP_TAB_CHANGED', tabId, url: cleanUrl, title: title || '', isJob })
       .catch(() => {});
   }
 }
@@ -284,15 +311,14 @@ function syncAllOpenTabs() {
     .query({})
     .then((tabs) => {
       for (const t of tabs) {
-        if (t.id) syncTabSidePanel(t.id, t.url || '', t.title || '');
+        if (t.id) syncTabSidePanel(t.id, t.url || '', t.title || '', Boolean(t.active));
       }
     })
     .catch(() => {});
 }
 
 function initExtensionSidePanel() {
-  // OwlApply-style strict isolation: disable Side Panel globally by default so it NEVER flashes or opens
-  // on localhost:3000, WhatsApp, Gmail, or non-job tabs; enable strictly per-tabId on real job pages.
+  tabStateCache.clear();
   chrome.sidePanel
     .setOptions({ enabled: false })
     .catch(() => {})
@@ -302,7 +328,7 @@ function initExtensionSidePanel() {
 chrome.runtime.onInstalled.addListener(initExtensionSidePanel);
 chrome.runtime.onStartup.addListener(initExtensionSidePanel);
 
-// CRITICAL MV3 RULE: NEVER use \`await\` before chrome.sidePanel.open(), or Chrome drops the user gesture!
+// CRITICAL MV3 RULE: NEVER use await before chrome.sidePanel.open(), or Chrome drops the user gesture!
 // Queue tab-scoped setOptions() synchronously, then open strictly for { tabId } so switching to localhost
 // or WhatsApp automatically hides the Side Panel while preserving independent job tab state.
 chrome.action.onClicked.addListener((tab) => {
@@ -321,22 +347,23 @@ chrome.action.onClicked.addListener((tab) => {
   });
 });
 
-chrome.tabs.onCreated.addListener((tab) => {
-  if (tab.id) syncTabSidePanel(tab.id, tab.pendingUrl || tab.url || '', tab.title || '');
+chrome.tabs.onRemoved.addListener((tabId) => {
+  tabStateCache.delete(tabId);
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  const url = changeInfo.url || tab?.url;
-  if (changeInfo.url || changeInfo.status === 'complete') {
-    syncTabSidePanel(tabId, url || '', tab?.title || '');
-  }
+  // Ignore noisy title/favicon/audible updates — only react on URL change or active tab finish
+  if (!changeInfo.url && !(changeInfo.status === 'complete' && tab?.active)) return;
+  const url = changeInfo.url || tab?.url || '';
+  if (!url) return;
+  syncTabSidePanel(tabId, url, tab?.title || '', Boolean(tab?.active));
 });
 
 chrome.tabs.onActivated.addListener(({ tabId }) => {
   chrome.tabs
     .get(tabId)
     .then((tab) => {
-      if (tab && tab.id) syncTabSidePanel(tab.id, tab.url || '', tab.title || '');
+      if (tab && tab.id) syncTabSidePanel(tab.id, tab.url || '', tab.title || '', true);
     })
     .catch(() => {});
 });

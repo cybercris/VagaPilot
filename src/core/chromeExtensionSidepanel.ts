@@ -13,7 +13,8 @@
 export function buildSidepanelJs(safeOrigin: string): string {
   return `const DEFAULT_API_ORIGIN = ${JSON.stringify(safeOrigin)};
 const SCAN_CACHE_KEY = 'vp_scan_cache_v4';
-const SCAN_CACHE_MAX = 150;
+const SCAN_CACHE_MAX = 30;
+const SESSION_CACHE_MAX = 12;
 
 function detectDefaultLocale() {
   try {
@@ -167,8 +168,18 @@ const NON_JOB_HOSTS = [
   'youtube.com', 'www.youtube.com', 'netflix.com', 'spotify.com', 'open.spotify.com',
   'discord.com', 'slack.com', 'app.slack.com', 'twitter.com', 'x.com',
   'instagram.com', 'facebook.com', 'reddit.com', 'github.com',
-  'chatgpt.com', 'claude.ai', 'aistudio.google.com', 'localhost'
+  'chatgpt.com', 'claude.ai', 'aistudio.google.com', 'localhost', '127.0.0.1', '0.0.0.0'
 ];
+
+function isBlockedNonJobUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\\/\\//i.test(rawUrl)) return true;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return NON_JOB_HOSTS.some((h) => host === h || host.endsWith('.' + h)) || host.endsWith('.run.app');
+  } catch {
+    return true;
+  }
+}
 
 const JOB_ATS_HOST_PATTERNS = [
   /(^|\\.)ashbyhq\\.com$/i,
@@ -375,6 +386,7 @@ function stopLoading() {
 function saveCurrentSessionSnapshot() {
   if (!state.currentNormalizedUrl) return;
   state.sessions[state.currentNormalizedUrl] = {
+    savedAt: Date.now(),
     currentTabTitle: state.currentTabTitle,
     pageUrl: state.currentRawUrl || '',
     isCurrentUrlJob: state.isCurrentUrlJob,
@@ -395,6 +407,13 @@ function saveCurrentSessionSnapshot() {
     error: state.error,
     statusMsg: state.statusMsg,
   };
+  const keys = Object.keys(state.sessions);
+  if (keys.length > SESSION_CACHE_MAX) {
+    keys
+      .sort((a, b) => (state.sessions[a]?.savedAt || 0) - (state.sessions[b]?.savedAt || 0))
+      .slice(0, keys.length - SESSION_CACHE_MAX)
+      .forEach((k) => delete state.sessions[k]);
+  }
 }
 
 function normalizeSkillText(input) {
@@ -821,9 +840,23 @@ function runHeuristics(fields, resume, settings, job) {
       resolved.push({ fieldId: f.id, label: f.label || 'Resume / CV', value: pdfName, source: 'file', fieldType: 'file', reasoning: 'Attached active resume PDF' });
       continue;
     }
+    if (f.type === 'checkbox') {
+      if (f.required || /privacy|privacidade|lgpd|gdpr|terms|termos|consent|consentimento|agree|concordo|acknowledge|policy|pol[ií]tica|transcri/.test(haystack)) {
+        resolved.push({ fieldId: f.id, label: f.label || 'Consent', value: 'true', source: 'heuristic', fieldType: 'checkbox', reasoning: 'Required privacy / application consent checkbox' });
+      }
+      continue;
+    }
     if (f.type === 'textarea') {
       if (/(csummary|\\b(summary|bio|about\\s+you|resumo\\s+profissional)\\b)/.test(haystack) && !/why|cover|por\\s*que|motiva/.test(haystack) && resume.summary) {
         resolved.push({ fieldId: f.id, label: f.label || 'Summary', value: resume.summary, source: 'heuristic', fieldType: 'textarea', reasoning: 'Matched Resume Summary' });
+        continue;
+      }
+      if (/special\\s+needs|accommodat|defici[êe]ncia|\\bpcd\\b/.test(haystack)) {
+        resolved.push({ fieldId: f.id, label: f.label || 'Accommodations', value: isPt ? 'Não, obrigado.' : 'No, thank you.', source: 'heuristic', fieldType: 'textarea', reasoning: 'Standard recruitment accommodation question' });
+        continue;
+      }
+      if (/family\\s+members|relatives|parentes|familiar/.test(haystack) && /working|trabalh|public\\s+officer|agente\\s+p[úu]blico|governo/.test(haystack)) {
+        resolved.push({ fieldId: f.id, label: f.label || 'Conflict Check', value: isPt ? 'Não.' : 'No.', source: 'heuristic', fieldType: 'textarea', reasoning: 'Standard compliance / conflict-of-interest disclosure' });
         continue;
       }
       unresolved.push(f);
@@ -877,17 +910,27 @@ function runHeuristics(fields, resume, settings, job) {
       reasoning = 'Computed ' + yrs + ' years strictly from CV experience dates';
     } else if (/location|city|cidade|endere|address/.test(haystack) && !/relocat/.test(haystack)) {
       val = resume.basics?.location || '';
+    } else if (/based\\s+in\\s+brazil|reside\\s+in\\s+brazil|located\\s+in\\s+brazil|mora\\s+no\\s+brasil|reside\\s+no\\s+brasil/.test(haystack)) {
+      const inBr = /brazil|brasil|recife|s[ãa]o\\s+paulo|rio\\s+de\\s+janeiro|belo\\s+horizonte|curitiba|porto\\s+alegre|fortaleza|salvador|florian[óo]polis|\\b(pe|sp|rj|mg|rs|pr|sc|ba|ce|df)\\b/i.test(resume.basics?.location || '');
+      const ans = inBr ? (isPt ? 'Sim' : 'Yes') : (isPt ? 'Não' : 'No');
+      val = f.type === 'select' ? (matchSelectOption(f.options, [ans, 'Yes', 'Sim']) || ans) : ans;
+      reasoning = 'Verified Brazil residence from Resume Location';
+    } else if (/data\\s+privacy|privacy\\s+policy|lgpd|gdpr|transcrib|artificial\\s+intelligence\\s+tools|intelig[êe]ncia\\s+artificial|pol[ií]tica\\s+de\\s+privacidade/.test(haystack)) {
+      val = f.type === 'select'
+        ? (matchSelectOption(f.options, ['Yes', 'I agree', 'Acknowledge', 'Accept', 'Sim', 'Concordo']) || 'Yes')
+        : 'Yes';
+      reasoning = 'Standard data privacy / interview consent acknowledgement';
     } else if (/english|ingl[êe]s/.test(haystack)) {
       const eng = (resume.languages || []).find((l) => /english|ingl[êe]s/i.test(l.name || ''));
       const prof = (eng?.proficiency || 'Fluent / C1').toLowerCase();
       const cands = /native|nativo|c2/.test(prof)
         ? ['C2', 'Fluent', 'Fluente', 'Native', 'C1', 'Advanced']
         : /fluent|fluente|c1/.test(prof)
-        ? ['C1', 'Fluent', 'Fluente', 'C2', 'Advanced', 'Avançado']
+        ? ['Fluent', 'C1', 'Fluente', 'C2', 'Advanced', 'Avançado']
         : /advanced|avan[çc]ado|b2/.test(prof)
-        ? ['C1', 'B2', 'Advanced', 'Avançado']
-        : ['B1', 'B2', 'Intermediate', 'Intermediário'];
-      val = f.type === 'select' ? matchSelectOption(f.options, cands) : (eng?.proficiency || 'C1');
+        ? ['Advanced', 'C1', 'B2', 'Avançado']
+        : ['Intermediate', 'B1', 'B2', 'Intermediário'];
+      val = f.type === 'select' ? (matchSelectOption(f.options, cands) || cands[0]) : (eng?.proficiency || 'Fluent');
       reasoning = 'Matched English proficiency from Resume Languages';
     } else if (/clt|pj|contrata|engagement|contract/.test(haystack)) {
       const pref = settings.contractType || 'Both';
@@ -935,7 +978,22 @@ function runHeuristics(fields, resume, settings, job) {
 }
 
 async function persistScanCacheEntry(cacheKey, entry) {
-  state.scanCache[cacheKey] = entry;
+  // Keep chrome.storage.local lightweight (<150KB total): strip huge JD descriptions from cached entries
+  const compactEntry = {
+    ...entry,
+    job: entry?.job
+      ? {
+          title: entry.job.title,
+          company: entry.job.company,
+          location: entry.job.location,
+          salary: entry.job.salary,
+          url: entry.job.url,
+          language: entry.job.language,
+          description: String(entry.job.description || '').slice(0, 400),
+        }
+      : null,
+  };
+  state.scanCache[cacheKey] = compactEntry;
   const keys = Object.keys(state.scanCache);
   if (keys.length > SCAN_CACHE_MAX) {
     keys
@@ -943,7 +1001,7 @@ async function persistScanCacheEntry(cacheKey, entry) {
       .slice(0, keys.length - SCAN_CACHE_MAX)
       .forEach((oldKey) => delete state.scanCache[oldKey]);
   }
-  await chrome.storage.local.set({ [SCAN_CACHE_KEY]: state.scanCache });
+  await chrome.storage.local.set({ [SCAN_CACHE_KEY]: state.scanCache }).catch(() => {});
   renderSavedScansList();
 }
 
@@ -1244,11 +1302,31 @@ function extractLivePageDom() {
     const tag = node.tagName.toLowerCase();
     const rawType = tag === 'input' ? (node.getAttribute('type') || 'text').toLowerCase() : tag;
     const role = (node.getAttribute('role') || '').toLowerCase();
+    const clsStr = (node.className || '').toString();
+    const idStr = (node.id || '').toLowerCase();
     const isFile = rawType === 'file';
     const isRadio = rawType === 'radio';
+    const isCheckbox = rawType === 'checkbox';
     const isCombobox = role === 'combobox' && tag !== 'select';
 
-    if (['hidden', 'submit', 'button', 'checkbox', 'search'].includes(rawType)) return;
+    // Skip dummy hidden Greenhouse Remix requiredInput clones, intl-tel-input search inputs & reCAPTCHA hidden textareas
+    if (
+      clsStr.includes('requiredInput') ||
+      clsStr.includes('iti__search-input') ||
+      idStr.includes('g-recaptcha-response') ||
+      (node.getAttribute('name') || '').toLowerCase() === 'g-recaptcha-response'
+    ) {
+      return;
+    }
+
+    if (['hidden', 'submit', 'button', 'search'].includes(rawType)) return;
+    if (isCheckbox) {
+      const isReqCb = node.hasAttribute('required') || node.getAttribute('aria-required') === 'true';
+      const cbText = ((node.closest('label')?.textContent || node.closest('.field, .checkbox, [class*="checkbox"], [class*="consent"]')?.textContent || '')).toLowerCase();
+      if (!isReqCb && !/privacy|privacidade|lgpd|gdpr|terms|termos|consent|agree|concordo|acknowledge/.test(cbText)) {
+        return;
+      }
+    }
 
     if (isRadio) {
       const rName = node.getAttribute('name') || '';
@@ -1480,40 +1558,135 @@ async function injectFieldsAndRepeaters(items, pdfBytes, cvProfile) {
       continue;
     }
 
+    if (type === 'checkbox') {
+      const shouldCheck = String(m.value).toLowerCase() !== 'false' && String(m.value).toLowerCase() !== 'no';
+      if (Boolean(node.checked) !== shouldCheck) {
+        node.click();
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      highlightGreen(node.closest('label') || node);
+      filledCount += 1;
+      continue;
+    }
+
     if (tag === 'select') {
       if (fillSelectNode(node, m.value)) filledCount += 1;
       continue;
     }
 
     if (role === 'combobox') {
-      const controlWrap = node.closest('.select__control, [class*="select__control"], [class*="combobox"]') || node;
-      controlWrap.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      node.focus();
+      const controlWrap = node.closest('.select__control, [class*="select__control"], [class*="combobox"]') || node.parentElement || node;
       const rawComboVal = String(m.value || '').trim();
       const ynMatch = rawComboVal.match(/^(yes|no|sim|n[ãa]o)\\b/i);
-      const comboTypeVal = ynMatch && rawComboVal.length > 16 ? ynMatch[1] : rawComboVal;
-      if (tag === 'input') {
-        setNativeValue(node, comboTypeVal, true);
-      } else {
-        node.click();
-      }
-      await sleep(240);
-      const target = comboTypeVal.toLowerCase();
-      const listboxOpts = queryAllDeep('[role="option"], [id*="react-select"][id*="-option-"], [class*="select__option"], [class*="option"]');
-      const hit =
-        listboxOpts.find((o) => (o.textContent || '').trim().toLowerCase() === target) ||
-        listboxOpts.find((o) => {
+      const cleanVal = ynMatch && rawComboVal.length > 16 ? ynMatch[1] : rawComboVal;
+      const targetLower = cleanVal.toLowerCase();
+
+      const buildSemanticCandidates = (valLow) => {
+        const list = [valLow];
+        if (/^(yes|sim|true|agree|i agree|acknowledge|accept|concordo|aceito)\\b/.test(valLow)) {
+          list.push('yes', 'sim', 'i agree', 'agree', 'acknowledge', 'accept', 'confirm', 'concordo', 'aceito', 'ciente');
+        } else if (/^(no|n[ãa]o|false|none|decline|disagree)\\b/.test(valLow)) {
+          list.push('no', 'não', 'nao', 'none', 'decline', 'disagree');
+        } else if (/fluent|fluente|c2|c1|advanced|avan[çc]ado|proficient|native/.test(valLow)) {
+          list.push('fluent', 'c2', 'c1', 'advanced', 'proficient', 'fluente', 'avançado', 'avancado', 'bilingual', 'native', 'professional');
+        } else if (/brazil|brasil/.test(valLow)) {
+          list.push('brazil', 'brasil');
+        }
+        return Array.from(new Set(list));
+      };
+
+      const findBestListboxOption = () => {
+        const isVisibleOption = (o) => {
+          if (!o || (o.closest && o.closest('.iti__country-list, .iti__dropdown-content'))) return false;
+          const r = o.getBoundingClientRect ? o.getBoundingClientRect() : { width: 1, height: 1 };
+          if (r.width === 0 || r.height === 0) return false;
           const txt = (o.textContent || '').trim().toLowerCase();
-          return txt && (txt.includes(target) || (target.length > 2 && target.includes(txt)));
-        });
-      if (hit) {
-        hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        hit.click();
-      } else {
-        node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+          return Boolean(txt && !/^(no options|loading|carregando|nenhuma op)/.test(txt));
+        };
+
+        let opts = [];
+        // Priority 1: Exact ARIA listbox owned by THIS combobox (React-Select sets aria-controls when open!)
+        const controlsId = node.getAttribute('aria-controls') || node.getAttribute('aria-owns');
+        if (controlsId) {
+          const lb = (node.ownerDocument || document).getElementById(controlsId);
+          if (lb) {
+            opts = Array.from(lb.querySelectorAll('[role="option"], [class*="select__option"], li, div[id*="-option-"]')).filter(isVisibleOption);
+          }
+        }
+        // Priority 2: Local select container menu
+        if (opts.length === 0) {
+          const menuRoot =
+            node.closest('.select, [class*="select__container"], [class*="select-shell"], [class*="field"], [class*="question"]') || document;
+          opts = Array.from(
+            menuRoot.querySelectorAll('.select__option, [class*="select__option"], [id*="react-select"][id*="-option-"], [role="option"]')
+          ).filter(isVisibleOption);
+        }
+        // Priority 3: Global visible React-Select / listbox options (excluding hidden intl-tel-input country list)
+        if (opts.length === 0) {
+          opts = queryAllDeep('.select__option, [class*="select__option"], [id*="react-select"][id*="-option-"], [role="option"]').filter(isVisibleOption);
+        }
+        if (opts.length === 0) return null;
+
+        const cands = buildSemanticCandidates(targetLower);
+        for (const c of cands) {
+          const exact = opts.find((o) => (o.textContent || '').trim().toLowerCase() === c);
+          if (exact) return exact;
+        }
+        for (const c of cands) {
+          const sub = opts.find((o) => {
+            const txt = (o.textContent || '').trim().toLowerCase();
+            return txt.startsWith(c) || txt.includes(c) || (c.length > 3 && c.includes(txt));
+          });
+          if (sub) return sub;
+        }
+        if (/^(yes|sim|agree|i agree|acknowledge|accept)/.test(targetLower) && opts.length <= 2) {
+          const positive = opts.find((o) => !/\\b(no|n[ãa]o|disagree|decline|do not|don't)\\b/i.test(o.textContent || ''));
+          if (positive) return positive;
+        }
+        return null;
+      };
+
+      // Step 1: Open React-Select / Radix / Greenhouse combobox via PointerEvent + MouseEvent(button:0) on .select__control
+      const evInit = { bubbles: true, cancelable: true, button: 0 };
+      if (typeof PointerEvent === 'function') {
+        controlWrap.dispatchEvent(new PointerEvent('pointerdown', evInit));
       }
-      highlightGreen(controlWrap);
-      filledCount += 1;
+      controlWrap.dispatchEvent(new MouseEvent('mousedown', evInit));
+      node.focus();
+      controlWrap.dispatchEvent(new MouseEvent('mouseup', evInit));
+      await sleep(220);
+
+      let hit = findBestListboxOption();
+      if (!hit) {
+        node.focus();
+        node.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true }));
+        await sleep(220);
+        hit = findBestListboxOption();
+      }
+
+      // Step 2: If async/searchable list still didn't show target, type value to filter
+      if (!hit && tag === 'input') {
+        setNativeValue(node, cleanVal, true);
+        await sleep(280);
+        hit = findBestListboxOption();
+      }
+
+      if (hit) {
+        if (typeof PointerEvent === 'function') {
+          hit.dispatchEvent(new PointerEvent('pointerdown', evInit));
+        }
+        hit.dispatchEvent(new MouseEvent('mousedown', evInit));
+        hit.dispatchEvent(new MouseEvent('mouseup', evInit));
+        hit.click();
+        await sleep(150);
+        highlightGreen(controlWrap);
+        filledCount += 1;
+      } else if (tag === 'input' && cleanVal) {
+        node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+        await sleep(100);
+        highlightGreen(controlWrap);
+        filledCount += 1;
+      }
       continue;
     }
 
@@ -2809,13 +2982,24 @@ function scheduleTabContextChange(allowAutoScan = true) {
   state.tabDebounceTimer = setTimeout(() => {
     state.tabDebounceTimer = null;
     handleTabContextChange(allowAutoScan);
-  }, 180);
+  }, 260);
 }
 
 async function handleTabContextChange(allowAutoScan = true) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.url || !/^https?:\\/\\//.test(tab.url)) return;
+
+    // Never keep Side Panel alive on localhost:3000 / VagaPilot app / blocked non-job sites!
+    if (isBlockedNonJobUrl(tab.url)) {
+      stopLoading();
+      try {
+        window.close();
+      } catch {
+        // Ignore if browser blocks self-close
+      }
+      return;
+    }
 
     const normUrl = normalizeJobUrl(tab.url);
     const isJob = isJobApplicationUrl(tab.url);
@@ -2951,7 +3135,9 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 });
 
 chrome.tabs.onActivated.addListener(() => scheduleTabContextChange(true));
-chrome.tabs.onUpdated.addListener((_id, info) => {
+chrome.tabs.onUpdated.addListener((_id, info, tab) => {
+  // Ignore background tabs completely so Chrome never freezes under many open tabs
+  if (!tab || !tab.active) return;
   if (info.url || info.status === 'complete') scheduleTabContextChange(true);
 });
 chrome.runtime.onMessage.addListener((msg) => {

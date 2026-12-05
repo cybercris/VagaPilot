@@ -88,6 +88,10 @@ async function postAi<TResponse, TPayload>(
     throw new Error(message);
   }
 
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vagapilot:tokens-updated'));
+  }
+
   return data as TResponse;
 }
 
@@ -310,10 +314,16 @@ export async function generateHonestTailoredResume(
 }
 
 export interface HarvestLiveJobsResponse extends ExploreJobsResult {
+  page?: number;
+  pageSize?: number;
+  totalMatched?: number;
+  hasMore?: boolean;
+  candidateProfileSummary?: string;
   stats?: {
     scannedTotal: number;
     blockedScams: number;
     filteredUsOnly: number;
+    filteredIrrelevantDomain?: number;
     sourcesQueried: number;
   };
 }
@@ -325,6 +335,9 @@ export async function harvestLiveJobs(params: {
   workMode: 'Remote' | 'Hybrid' | 'Any';
   onlyBrazilEligible?: boolean;
   blockHighRiskScams?: boolean;
+  maxDaysOld?: number;
+  page?: number;
+  pageSize?: number;
   limit?: number;
 }): Promise<HarvestLiveJobsResponse> {
   const res = await fetch('/api/jobs/harvest', {
@@ -335,6 +348,50 @@ export async function harvestLiveJobs(params: {
   const data = await res.json().catch(() => ({ error: 'Failed to parse live harvest response' }));
   if (!res.ok) throw new Error(data?.error || `Live harvest failed (${res.status})`);
   return data as HarvestLiveJobsResponse;
+}
+
+export async function huntOrganicLinkedInJobs(params: {
+  resume: ResumeProfile;
+  query?: string;
+  market?: 'Both' | 'International' | 'Brazil';
+  maxDaysOld?: number;
+  includeRecruiterPosts?: boolean;
+}): Promise<HarvestLiveJobsResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const byok = getStoredByokGeminiKey();
+  if (byok) headers['X-Gemini-Api-Key'] = byok;
+
+  const res = await fetch('/api/jobs/linkedin-organic', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Failed to parse LinkedIn organic response' }));
+  if (!res.ok) throw new Error(data?.error || `LinkedIn organic hunt failed (${res.status})`);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('vagapilot:tokens-updated'));
+  }
+  return data as HarvestLiveJobsResponse;
+}
+
+export async function fetchTokenUsage() {
+  const res = await fetch('/api/tokens/usage');
+  if (!res.ok) throw new Error(`Failed to fetch token usage (${res.status})`);
+  return res.json();
+}
+
+export async function updateTokenBudgetApi(payload: {
+  dailyTokenLimit?: number;
+  monthlyTokenLimit?: number;
+  resetStats?: boolean;
+}) {
+  const res = await fetch('/api/tokens/budget', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Failed to update token budget (${res.status})`);
+  return res.json();
 }
 
 export async function startAutopilotRun(params: {

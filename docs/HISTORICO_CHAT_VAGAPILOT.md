@@ -128,7 +128,7 @@
 
 ---
 
-### `v3.0.0` — Caçador Pessoal Multi-ATS Ao Vivo, Escudo Anti-Scam, Piloto Automático (Formulários + E-mail em Lote) & Conclusão do Roadmap Pessoal *(Versão Atual)*
+### `v3.0.0` — Caçador Pessoal Multi-ATS Ao Vivo, Escudo Anti-Scam, Piloto Automático (Formulários + E-mail em Lote) & Conclusão do Roadmap Pessoal (`eb92798`)
 - **Prompt-chave:**
   - Concluir 100% do roadmap para **uso pessoal** (excluindo publicação em lojas oficiais), focado em encontrar vagas dev reais e confiáveis no Brasil e na gringa (filtrando scams e empresas não confiáveis) e automatizar candidaturas em formulários e e-mails de recrutadores.
 - **Estado entregue & verificado:**
@@ -137,6 +137,20 @@
   - **Piloto Automático Pessoal (`src/core/autopilotRunner.ts` + `/api/autopilot/*` + `scripts/autopilot-apply.mjs` + UI em `ExploreJobs.tsx`):** modos `Simulação (dry_run)` e `Envio Automático (auto_submit)` com limite diário, deduplicação (`data/autopilot-history.json`), print de evidência, sincronização automática com **Minhas Candidaturas** e pausa segura em CAPTCHAs humanos (`needs_human_captcha`).
   - **Candidatura por E-mail em Lote + Copiar/PDF 1-Clique (`LinkedInEmailApply.tsx`):** escudo Anti-Scam no e-mail do recrutador, botão 1-clique **Copiar E-mail + Baixar PDF**, e **Fila em Lote** que extrai múltiplos posts (`---`), bloqueia golpes e envia via Gmail com espaçamento anti-spam.
   - **Hardening completo do Roadmap Pessoal:** Rate limiting (`/api/ai/*`), BYOK (`X-Gemini-Api-Key`), telemetria zero-PII (`/api/metrics`), `/privacy` e `/terms`, polimento UX `TopNav.tsx` (Modo Local vs Cloud + Zona de Perigo), ícones PNG da marca (`16/48/128`) na extensão e `Dockerfile`.
+
+---
+
+### `v3.1.0` — Monitor de Tokens Gemini, Caçador Paginado (20+/pág, Perfil Profundo), LinkedIn Orgânico (≤7d), Autofill Universal React-Select & Extensão v2.6.0 Zero-Freeze *(Versão Atual)*
+- **Prompt-chave:**
+  - Visibilidade total de gasto/saldo de tokens Gemini por ação, plano documentado de otimização de latência do Deep Audit (sem alterar o código do Deep Audit), corrigir o Caçador de Vagas (HTML escapado, falsos positivos `Less`/`.NET`, só 6 vagas VTEX → 20+ vagas paginadas e extremamente aderentes ao perfil Frontend/Full-Stack com data de postagem), motor de vagas orgânicas do LinkedIn (≤7 dias) com roteamento automático para E-mail/Formulário, autofill universal 100% funcional nos campos VTEX Greenhouse + Gupy + ATS gringos, desativar Side Panel em `localhost:3000`, resolver travamentos/memória da extensão Chrome, e criar skill de Clean Code & Refactor + varredura de bugs.
+- **Estado entregue & verificado:**
+  - **Monitor de Tokens Gemini (`src/core/tokenTracker.ts`, `TokenUsageWidget.tsx`, `/api/tokens/usage`, `/api/tokens/budget`):** contabiliza `usageMetadata` oficial (entrada/raciocínio/saída) via `AsyncLocalStorage` em 100% das rotas IA sem tocar no código do Deep Audit, exibe saldo restante da cota configurável, breakdown por ação, estimativas pré-chamada (`0 tokens` para Harvest ATS) e histórico em tempo real no topo do app.
+  - **Plano de Otimização do Deep Audit (`docs/DEEP_AUDIT_LATENCY_PLAN.md`):** análise detalhada (60s → 14–22s em 3 fases) sem modificar o código do motor atual.
+  - **Caçador Multi-ATS Paginado & Perfil Profundo (`src/core/liveJobHarvester.ts`, `src/core/scoring.ts`, `ExploreJobs.tsx`):** decodificação HTML antes do strip (zero `<h3><span>` vazado), bloqueio de falsos positivos em prosa (`Less`, `Go`, etc.), `analyzeCandidateProfile` + `evaluateDomainAlignment` filtrando 181 vagas fora de área (`Analytics`, `Cloud Governance`, `Backend .NET/Java/Rust`, `TAM`), 479+ vagas varridas em 8 ecossistemas, diversidade por empresa (`16` empresas diferentes na Página 1 de 20 vagas), filtro por data (`7/14/30 dias`) e botão **Carregar mais vagas**.
+  - **Caçador LinkedIn Orgânico (≤7 dias) (`src/core/linkedinOrganicHunter.ts`, `POST /api/jobs/linkedin-organic`):** combina LinkedIn Guest API (`f_TPR=r604800`, 0 tokens) + Radar de Posts de Recrutadores via Search Grounding, validados com Anti-Scam e roteados com 1 clique para **Aplicar por E-mail** ou **Piloto Automático** (`12` vagas reais ≤7d validadas ao vivo: Tractian, Webmotors, BairesDev, Growth Acceleration Partners).
+  - **Autofill Universal React-Select (`chromeExtensionSidepanel.ts`):** corrigida interação com React-Select / Greenhouse Remix (`PointerEvent` + `MouseEvent(button:0)` em `.select__control` + `aria-controls` + filtro de opções visíveis excluindo `.iti__country`), heuristics de compliance (Privacy/LGPD, AI transcription, Brasil, Inglês, PCD, parentes) e skip de `requiredInput` — **15/15 campos e 5/5 dropdowns React-Select preenchidos ao vivo na vaga real da VTEX (`5224072004`)**.
+  - **Extensão Chrome `v2.6.0` Leve / Zero-Freeze (`chromeExtensionBuilder.ts`, `chromeExtensionSidepanel.ts`):** memoização `tabStateCache` (fim do storm de `tabs.onUpdated`), mensagens apenas para aba ativa, dedup no `bridge.js`, cache compacto (`30` entradas sem JDs de 14KB → -95% de storage), cap de `12` sessões em RAM e auto-fechamento estrito em `localhost:3000`/`127.0.0.1`.
+  - **Skill de Clean Code & Refactor:** `.agent/skills/vagapilot-clean-code-refactor/SKILL.md` + `36/36` testes unitários passando.
 
 ---
 

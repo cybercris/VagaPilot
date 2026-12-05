@@ -1,0 +1,474 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export interface TokenCallContext {
+  actionKey: string;
+  actionLabel: string;
+}
+
+export interface TokenUsageEvent {
+  id: string;
+  timestamp: string;
+  actionKey: string;
+  actionLabel: string;
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  thoughtsTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+}
+
+export interface ActionTokenSummary {
+  actionKey: string;
+  actionLabel: string;
+  calls: number;
+  promptTokens: number;
+  outputTokens: number;
+  thoughtsTokens: number;
+  totalTokens: number;
+  avgTokensPerCall: number;
+  lastTokens: number;
+  estimatedCostUsd: number;
+}
+
+export interface ActionTokenEstimate {
+  actionKey: string;
+  actionLabel: string;
+  typicalTokens: string;
+  model: string;
+  note: string;
+}
+
+export interface TokenBudgetConfig {
+  dailyTokenLimit: number;
+  monthlyTokenLimit: number;
+}
+
+interface PersistedTokenStore {
+  budget: TokenBudgetConfig;
+  byDay: Record<
+    string,
+    {
+      calls: number;
+      promptTokens: number;
+      outputTokens: number;
+      thoughtsTokens: number;
+      totalTokens: number;
+      estimatedCostUsd: number;
+    }
+  >;
+  byAction: Record<
+    string,
+    {
+      actionLabel: string;
+      calls: number;
+      promptTokens: number;
+      outputTokens: number;
+      thoughtsTokens: number;
+      totalTokens: number;
+      lastTokens: number;
+      estimatedCostUsd: number;
+    }
+  >;
+  recentEvents: TokenUsageEvent[];
+}
+
+export interface TokenUsageSnapshot {
+  todayKey: string;
+  monthKey: string;
+  today: {
+    calls: number;
+    promptTokens: number;
+    outputTokens: number;
+    thoughtsTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+  };
+  month: {
+    calls: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+  };
+  allTime: {
+    calls: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+  };
+  budget: {
+    dailyTokenLimit: number;
+    monthlyTokenLimit: number;
+    remainingToday: number;
+    remainingMonth: number;
+    percentUsedToday: number;
+    percentUsedMonth: number;
+    quotaNote: string;
+  };
+  byAction: ActionTokenSummary[];
+  estimates: ActionTokenEstimate[];
+  recentEvents: TokenUsageEvent[];
+}
+
+export const tokenContext = new AsyncLocalStorage<TokenCallContext>();
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const TOKEN_STORE_FILE = path.join(DATA_DIR, 'token-usage.json');
+const MAX_RECENT_EVENTS = 40;
+
+const DEFAULT_BUDGET: TokenBudgetConfig = {
+  dailyTokenLimit: 1_000_000,
+  monthlyTokenLimit: 15_000_000,
+};
+
+// Approximate USD per 1M tokens for transparent cost awareness (indicative API rates)
+function estimateUsdCost(model: string, promptTokens: number, outputAndThoughts: number): number {
+  const m = String(model || '').toLowerCase();
+  const isLite = m.includes('flash-lite') || m.includes('flash');
+  const inRatePerM = isLite ? 0.1 : 1.25;
+  const outRatePerM = isLite ? 0.4 : 5.0;
+  const cost = (promptTokens / 1_000_000) * inRatePerM + (outputAndThoughts / 1_000_000) * outRatePerM;
+  return Number(cost.toFixed(6));
+}
+
+export const ACTION_TOKEN_ESTIMATES: ActionTokenEstimate[] = [
+  {
+    actionKey: 'jobs_harvest',
+    actionLabel: 'Buscar Vagas Reais (APIs ATS)',
+    typicalTokens: '0 tokens',
+    model: 'APIs Oficiais (Grátis)',
+    note: 'Consulta Greenhouse, Ashby, Lever, Workable, Gupy, Remotive e Jobicy sem gastar IA.',
+  },
+  {
+    actionKey: 'match_fast',
+    actionLabel: 'Match Rápido da Vaga',
+    typicalTokens: '~2.2k – 3.8k tokens',
+    model: 'gemini-3.1-flash-lite',
+    note: 'Analisa habilidades, requisitos e responsabilidades em ~4–8s (cache 24h = 0 tokens na revisita).',
+  },
+  {
+    actionKey: 'match_deep',
+    actionLabel: 'Deep Audit (Hydrogen)',
+    typicalTokens: '~4.5k – 7.5k tokens',
+    model: 'gemini-4-hydrogen',
+    note: 'Auditoria profunda de alta precisão (cache 24h = 0 tokens na revisita).',
+  },
+  {
+    actionKey: 'autofill_ai',
+    actionLabel: 'Autofill IA (Perguntas de Triagem)',
+    typicalTokens: '~1.2k – 2.5k tokens',
+    model: 'gemini-3.1-flash-lite',
+    note: 'Só é chamado para campos não cobertos por heurísticas locais (campos padrão = 0 tokens).',
+  },
+  {
+    actionKey: 'linkedin_organic',
+    actionLabel: 'Caçador LinkedIn Orgânico (≤7 dias)',
+    typicalTokens: '~0 – 2.8k tokens',
+    model: 'Guest API + Search Grounding',
+    note: 'Vagas públicas = 0 tokens; radar de posts com e-mail de recrutador usa ~1.8k–2.8k tokens.',
+  },
+  {
+    actionKey: 'tailor_resume',
+    actionLabel: 'Reescrever Currículo (Honesto)',
+    typicalTokens: '~2.8k – 4.8k tokens',
+    model: 'gemini-3.1-flash-lite',
+    note: 'Adapta resumo e bullets do seu CV real para a vaga sem inventar nada.',
+  },
+  {
+    actionKey: 'cover_letter',
+    actionLabel: 'Gerar Carta de Apresentação',
+    typicalTokens: '~1.0k – 1.8k tokens',
+    model: 'gemini-3.1-flash-lite',
+    note: 'Nota humana curta (95–135 palavras) baseada nos seus projetos reais.',
+  },
+  {
+    actionKey: 'email_apply_extract',
+    actionLabel: 'Extrair Post & Rascunhar E-mail',
+    typicalTokens: '~1.5k – 2.6k tokens',
+    model: 'gemini-3.1-flash-lite',
+    note: 'Extrai e-mail do recrutador, verifica Anti-Scam e redige o e-mail.',
+  },
+  {
+    actionKey: 'parse_resume',
+    actionLabel: 'Importar CV PDF',
+    typicalTokens: '~1.8k – 3.5k tokens',
+    model: 'gemini-3.1-flash-lite',
+    note: 'Executado apenas uma vez quando você sobe um novo currículo em PDF.',
+  },
+];
+
+export function resolveActionFromRoute(routePath: string, body?: Record<string, unknown>): TokenCallContext {
+  const p = String(routePath || '').toLowerCase();
+  if (p.includes('/match')) {
+    const isDeep = body?.mode === 'deep';
+    return isDeep
+      ? { actionKey: 'match_deep', actionLabel: 'Deep Audit (Hydrogen)' }
+      : { actionKey: 'match_fast', actionLabel: 'Match Rápido da Vaga' };
+  }
+  if (p.includes('/autofill')) return { actionKey: 'autofill_ai', actionLabel: 'Autofill IA (Perguntas de Triagem)' };
+  if (p.includes('/cover-letter')) return { actionKey: 'cover_letter', actionLabel: 'Gerar Carta de Apresentação' };
+  if (p.includes('/tailor-resume')) return { actionKey: 'tailor_resume', actionLabel: 'Reescrever Currículo (Honesto)' };
+  if (p.includes('/parse-resume')) return { actionKey: 'parse_resume', actionLabel: 'Importar CV PDF' };
+  if (p.includes('/explore-jobs')) return { actionKey: 'explore_ai', actionLabel: 'Busca Web IA (Legado)' };
+  if (p.includes('/linkedin-organic')) return { actionKey: 'linkedin_organic', actionLabel: 'Caçador LinkedIn Orgânico (≤7 dias)' };
+  if (p.includes('/linkedin-email')) return { actionKey: 'email_apply_extract', actionLabel: 'Extrair Post & Rascunhar E-mail' };
+  if (p.includes('/extract-job')) return { actionKey: 'extract_job', actionLabel: 'Extrair Metadados da Vaga' };
+  if (p.includes('/chat')) return { actionKey: 'career_chat', actionLabel: 'Chat de Carreira' };
+  if (p.includes('/interview')) return { actionKey: 'mock_interview', actionLabel: 'Simulação de Entrevista' };
+  if (p.includes('/follow-up')) return { actionKey: 'follow_up', actionLabel: 'E-mail de Follow-up' };
+  if (p.includes('/ats-audit')) return { actionKey: 'ats_audit', actionLabel: 'Auditoria ATS do CV' };
+  return { actionKey: 'other_ai', actionLabel: `IA (${p || 'outro'})` };
+}
+
+let cachedStore: PersistedTokenStore | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function emptyStore(): PersistedTokenStore {
+  return {
+    budget: { ...DEFAULT_BUDGET },
+    byDay: {},
+    byAction: {},
+    recentEvents: [],
+  };
+}
+
+function loadStore(): PersistedTokenStore {
+  if (cachedStore) return cachedStore;
+  try {
+    if (fs.existsSync(TOKEN_STORE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TOKEN_STORE_FILE, 'utf8')) as Partial<PersistedTokenStore>;
+      cachedStore = {
+        budget: {
+          dailyTokenLimit: Number(parsed.budget?.dailyTokenLimit) || DEFAULT_BUDGET.dailyTokenLimit,
+          monthlyTokenLimit: Number(parsed.budget?.monthlyTokenLimit) || DEFAULT_BUDGET.monthlyTokenLimit,
+        },
+        byDay: parsed.byDay || {},
+        byAction: parsed.byAction || {},
+        recentEvents: Array.isArray(parsed.recentEvents) ? parsed.recentEvents.slice(0, MAX_RECENT_EVENTS) : [],
+      };
+      return cachedStore;
+    }
+  } catch {
+    // Fallback cleanly if file is corrupted
+  }
+  cachedStore = emptyStore();
+  return cachedStore;
+}
+
+function schedulePersist(immediate = false): void {
+  const writeNow = () => {
+    try {
+      if (!cachedStore) return;
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(TOKEN_STORE_FILE, JSON.stringify(cachedStore, null, 2), 'utf8');
+    } catch {
+      // Ignore disk write errors in read-only environments
+    }
+  };
+  if (immediate) {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    writeNow();
+    return;
+  }
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    writeNow();
+  }, 400);
+}
+
+export function recordGeminiUsage(params: {
+  model: string;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+    totalTokenCount?: number;
+  };
+  fallbackAction?: TokenCallContext;
+}): TokenUsageEvent | null {
+  const u = params.usageMetadata;
+  if (!u) return null;
+
+  const promptTokens = Math.max(0, Number(u.promptTokenCount || 0));
+  const outputTokens = Math.max(0, Number(u.candidatesTokenCount || 0));
+  const thoughtsTokens = Math.max(0, Number(u.thoughtsTokenCount || 0));
+  const totalTokens = Math.max(
+    promptTokens + outputTokens + thoughtsTokens,
+    Number(u.totalTokenCount || 0)
+  );
+  if (totalTokens === 0) return null;
+
+  const ctx = tokenContext.getStore() || params.fallbackAction || { actionKey: 'other_ai', actionLabel: 'Chamada Gemini' };
+  const cost = estimateUsdCost(params.model, promptTokens, outputTokens + thoughtsTokens);
+  const now = new Date();
+  const dayKey = now.toISOString().slice(0, 10);
+
+  const event: TokenUsageEvent = {
+    id: `tok-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: now.toISOString(),
+    actionKey: ctx.actionKey,
+    actionLabel: ctx.actionLabel,
+    model: params.model,
+    promptTokens,
+    outputTokens,
+    thoughtsTokens,
+    totalTokens,
+    estimatedCostUsd: cost,
+  };
+
+  const store = loadStore();
+  if (!store.byDay[dayKey]) {
+    store.byDay[dayKey] = {
+      calls: 0,
+      promptTokens: 0,
+      outputTokens: 0,
+      thoughtsTokens: 0,
+      totalTokens: 0,
+      estimatedCostUsd: 0,
+    };
+  }
+  store.byDay[dayKey].calls += 1;
+  store.byDay[dayKey].promptTokens += promptTokens;
+  store.byDay[dayKey].outputTokens += outputTokens;
+  store.byDay[dayKey].thoughtsTokens += thoughtsTokens;
+  store.byDay[dayKey].totalTokens += totalTokens;
+  store.byDay[dayKey].estimatedCostUsd = Number((store.byDay[dayKey].estimatedCostUsd + cost).toFixed(6));
+
+  if (!store.byAction[ctx.actionKey]) {
+    store.byAction[ctx.actionKey] = {
+      actionLabel: ctx.actionLabel,
+      calls: 0,
+      promptTokens: 0,
+      outputTokens: 0,
+      thoughtsTokens: 0,
+      totalTokens: 0,
+      lastTokens: 0,
+      estimatedCostUsd: 0,
+    };
+  }
+  const act = store.byAction[ctx.actionKey];
+  act.actionLabel = ctx.actionLabel;
+  act.calls += 1;
+  act.promptTokens += promptTokens;
+  act.outputTokens += outputTokens;
+  act.thoughtsTokens += thoughtsTokens;
+  act.totalTokens += totalTokens;
+  act.lastTokens = totalTokens;
+  act.estimatedCostUsd = Number((act.estimatedCostUsd + cost).toFixed(6));
+
+  store.recentEvents.unshift(event);
+  if (store.recentEvents.length > MAX_RECENT_EVENTS) {
+    store.recentEvents.length = MAX_RECENT_EVENTS;
+  }
+
+  // Keep only last 90 days in byDay to prevent unbounded file growth
+  const dayKeys = Object.keys(store.byDay).sort();
+  while (dayKeys.length > 90) {
+    const oldest = dayKeys.shift();
+    if (oldest) delete store.byDay[oldest];
+  }
+
+  schedulePersist(false);
+  return event;
+}
+
+export function updateTokenBudget(partial: Partial<TokenBudgetConfig> & { resetStats?: boolean }): TokenUsageSnapshot {
+  const store = loadStore();
+  if (partial.resetStats) {
+    store.byDay = {};
+    store.byAction = {};
+    store.recentEvents = [];
+  }
+  if (typeof partial.dailyTokenLimit === 'number' && partial.dailyTokenLimit >= 10_000) {
+    store.budget.dailyTokenLimit = Math.round(partial.dailyTokenLimit);
+  }
+  if (typeof partial.monthlyTokenLimit === 'number' && partial.monthlyTokenLimit >= 50_000) {
+    store.budget.monthlyTokenLimit = Math.round(partial.monthlyTokenLimit);
+  }
+  schedulePersist(true);
+  return getTokenUsageSnapshot();
+}
+
+export function getTokenUsageSnapshot(): TokenUsageSnapshot {
+  const store = loadStore();
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const monthKey = todayKey.slice(0, 7);
+
+  const today = store.byDay[todayKey] || {
+    calls: 0,
+    promptTokens: 0,
+    outputTokens: 0,
+    thoughtsTokens: 0,
+    totalTokens: 0,
+    estimatedCostUsd: 0,
+  };
+
+  let monthCalls = 0;
+  let monthTokens = 0;
+  let monthCost = 0;
+  let allCalls = 0;
+  let allTokens = 0;
+  let allCost = 0;
+
+  for (const [day, stats] of Object.entries(store.byDay)) {
+    allCalls += stats.calls;
+    allTokens += stats.totalTokens;
+    allCost += stats.estimatedCostUsd;
+    if (day.startsWith(monthKey)) {
+      monthCalls += stats.calls;
+      monthTokens += stats.totalTokens;
+      monthCost += stats.estimatedCostUsd;
+    }
+  }
+
+  const dailyLimit = store.budget.dailyTokenLimit;
+  const monthlyLimit = store.budget.monthlyTokenLimit;
+  const remainingToday = Math.max(0, dailyLimit - today.totalTokens);
+  const remainingMonth = Math.max(0, monthlyLimit - monthTokens);
+
+  const byAction: ActionTokenSummary[] = Object.entries(store.byAction)
+    .map(([actionKey, v]) => ({
+      actionKey,
+      actionLabel: v.actionLabel,
+      calls: v.calls,
+      promptTokens: v.promptTokens,
+      outputTokens: v.outputTokens,
+      thoughtsTokens: v.thoughtsTokens,
+      totalTokens: v.totalTokens,
+      avgTokensPerCall: v.calls > 0 ? Math.round(v.totalTokens / v.calls) : 0,
+      lastTokens: v.lastTokens,
+      estimatedCostUsd: Number(v.estimatedCostUsd.toFixed(5)),
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+
+  return {
+    todayKey,
+    monthKey,
+    today,
+    month: {
+      calls: monthCalls,
+      totalTokens: monthTokens,
+      estimatedCostUsd: Number(monthCost.toFixed(5)),
+    },
+    allTime: {
+      calls: allCalls,
+      totalTokens: allTokens,
+      estimatedCostUsd: Number(allCost.toFixed(5)),
+    },
+    budget: {
+      dailyTokenLimit: dailyLimit,
+      monthlyTokenLimit: monthlyLimit,
+      remainingToday,
+      remainingMonth,
+      percentUsedToday: Math.min(100, Math.round((today.totalTokens / Math.max(1, dailyLimit)) * 100)),
+      percentUsedMonth: Math.min(100, Math.round((monthTokens / Math.max(1, monthlyLimit)) * 100)),
+      quotaNote:
+        'A API do Gemini não expõe endpoint público de saldo financeiro. O VagaPilot contabiliza o usageMetadata oficial exato de cada resposta contra a sua cota diária/mensal configurável abaixo.',
+    },
+    byAction,
+    estimates: ACTION_TOKEN_ESTIMATES,
+    recentEvents: store.recentEvents,
+  };
+}

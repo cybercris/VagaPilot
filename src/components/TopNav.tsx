@@ -31,6 +31,7 @@ import type { FeatureFlags } from '../core/featureFlags';
 import { getUiCopy, type AppLocale } from '../core/i18n';
 import { getStoredByokGeminiKey, setStoredByokGeminiKey } from '../core/geminiService';
 import { PWAInstallButton } from './PWAInstallButton';
+import { TokenUsageWidget } from './TokenUsageWidget';
 
 export type WorkspaceTab =
   | 'copilot'
@@ -215,6 +216,9 @@ export function TopNav({
               <span>Sample CV</span>
             </button>
           )}
+
+          {/* Live Gemini Token Usage & Quota Meter */}
+          <TokenUsageWidget locale={locale} />
 
           {/* Theme toggle */}
           <button

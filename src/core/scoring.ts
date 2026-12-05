@@ -207,13 +207,21 @@ export const SKILL_SYNONYM_CATALOG: SkillCatalogEntry[] = [
     cvAliases: ['ai-assisted', 'ai assisted', 'claude', 'cursor', 'github copilot', 'copilot', 'mcp', 'llm'],
   },
   { label: 'Tailwind CSS', jdAliases: ['tailwind', 'tailwind css'], cvAliases: ['tailwind', 'tailwind css'] },
+  { label: 'HTML / CSS', jdAliases: ['html5', 'css3', 'scss', 'sass', 'styled-components', 'css-in-js'], cvAliases: ['html', 'html5', 'css', 'css3', 'scss', 'sass', 'styled-components'] },
+  { label: 'Redux / Zustand', jdAliases: ['redux', 'redux toolkit', 'zustand'], cvAliases: ['redux', 'redux toolkit', 'zustand'] },
+  { label: 'Design Systems', jdAliases: ['design system', 'design systems', 'storybook', 'radix ui', 'shadcn'], cvAliases: ['design system', 'design systems', 'storybook', 'radix', 'shadcn'] },
+  { label: 'Vite / Webpack', jdAliases: ['vite', 'webpack', 'turbopack', 'esbuild'], cvAliases: ['vite', 'webpack', 'turbopack', 'esbuild'] },
+  { label: 'Vue.js', jdAliases: ['vue.js', 'vuejs', 'nuxt', 'nuxt.js'], cvAliases: ['vue', 'vue.js', 'vuejs', 'nuxt'] },
+  { label: 'Angular', jdAliases: ['angular'], cvAliases: ['angular'] },
+  { label: 'React Native', jdAliases: ['react native'], cvAliases: ['react native'] },
+  { label: 'Accessibility (a11y)', jdAliases: ['wcag', 'a11y', 'web accessibility'], cvAliases: ['wcag', 'a11y', 'accessibility'] },
   { label: 'NestJS', jdAliases: ['nestjs'], cvAliases: ['nestjs'] },
-  { label: 'Express', jdAliases: ['express', 'express.js'], cvAliases: ['express', 'express.js'] },
+  { label: 'Express', jdAliases: ['express.js', 'expressjs'], cvAliases: ['express', 'express.js', 'expressjs'] },
   { label: 'Python', jdAliases: ['python'], cvAliases: ['python'] },
-  { label: 'Go', jdAliases: ['golang', 'go'], cvAliases: ['golang', 'go'] },
+  { label: 'Go', jdAliases: ['golang', 'go language', 'go backend', 'go microservices'], cvAliases: ['golang', 'go language'] },
   { label: 'Rust', jdAliases: ['rust'], cvAliases: ['rust'] },
-  { label: 'Java', jdAliases: ['java'], cvAliases: ['java'] },
-  { label: '.NET / C#', jdAliases: ['.net', 'c#', 'asp.net'], cvAliases: ['.net', 'c#', 'asp.net'] },
+  { label: 'Java', jdAliases: ['java', 'spring boot'], cvAliases: ['java', 'spring boot'] },
+  { label: '.NET / C#', jdAliases: ['.net', 'c#', 'asp.net', 'dotnet'], cvAliases: ['.net', 'c#', 'asp.net', 'dotnet'] },
   { label: 'Kafka', jdAliases: ['kafka'], cvAliases: ['kafka'] },
   { label: 'RabbitMQ', jdAliases: ['rabbitmq'], cvAliases: ['rabbitmq'] },
   { label: 'Terraform', jdAliases: ['terraform'], cvAliases: ['terraform'] },
@@ -294,12 +302,51 @@ export function computeInstantLocalPreScan(
     if (matchedSkills.length + missingSkills.length >= 18) break;
   }
 
+  // Common English/PT words that appear in CVs (e.g. "Less" CSS, "Go", "Flow", "Make", "Core")
+  // MUST NEVER match arbitrary prose in job descriptions.
+  const AMBIGUOUS_PROSE_WORDS = new Set([
+    'less',
+    'go',
+    'flow',
+    'make',
+    'base',
+    'grid',
+    'box',
+    'core',
+    'edge',
+    'act',
+    'echo',
+    'next',
+    'rest',
+    'express',
+    'spark',
+    'swift',
+    'spring',
+    'fiber',
+    'bun',
+    'dart',
+    'solid',
+    'native',
+    'agile',
+    'clean',
+    'design',
+    'test',
+    'testing',
+    'web',
+    'cloud',
+    'data',
+    'code',
+    'api',
+    'apis',
+  ]);
+
   // Also check any custom resume skills explicitly mentioned in the JD
   for (const rawSkill of resumeSkills) {
     if (matchedSkills.length + missingSkills.length >= 18) break;
     const trimmed = String(rawSkill || '').trim();
-    if (trimmed.length < 2 || trimmed.length > 32) continue;
+    if (trimmed.length < 3 || trimmed.length > 32) continue;
     const lower = trimmed.toLowerCase();
+    if (AMBIGUOUS_PROSE_WORDS.has(lower)) continue;
     if (
       seenLabels.has(lower) ||
       SKILL_SYNONYM_CATALOG.some(
