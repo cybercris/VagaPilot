@@ -202,13 +202,25 @@
 
 ---
 
-### `v3.6.0` — GitHub Ruleset na `main`, Workflow CodeQL (Security + Quality SARIF) & Gate de Cobertura LCOV (`>= 75%`) *(Versão Atual)*
+### `v3.6.0` — GitHub Ruleset na `main`, Workflow CodeQL (Security + Quality SARIF) & Gate de Cobertura LCOV (`>= 75%`) (`e186b37`)
 - **Prompts-chave:**
   - Configurar o Ruleset de proteção da branch `main` no GitHub para dev solo e adicionar os workflows de **CodeQL + Test Coverage** para habilitar status checks e code scanning no Ruleset.
 - **Estado entregue & verificado:**
   - **GitHub Repository Ruleset (`Protect main (Solo Dev + Multi-Agent Gate)`):** ativo na `main` com `Repository admin` bypass, bloqueio de deleção/force-push, PR obrigatório com `0` aprovações para dev solo e Copilot Code Review automático.
   - **CodeQL Security & Quality (`.github/workflows/codeql.yml` + `.github/codeql/codeql-config.yml`):** análise contínua `javascript-typescript` com queries `security-extended` e `security-and-quality` (ignorando bundles minificados em `dist/`, `dev-dist/`, `public/`).
   - **Gate de Cobertura LCOV sem dependências extras (`scripts/test-coverage-gate.mjs` + `npm run test:coverage` + job `coverage-gate` em `.github/workflows/multi-agent-ci.yml`):** gera `coverage/lcov.info` via cobertura nativa V8 do Node, publica tabela Markdown no `$GITHUB_STEP_SUMMARY` e valida cobertura mínima `>= 75%` (baseline atual: **85.7% de linhas** nos motores `src/core/`).
+
+---
+
+### `v3.7.0` — Hardening Pós-Auditoria Externa: Auth Fail-Closed em Produção, SSRF com Resolução DNS, `dist/server.mjs` + Docker Non-Root & Code-Splitting *(Versão Atual)*
+- **Prompt-chave:**
+  - Revisar e corrigir todos os achados críticos, médios e de higiene apontados no relatório de auditoria externa (`A1–A3`, `M1–M4`, `M6`, `B2–B4`, `B6–B7` + performance de bundle).
+- **Estado entregue & verificado:**
+  - **Autenticação Fail-Closed (`A1` em `server.ts`):** middleware `APP_ACCESS_TOKEN` com `timingSafeEqual` em todas as rotas `/api/*` (exceto `/api/health`); em `NODE_ENV=production` ou host não-loopback sem token configurado retorna `503` (fail-closed); `/api/qa/*` e `/qa-reports` ficam desabilitados em produção (retornando JSON `404`), e `GEMINI_API_KEY` / `APP_ACCESS_TOKEN` são removidos do `env` do subprocesso de QA.
+  - **Servidor Bundlado & Docker Non-Root (`A2` + `A3` + `M3`):** `npm run build:server` (`esbuild` → `dist/server.mjs`), `npm start` funcional (`node dist/server.mjs`), `Dockerfile` em `node:24-alpine` com `USER node` (sem `npx tsx` em runtime) e CI alinhado para Node 24.
+  - **SSRF com Resolução DNS Real (`M1` em `src/core/serverSsrf.ts` + `serverSsrf.test.ts`):** `validatePublicJobUrlWithDns` resolve via `dns.lookup(..., { all: true })` bloqueando aliases como `localtest.me -> 127.0.0.1`, metadata `169.254.169.254`, CGNAT e IPv4-mapped IPv6 em todas as URLs e redirects.
+  - **Rate Limit, `trust proxy` & Extensão CORS (`M2` + `M6`):** rate limit estendido para `/api/ai`, `/api/jobs` e `/api/autopilot`, `app.set('trust proxy', 1)` em produção, e `ALLOWED_EXTENSION_IDS` para pin de extensão em produção.
+  - **Higiene, Honestidade de Gates & Performance (`M4`, `B2–B4`, `B6–B7`):** `LICENSE` (MIT), remoção de `bun.lock` e `dev-dist/` do Git, `package.json` limpo (`vagapilot@3.7.0`, build tools em `devDependencies`), `security-agent.mjs` checando auth/DNS-SSRF/Docker/CORS, `TypeScript Typecheck Gate` renomeado com precisão, e `manualChunks` no `vite.config.ts` reduzindo o chunk principal de `1.79 MB` para **`592 kB` (`144 kB gzip`)**.
 
 ---
 

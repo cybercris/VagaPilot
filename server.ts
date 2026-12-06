@@ -3,12 +3,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'path';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
 import { sanitizePiiPayload } from './src/core/piiSanitizer.ts';
-import { validatePublicJobUrl } from './src/core/urlUtils.ts';
+import { validatePublicJobUrlWithDns } from './src/core/serverSsrf.ts';
 import { extractJdCatalogSkills } from './src/core/scoring.ts';
 import { normalizeExtractedResumeText } from './src/core/atsParser.ts';
 import {
@@ -33,6 +33,8 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+// Works cleanly both via `tsx server.ts` (root) and bundled `node dist/server.mjs` (inside dist/)
+const APP_ROOT = path.basename(__dirname) === 'dist' ? path.resolve(__dirname, '..') : __dirname;
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FAST_MATCH_MODEL = 'gemini-3.1-flash-lite';
@@ -365,9 +367,29 @@ function sanitizeIfRequested<T>(body: T): T {
   return body;
 }
 
+function constantTimeTokenMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 async function createServer() {
   const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+  const configuredHost = (process.env.HOST || '127.0.0.1').trim();
+  const isLoopbackHost =
+    configuredHost === '127.0.0.1' || configuredHost === 'localhost' || configuredHost === '::1';
+  const appAccessToken = (process.env.APP_ACCESS_TOKEN || '').trim();
+  const allowedExtensionIds = (process.env.ALLOWED_EXTENSION_IDS || '')
+    .split(',')
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean);
+
   app.disable('x-powered-by');
+  if (isProd || process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
+    app.set('trust proxy', 1);
+  }
 
   // Global Defense-in-Depth HTTP Security Headers (OWASP A05)
   app.use((_req, res, next) => {
@@ -406,18 +428,30 @@ async function createServer() {
 
   app.use(express.json({ limit: '4mb' }));
 
-  // Allow the VagaPilot Chrome Side Panel extension (chrome-extension://) to call /api/* directly
-  // AND enforce Cross-Site CSRF guard (reject cross-site web origins on state-changing /api/* calls).
+  // Allow VagaPilot Chrome Side Panel extension (chrome-extension://) via configurable allowlist
+  // AND enforce Cross-Site CSRF guard + Production/Token API Auth Guard on /api/*.
   app.use('/api', (req, res, next) => {
     const origin = req.headers.origin;
     const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-    const isExtensionOrigin = typeof origin === 'string' && origin.startsWith('chrome-extension://');
+    let isAllowedExtensionOrigin = false;
+    if (typeof origin === 'string' && origin.startsWith('chrome-extension://')) {
+      const extId = origin.slice('chrome-extension://'.length).split('/')[0].toLowerCase();
+      if (allowedExtensionIds.length > 0) {
+        isAllowedExtensionOrigin = allowedExtensionIds.includes(extId);
+      } else if (!isProd && isLoopbackHost) {
+        // In local loopback dev, allow unpacked extension without forcing manual ID pinning
+        isAllowedExtensionOrigin = /^[a-p]{32}$/.test(extId);
+      }
+    }
 
-    if (isExtensionOrigin) {
+    if (isAllowedExtensionOrigin && typeof origin === 'string') {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Gemini-Api-Key');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, X-Gemini-Api-Key, Authorization, X-App-Access-Token'
+      );
       res.setHeader('Vary', 'Origin');
     }
     if (req.method === 'OPTIONS') {
@@ -425,8 +459,35 @@ async function createServer() {
       return;
     }
 
+    // API Authentication Guard (CWE-306):
+    // - Always keep /api/health accessible for container/load-balancer healthchecks.
+    // - If APP_ACCESS_TOKEN is set, enforce it on every /api/* route via Bearer or X-App-Access-Token.
+    // - In production or non-loopback deployments without APP_ACCESS_TOKEN, fail closed (503).
+    if (req.path !== '/health') {
+      const requireAuth = Boolean(appAccessToken) || isProd || !isLoopbackHost;
+      if (requireAuth) {
+        if (!appAccessToken) {
+          res.status(503).json({
+            error:
+              'API access disabled: configure APP_ACCESS_TOKEN before exposing VagaPilot in production or non-loopback mode.',
+          });
+          return;
+        }
+        const authHeader = String(req.headers.authorization || '').trim();
+        const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+          ? authHeader.slice(7).trim()
+          : '';
+        const headerToken = String(req.headers['x-app-access-token'] || '').trim();
+        const supplied = bearerToken || headerToken;
+        if (!supplied || !constantTimeTokenMatch(supplied, appAccessToken)) {
+          res.status(401).json({ error: 'Unauthorized: valid APP_ACCESS_TOKEN required.' });
+          return;
+        }
+      }
+    }
+
     // Block cross-site CSRF POST/PUT/DELETE requests from untrusted browser websites
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !isExtensionOrigin) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !isAllowedExtensionOrigin) {
       if (secFetchSite === 'cross-site') {
         res.status(403).json({ error: 'Cross-site API mutation blocked (CSRF protection).' });
         return;
@@ -486,7 +547,7 @@ async function createServer() {
     next();
   });
 
-  app.use('/api/ai', (req, res, next) => {
+  const enforceRateLimit: express.RequestHandler = (req, res, next) => {
     const ip = req.ip || req.socket.remoteAddress || 'local';
     const now = Date.now();
     // Prune stale IP buckets occasionally to keep memory bounded
@@ -499,12 +560,18 @@ async function createServer() {
     if (recent.length >= AI_RATE_MAX_PER_MIN) {
       metrics.rateLimitedCount += 1;
       res.status(429).json({
-        error: `Rate limit reached (${AI_RATE_MAX_PER_MIN} AI requests/min). Please wait a few seconds.`,
+        error: `Rate limit reached (${AI_RATE_MAX_PER_MIN} requests/min). Please wait a few seconds.`,
       });
       return;
     }
     recent.push(now);
     rateBuckets.set(ip, recent);
+    next();
+  };
+
+  app.use(['/api/ai', '/api/jobs', '/api/autopilot'], enforceRateLimit);
+
+  app.use('/api/ai', (req, _res, next) => {
     const ctx = resolveActionFromRoute(req.path, req.body as Record<string, unknown> | undefined);
     tokenContext.run(ctx, () => next());
   });
@@ -1731,7 +1798,7 @@ ${JSON.stringify(answers)}`,
   app.post('/api/ai/fetch-job-url', async (req, res) => {
     try {
       const { url } = req.body ?? {};
-      const check = validatePublicJobUrl(typeof url === 'string' ? url : '');
+      const check = await validatePublicJobUrlWithDns(typeof url === 'string' ? url : '');
       if (!check.ok) {
         res.status(400).json({ error: check.error });
         return;
@@ -2000,9 +2067,9 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
     }
   });
 
-  // Helper: safely extract public text from a LinkedIn post URL (og:description / JSON-LD) without SSRF
+  // Helper: safely extract public text from a LinkedIn post URL (og:description / JSON-LD) without SSRF (lexical + DNS)
   async function extractPublicPostTextFromUrl(rawUrl: string): Promise<string> {
-    const check = validatePublicJobUrl(rawUrl);
+    const check = await validatePublicJobUrlWithDns(rawUrl);
     if (!check.ok) {
       throw new Error(check.error);
     }
@@ -2040,7 +2107,7 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
           const loc = resp.headers.get('location');
           if (!loc) break;
           const resolved = new URL(loc, currentUrl).toString();
-          const hopCheck = validatePublicJobUrl(resolved);
+          const hopCheck = await validatePublicJobUrlWithDns(resolved);
           if (!hopCheck.ok) {
             throw new Error('Blocked unsafe redirect target.');
           }
@@ -2155,7 +2222,7 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
       let normalizedUrl = '';
 
       if (rawUrlInput) {
-        const urlCheck = validatePublicJobUrl(rawUrlInput);
+        const urlCheck = await validatePublicJobUrlWithDns(rawUrlInput);
         if (!urlCheck.ok) {
           res.status(400).json({ error: urlCheck.error });
           return;
@@ -2486,83 +2553,89 @@ ${JSON.stringify({
     }
   });
 
-  // 17. Automated QA Report Read & Trigger Endpoints
-  const qaLatestDir = path.resolve(__dirname, 'public', 'qa-reports', 'latest');
+  // 17. Automated QA Report Read & Trigger Endpoints (strictly disabled in NODE_ENV=production)
+  const qaLatestDir = path.resolve(APP_ROOT, 'public', 'qa-reports', 'latest');
   let qaRunInFlight = false;
 
-  app.use('/qa-reports', express.static(path.resolve(__dirname, 'public', 'qa-reports')));
+  if (!isProd) {
+    app.use('/qa-reports', express.static(path.resolve(APP_ROOT, 'public', 'qa-reports')));
 
-  app.get('/api/qa/latest', (_req, res) => {
-    const reportFile = path.join(qaLatestDir, 'report.json');
-    if (!fs.existsSync(reportFile)) {
-      res.status(404).json({ error: 'No automated QA report has been generated yet.' });
-      return;
-    }
-    try {
-      const parsed = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
-      res.json(parsed);
-    } catch {
-      res.status(500).json({ error: 'Latest QA report file could not be read.' });
-    }
-  });
-
-  app.get('/api/qa/latest/markdown', (_req, res) => {
-    const mdFile = path.join(qaLatestDir, 'qa-report.md');
-    if (!fs.existsSync(mdFile)) {
-      res.status(404).type('text/plain').send('No QA Markdown report has been generated yet.');
-      return;
-    }
-    try {
-      res.type('text/markdown; charset=utf-8').send(fs.readFileSync(mdFile, 'utf8'));
-    } catch {
-      res.status(500).type('text/plain').send('Failed to read QA Markdown report.');
-    }
-  });
-
-  app.post('/api/qa/run', (_req, res) => {
-    if (qaRunInFlight) {
-      res.status(409).json({ error: 'An automated QA suite run is already in progress.' });
-      return;
-    }
-    qaRunInFlight = true;
-    const scriptPath = path.resolve(__dirname, 'scripts', 'qa-agent.mjs');
-    const port = Number(process.env.PORT) || 3000;
-
-    execFile(
-      process.execPath,
-      [scriptPath],
-      {
-        cwd: __dirname,
-        timeout: 180_000,
-        maxBuffer: 8 * 1024 * 1024,
-        env: {
-          ...process.env,
-          QA_BASE_URL: `http://127.0.0.1:${port}`,
-        },
-      },
-      (err) => {
-        qaRunInFlight = false;
-        const reportFile = path.join(qaLatestDir, 'report.json');
-        if (fs.existsSync(reportFile)) {
-          try {
-            const parsed = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
-            res.status(err && !parsed.passed ? 200 : 200).json(parsed);
-            return;
-          } catch {
-            // Fall through to error
-          }
-        }
-        res.status(500).json({
-          error:
-            err instanceof Error
-              ? `Automated QA execution failed: ${err.message}`
-              : 'Automated QA execution failed.',
-        });
+    app.get('/api/qa/latest', (_req, res) => {
+      const reportFile = path.join(qaLatestDir, 'report.json');
+      if (!fs.existsSync(reportFile)) {
+        res.status(404).json({ error: 'No automated QA report has been generated yet.' });
+        return;
       }
-    );
-  });
+      try {
+        const parsed = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+        res.json(parsed);
+      } catch {
+        res.status(500).json({ error: 'Latest QA report file could not be read.' });
+      }
+    });
 
-  const isProd = process.env.NODE_ENV === 'production';
+    app.get('/api/qa/latest/markdown', (_req, res) => {
+      const mdFile = path.join(qaLatestDir, 'qa-report.md');
+      if (!fs.existsSync(mdFile)) {
+        res.status(404).type('text/plain').send('No QA Markdown report has been generated yet.');
+        return;
+      }
+      try {
+        res.type('text/markdown; charset=utf-8').send(fs.readFileSync(mdFile, 'utf8'));
+      } catch {
+        res.status(500).type('text/plain').send('Failed to read QA Markdown report.');
+      }
+    });
+
+    app.post('/api/qa/run', (_req, res) => {
+      if (qaRunInFlight) {
+        res.status(409).json({ error: 'An automated QA suite run is already in progress.' });
+        return;
+      }
+      qaRunInFlight = true;
+      const scriptPath = path.resolve(APP_ROOT, 'scripts', 'qa-agent.mjs');
+      const port = Number(process.env.PORT) || 3000;
+      // Strip server secrets from QA subprocess environment
+      const childEnv: NodeJS.ProcessEnv = { ...process.env, QA_BASE_URL: `http://127.0.0.1:${port}` };
+      delete childEnv.GEMINI_API_KEY;
+      delete childEnv.APP_ACCESS_TOKEN;
+
+      execFile(
+        process.execPath,
+        [scriptPath],
+        {
+          cwd: APP_ROOT,
+          timeout: 180_000,
+          maxBuffer: 8 * 1024 * 1024,
+          env: childEnv,
+        },
+        (err) => {
+          qaRunInFlight = false;
+          const reportFile = path.join(qaLatestDir, 'report.json');
+          if (fs.existsSync(reportFile)) {
+            try {
+              const parsed = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+              res.status(200).json(parsed);
+              return;
+            } catch {
+              // Fall through to error
+            }
+          }
+          res.status(500).json({
+            error:
+              err instanceof Error
+                ? `Automated QA execution failed: ${err.message}`
+                : 'Automated QA execution failed.',
+          });
+        }
+      );
+    });
+  }
+
+  // Ensure unmatched /api/* routes (including disabled /api/qa/* in prod) return JSON 404, never SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -2572,7 +2645,7 @@ ${JSON.stringify({
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath = path.resolve(APP_ROOT, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -2582,7 +2655,7 @@ ${JSON.stringify({
   const PORT = Number(process.env.PORT) || 3000;
   // Bind strictly to loopback (127.0.0.1) by default so LAN/Wi-Fi devices cannot reach local APIs;
   // Docker sets ENV HOST=0.0.0.0 explicitly when containerized.
-  const HOST = process.env.HOST || '127.0.0.1';
+  const HOST = configuredHost;
   app.listen(PORT, HOST, () => {
     console.log(`VagaPilot server running on http://${HOST}:${PORT}`);
   });
