@@ -59,7 +59,7 @@ export function buildNativeChromeExtensionFiles(
   const manifest = {
     manifest_version: 3,
     name: 'VagaPilot Copilot Side Panel',
-    version: '2.6.0',
+    version: '2.7.0',
     description:
       'Lightweight, zero-freeze Chrome Side Panel for VagaPilot: disabled on localhost/non-job tabs, PT-BR/EN auto-locale, 4-tier match scoring, and universal React-Select + repeater autofill.',
     permissions: ['sidePanel', 'activeTab', 'tabs', 'scripting', 'storage'],
@@ -370,7 +370,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 
 // Background-persisted Deep Audit runner: keeps Deep Audit alive in the MV3 Service Worker
 // even when the user switches to localhost:3000 or another tab (writes directly to chrome.storage.local).
-const BG_SCAN_CACHE_KEY = 'vp_scan_cache_v4';
+const BG_SCAN_CACHE_KEY = 'vp_scan_cache_v5';
 const BG_INFLIGHT_KEY = 'vp_inflight_matches';
 const BG_SCAN_CACHE_MAX = 30;
 const bgInFlightPromises = new Map();

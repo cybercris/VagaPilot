@@ -186,17 +186,17 @@ export function CopilotDrawer({
   }, [activeJob, activeResume, settings]);
 
   useEffect(() => {
-    if (!analyzingMatch) {
+    if (!analyzingMatch && !deepAuditing) {
       setScanElapsedSec(0);
       return;
     }
     const id = window.setInterval(() => setScanElapsedSec((s) => s + 1), 1000);
     return () => window.clearInterval(id);
-  }, [analyzingMatch]);
+  }, [analyzingMatch, deepAuditing]);
 
   if (!open) return null;
 
-  const handleAnalyzeMatch = async (mode: 'fast' | 'deep' = 'fast') => {
+  const handleAnalyzeMatch = async (mode: 'fast' | 'deep' = 'deep', force = false) => {
     // Strict synchronous lock prevents rapid double-clicks from spawning duplicate Gemini calls
     if (matchInFlightRef.current || analyzingMatch || deepAuditing) return;
     matchInFlightRef.current = true;
@@ -207,7 +207,7 @@ export function CopilotDrawer({
       setAnalyzingMatch(true);
     }
     try {
-      const forceRefresh = mode === 'deep' || Boolean(currentEvidence);
+      const forceRefresh = force || Boolean(currentEvidence);
       const evidence = await analyzeJobMatch(
         activeResume,
         activeJob,
@@ -453,18 +453,18 @@ export function CopilotDrawer({
               </div>
               <button
                 type="button"
-                onClick={() => handleAnalyzeMatch('fast')}
-                disabled={analyzingMatch}
-                className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                onClick={() => handleAnalyzeMatch('deep', Boolean(currentEvidence))}
+                disabled={analyzingMatch || deepAuditing}
+                className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
               >
-                {analyzingMatch ? (
+                {analyzingMatch || deepAuditing ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Target className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  {analyzingMatch
-                    ? `Scanning ${scanElapsedSec}s...`
+                  {analyzingMatch || deepAuditing
+                    ? `Hydrogen ${scanElapsedSec}s...`
                     : currentEvidence
                     ? 'Re-scan'
                     : 'Analyze Fit'}
@@ -487,7 +487,7 @@ export function CopilotDrawer({
                 <div className="text-center space-y-1.5">
                   <Target className="w-5 h-5 text-emerald-500 mx-auto" />
                   <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                    {analyzingMatch
+                    {analyzingMatch || deepAuditing
                       ? `Deep Hydrogen Audit Running (${scanElapsedSec}s)...`
                       : `Score ${activeResume.label} against ${activeJob.company}`}
                   </p>
@@ -537,22 +537,25 @@ export function CopilotDrawer({
                         <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
                           Overall Match
                         </span>
-                        {currentEvidence?.tier === 'deep' ? (
+                        {currentEvidence?.tier === 'deep' && (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                             Hydrogen Deep
                           </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={deepAuditing || analyzingMatch}
-                            onClick={() => handleAnalyzeMatch('deep')}
-                            data-testid="deep-audit-btn"
-                            className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                            title="Run deeper verification with Gemini 4 Hydrogen (cached 7d)"
-                          >
-                            {deepAuditing ? 'Refining (Hydrogen)...' : 'Deep Audit (Hydrogen)'}
-                          </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={deepAuditing || analyzingMatch}
+                          onClick={() => handleAnalyzeMatch('deep', true)}
+                          data-testid="deep-audit-btn"
+                          className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          title="Run fresh parallel verification with Gemini 4 Hydrogen (cached 7d)"
+                        >
+                          {deepAuditing
+                            ? 'Refining (Hydrogen)...'
+                            : currentEvidence?.tier === 'deep'
+                            ? 'Re-audit (Hydrogen)'
+                            : 'Deep Audit (Hydrogen)'}
+                        </button>
                       </div>
                       <span
                         className={`font-mono text-4xl font-bold tabular-nums tracking-tight ${

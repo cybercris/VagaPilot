@@ -212,7 +212,7 @@ export const ACTION_TOKEN_ESTIMATES: ActionTokenEstimate[] = [
 export function resolveActionFromRoute(routePath: string, body?: Record<string, unknown>): TokenCallContext {
   const p = String(routePath || '').toLowerCase();
   if (p.includes('/match')) {
-    const isDeep = body?.mode === 'deep';
+    const isDeep = body?.mode !== 'fast';
     return isDeep
       ? { actionKey: 'match_deep', actionLabel: 'Deep Audit (Hydrogen)' }
       : { actionKey: 'match_fast', actionLabel: 'Match Rápido da Vaga' };

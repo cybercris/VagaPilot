@@ -100,7 +100,7 @@ export async function analyzeJobMatch(
   job: JobPosting,
   options: GeminiClientOptions,
   forceRefresh = false,
-  mode: 'fast' | 'deep' = 'fast'
+  mode: 'fast' | 'deep' = 'deep'
 ): Promise<MatchEvidence> {
   return postAi<
     MatchEvidence,

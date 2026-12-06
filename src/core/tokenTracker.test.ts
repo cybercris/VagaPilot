@@ -7,7 +7,8 @@ import {
   tokenContext,
 } from './tokenTracker';
 
-test('tokenTracker: resolves route names accurately including Deep vs Fast Match', () => {
+test('tokenTracker: resolves route names accurately including Deep (default) vs Fast Match', () => {
+  assert.equal(resolveActionFromRoute('/match').actionKey, 'match_deep');
   assert.equal(resolveActionFromRoute('/match', { mode: 'deep' }).actionKey, 'match_deep');
   assert.equal(resolveActionFromRoute('/match', { mode: 'fast' }).actionKey, 'match_fast');
   assert.equal(resolveActionFromRoute('/autofill').actionKey, 'autofill_ai');

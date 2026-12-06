@@ -249,5 +249,39 @@ test('computes 4-tier OwlApply-grade ratings (excellent/good/fair/missing) and X
   assert.equal(score.overallScore, 70);
 });
 
+test('extractJdCatalogSkills detects complete Grupo Boticario Gupy React Native stack including Diferenciais', () => {
+  const gupyJd = `
+    REQUISITOS E QUALIFICAÇÕES
+    Desenvolvimento mobile: React Native, TypeScript, GraphQL.
+    Plataformas nativas e lojas: Android e iOS, App Store e Google Play Store.
+    Notificações push: push notification, Firebase Cloud Messaging (FCM), Salesforce Marketing Cloud.
+    Testes: Jest / React Native Testing Library, Maestro.
+    Observabilidade e release: Sentry e New Relic, Bitrise, CI/CD (GitHub Actions), Firebase.
+    Arquitetura: mini apps usando Re.Pack e Module Federation.
+    IA no desenvolvimento: assistentes de IA para codificação.
+  `;
+  const skills = extractJdCatalogSkills(gupyJd, 24);
+  for (const expected of [
+    'React Native',
+    'TypeScript',
+    'GraphQL',
+    'Android',
+    'iOS',
+    'Jest',
+    'React Native Testing Library',
+    'Maestro',
+    'Sentry / New Relic',
+    'Bitrise',
+    'CI/CD',
+    'GitHub Actions',
+    'Firebase',
+    'Push Notifications (FCM / Salesforce Marketing Cloud)',
+    'Re.Pack / Module Federation',
+    'AI-assisted development',
+  ]) {
+    assert.ok(skills.includes(expected), `Expected skill "${expected}" to be detected in Gupy JD, got: ${skills.join(', ')}`);
+  }
+});
+
 
 

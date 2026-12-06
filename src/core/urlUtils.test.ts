@@ -84,13 +84,13 @@ test('buildHiringCafeUrl encodes searchState query cleanly', () => {
   );
 });
 
-test('buildChromeExtensionFiles generates valid v2.6.0 lightweight Manifest V3 Side Panel bundle with OwlApply UI, quick actions, and repeater autofill', () => {
+test('buildChromeExtensionFiles generates valid v2.7.0 lightweight Manifest V3 Side Panel bundle with OwlApply UI, quick actions, and repeater autofill', () => {
   const files = buildChromeExtensionFiles('https://vagapilot.example.com/');
   assert.equal(files.length, 7);
 
   const manifest = JSON.parse(files.find((f) => f.filename === 'manifest.json')!.content);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.6.0');
+  assert.equal(manifest.version, '2.7.0');
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
   assert.ok(manifest.permissions.includes('scripting'));
   assert.ok(manifest.permissions.includes('storage'));
@@ -122,7 +122,7 @@ test('buildChromeExtensionFiles generates valid v2.6.0 lightweight Manifest V3 S
   assert.ok(spJs.includes('chrome.storage.onChanged'));
   assert.ok(spJs.includes('vagapilot_v1_active_resume_id'));
   assert.ok(spJs.includes('vagapilot_v1_tracked_jobs'));
-  assert.ok(spJs.includes('vp_scan_cache_v4'));
+  assert.ok(spJs.includes('vp_scan_cache_v5'));
   assert.ok(spJs.includes('qa-save-job-btn'));
   assert.ok(spJs.includes('qa-cover-btn'));
   assert.ok(spJs.includes('qa-rewrite-btn'));

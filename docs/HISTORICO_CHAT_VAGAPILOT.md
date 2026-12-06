@@ -179,7 +179,7 @@
 
 ---
 
-### `v3.4.0` — Trava 4-Camadas contra Duplo Clique no Deep Audit & Frota Multi-Agente Paralela/Contínua (Padrão Replicável de Mercado) *(Versão Atual)*
+### `v3.4.0` — Trava 4-Camadas contra Duplo Clique no Deep Audit & Frota Multi-Agente Paralela/Contínua (Padrão Replicável de Mercado) (`5d1f594`)
 - **Prompt-chave:**
   - Corrigir múltiplos disparos ao clicar repetidamente em "Auditoria Profunda", resolver o viés do agente de QA criando um **QA Clean-Room Black-Box** sem contexto do chat, e estruturar toda a frota de agentes seguindo os melhores padrões de IA de 2025/2026 (execução paralela e contínua, Dependabot/Dependency Guardian, Security Guardian, Clean-Room QA e Product Critic) com skills e blueprint replicáveis para projetos futuros.
 - **Estado entregue & verificado:**
@@ -188,6 +188,17 @@
   - **Dependency & Supply-Chain Guardian (`scripts/dep-guardian-agent.mjs` + `.github/dependabot.yml`):** auditoria de `npm outdated`, `npm audit`, lockfile e Dependabot semanal (`npm`, `github-actions`, `docker`).
   - **Orquestrador Paralelo & CI Contínuo (`scripts/agents-orchestrator.mjs`, `npm run agents:all`, MCP `vagapilot_run_agent_fleet`, `.github/workflows/multi-agent-ci.yml`):** executa todos os agentes especialistas em paralelo e consolida em `public/qa-reports/fleet/fleet-report.md`.
   - **Padrão Replicável para Projetos Futuros:** `.agent/skills/multi-agent-engineering-standard/SKILL.md` + `docs/MULTI_AGENT_BLUEPRINT.md`.
+
+---
+
+### `v3.5.0` — Deep Audit (`gemini-4-hydrogen` Paralelo 3-Vias) como Padrão do Match Analysis & Extração Exaustiva 1-para-1 (Paridade OwlApply na Gupy e Todos os ATS) *(Versão Atual)*
+- **Prompt-chave:**
+  - Atingir extração 100% completa de habilidades, requisitos e responsabilidades igual ao OwlApply na vaga do Grupo Boticário (Gupy) e tornar o **Deep Audit (`gemini-4-hydrogen`) o padrão direto** do Match Analysis sem passar antes pelo `flash-lite`.
+- **Estado entregue & verificado:**
+  - **Deep Audit Paralelo em 3 Vias como Padrão (`server.ts`, `geminiService.ts`, `CopilotDrawer.tsx`, `tokenTracker.ts`, Extensão `v2.7.0`):** `/api/ai/match` agora roda `gemini-4-hydrogen` por padrão (`isDeepMode = mode !== 'fast'`) em 3 chamadas paralelas (`skills` | `requirements` | `responsibilities`) com prefixo compartilhado cacheável, `AbortSignal.timeout(35_000)` por chamada (impedindo travamentos de socket) e cache persistente `hydrogen-v7::` de 7 dias (`15–42ms` em cache quente).
+  - **Extração 1-para-1 Sem Vazamento de CV (`server.ts` + `src/core/scoring.ts`):** ampliação do `SKILL_SYNONYM_CATALOG` com stack Mobile/Observabilidade/Push/CI (`Android`, `iOS`, `React Native Testing Library`, `Maestro`, `Sentry / New Relic`, `Bitrise`, `Firebase`, `Push Notifications (FCM / Salesforce Marketing Cloud)`, `Re.Pack / Module Federation`, `IA assistida`), remoção de boilerplate Gupy PT-BR (`INFORMAÇÕES ADICIONAIS`, `ETAPAS DO PROCESSO`, `SOBRE O GRUPO`) e regra estrita anti-vazamento de skills do CV.
+  - **Extensão Chrome `v2.7.0` (`vp_scan_cache_v5`):** seleção inteligente do container DOM mais rico (`<main>` em vez de sub-bloco `[data-testid="job-description"]`), Deep Audit direto como padrão via MV3 Service Worker (`VP_BG_DEEP_AUDIT`) preservando cache quente de 7 dias no servidor.
+  - **Benchmarks Ao Vivo & Frota Multi-Agente:** Gupy Grupo Boticário extraiu **20 skills / 19 requisitos / 14/14 responsabilidades** (`42ms` cache); VTEX extraiu **4 skills exatas (0 vazamentos do CV) / 10 requisitos / 3 responsabilidades** (`24.5s` frio / `15ms` cache); `npm run agents:all` **5/5 PASS (98/100 em 14.1s)** com 37/37 testes unitários verdes.
 
 ---
 

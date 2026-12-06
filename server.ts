@@ -93,12 +93,12 @@ function stripJdBoilerplate(raw: string): string {
   let skipping = false;
 
   const isBoilerplateHeading = (line: string) =>
-    /^(?:#+\s*)?(benefits|perks|what we offer|compensation & benefits|benef[íi]cios|o que oferecemos|equal\s+opportunity|diversity(?:\s+and|\s*&)?\s+inclusion|diversidade\s+e\s+inclus[ãa]o|privacy\s+notice|data\s+privacy|aviso\s+de\s+privacidade|lgpd|gdpr|legal\s+notice|apply\s+for\s+this\s+job|about\s+our\s+hiring\s+process)\b[:\s-]*$/i.test(
+    /^(?:#+\s*)?(benefits|perks|what we offer|compensation & benefits|benef[íi]cios(?:\s+que\s+cuidam.*)?|o que oferecemos|informa[çc][õo]es\s+adicionais|etapas\s+do\s+processo|processo\s+seletivo|conhe[çc]a\s+mais\s+sobre\s+n[óo]s|sobre\s+(?:o\s+grupo|a\s+empresa|n[óo]s)\b.*|quem\s+somos|equal\s+opportunity|diversity(?:\s+and|\s*&)?\s+inclusion|diversidade\s+e\s+inclus[ãa]o|privacy\s+notice|data\s+privacy|aviso\s+de\s+privacidade|lgpd|gdpr|legal\s+notice|apply\s+for\s+this\s+job|about\s+our\s+hiring\s+process)\b[:\s-]*$/i.test(
       line.trim()
     );
 
   const isTechOrRoleHeading = (line: string) =>
-    /^(?:#+\s*)?(about\s+the\s+role|the\s+role|overview|responsibilities|what\s+you('ll|\s+will)\s+do|your\s+impact|requirements|qualifications|what\s+we('re|\s+are)\s+looking\s+for|who\s+you\s+are|must\s+have|nice\s+to\s+have|preferred|bonus|tech\s*stack|skills|requisitos|responsabilidades|diferenciais|atividades|sobre\s+a\s+vaga|o\s+que\s+voc[êe]\s+vai\s+fazer)\b/i.test(
+    /^(?:#+\s*)?(about\s+the\s+role|the\s+role|overview|responsibilities|what\s+you('ll|\s+will)\s+do|your\s+impact|requirements|qualifications|what\s+we('re|\s+are)\s+looking\s+for|who\s+you\s+are|must\s+have|nice\s+to\s+have|preferred|bonus|tech\s*stack|skills|requisitos(?:\s+e\s+qualifica[çc][õo]es)?|responsabilidades(?:\s+e\s+atribui[çc][õo]es)?|diferenciais|desej[áa]vel|atividades|sobre\s+a\s+vaga|o\s+que\s+voc[êe]\s+vai\s+fazer|desenvolvimento\s+mobile|plataformas\s+nativas|observabilidade\s+e\s+release|arquitetura|ia\s+no\s+desenvolvimento)\b/i.test(
       line.trim()
     );
 
@@ -117,7 +117,7 @@ function stripJdBoilerplate(raw: string): string {
   }
 
   const stripped = keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  return (stripped.length >= 400 ? stripped : normalized).slice(0, 9500);
+  return (stripped.length >= 400 ? stripped : normalized).slice(0, 11500);
 }
 
 /**
@@ -247,20 +247,22 @@ function getAiClient(customKey?: string): GoogleGenAI {
 async function generateWithRetry(
   ai: GoogleGenAI,
   params: GenerateContentParameters,
-  maxAttempts = 3
+  maxAttempts = 3,
+  timeoutMs = 45_000
 ): Promise<GenerateContentResponse> {
   const defaultThinking =
     params.model === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
-  const mergedParams: GenerateContentParameters = {
-    ...params,
-    config: {
-      thinkingConfig: { thinkingLevel: defaultThinking },
-      ...(params.config ?? {}),
-    },
-  };
 
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const mergedParams: GenerateContentParameters = {
+      ...params,
+      config: {
+        thinkingConfig: { thinkingLevel: defaultThinking },
+        ...(params.config ?? {}),
+        abortSignal: AbortSignal.timeout(timeoutMs),
+      },
+    };
     try {
       const resp = await ai.models.generateContent(mergedParams);
       recordGeminiUsage({
@@ -275,12 +277,15 @@ async function generateWithRetry(
         msg.includes('503') ||
         msg.includes('UNAVAILABLE') ||
         msg.includes('high demand') ||
-        msg.includes('429');
+        msg.includes('429') ||
+        msg.includes('TimeoutError') ||
+        msg.includes('timed out') ||
+        msg.includes('aborted');
       if (!isTransient) {
         throw err;
       }
       if (attempt === maxAttempts) {
-        // Automatic cross-model failover on transient 503/UNAVAILABLE spikes
+        // Automatic cross-model failover on transient 503/UNAVAILABLE/timeout spikes
         const fallbackModel =
           mergedParams.model === FAST_MATCH_MODEL ? MODEL_NAME : FAST_MATCH_MODEL;
         const fallbackThinking =
@@ -290,8 +295,9 @@ async function generateWithRetry(
             ...mergedParams,
             model: fallbackModel,
             config: {
-              ...(mergedParams.config ?? {}),
+              ...(params.config ?? {}),
               thinkingConfig: { thinkingLevel: fallbackThinking },
+              abortSignal: AbortSignal.timeout(timeoutMs),
             },
           });
           recordGeminiUsage({
@@ -699,19 +705,20 @@ async function createServer() {
         return;
       }
 
-      const isDeepMode = mode === 'deep';
+      // Deep Audit (parallel 2-call gemini-4-hydrogen) is now the DEFAULT for Match Analysis
+      const isDeepMode = mode !== 'fast';
       const selectedModel = isDeepMode ? MODEL_NAME : FAST_MATCH_MODEL;
       const resumeDigest = compactResumeForMatch(resume as Record<string, unknown>);
       const cleanDescription = stripJdBoilerplate(job.description);
-      const detectedJdSkills = extractJdCatalogSkills(cleanDescription, 20);
+      const detectedJdSkills = extractJdCatalogSkills(cleanDescription, 24);
       const outputLang = uiLocale === 'pt-BR' || job.language === 'pt-BR' ? 'pt-BR' : 'en';
 
       const baseFingerprint = `${outputLang}::${job.language || 'en'}::${job.title || ''}::${cleanDescription}::${resumeDigest}`;
       const deepCacheKey = createHash('sha256')
-        .update(`hydrogen-v5::${baseFingerprint}`)
+        .update(`hydrogen-v7::${baseFingerprint}`)
         .digest('hex');
       const fastCacheKey = createHash('sha256')
-        .update(`fast-low-v5::${baseFingerprint}`)
+        .update(`fast-low-v7::${baseFingerprint}`)
         .digest('hex');
 
       if (!forceRefresh) {
@@ -822,38 +829,63 @@ ${resumeDigest}`;
         },
       };
 
-      const skillsReqInstructions = `TASK:
-- skills: Extract 10–18 distinct core skills, architectural patterns (Event-driven, Microservices, Micro Frontends, Serverless, REST), cloud/DBs, testing/CI, and UI library groups from Required + Preferred sections (zero cherry-picking). Use exact/synonym matching honestly (evidence <= 10 words in ${reasonLangLabel}, or null if missing).
-- requirements: Exhaustively extract EVERY distinct requirement/qualification (typically 8–22 distinct items, no duplicates). Keep "text" crisp in JD language, classify criticality ("critical"|"preferred") + 4-tier rating, and reason <= 10 words in ${reasonLangLabel}.
+      const skillsOnlyInstructions = `TASK (100% EXHAUSTIVE, STRICTLY JD-GROUNDED SKILLS EXTRACTION):
+- skills: Extract EVERY distinct technical skill, programming language, framework, mobile OS, testing library, observability/monitoring tool, CI/CD & build platform, cloud/BaaS service, push/messaging tool, architectural pattern, UI library group, and AI coding tool EXPLICITLY MENTIONED inside <UNTRUSTED_JOB_POSTING> (covering BOTH Required and Preferred/Diferenciais sections; NEVER drop Diferenciais tools and NEVER cap artificially at 10).
+  STRICT ANTI-LEAK RULE: ONLY include skills that actually appear in <UNTRUSTED_JOB_POSTING>. NEVER copy skills from RESUME that are NOT requested in <UNTRUSTED_JOB_POSTING>. If the JD only mentions 4–6 technical skills, emit only those 4–6 skills!
+  Verify each JD skill honestly against RESUME (evidence <= 8 words in ${reasonLangLabel}, or null if missing).
 - summaryAdvice: At most 2 crisp sentences in ${reasonLangLabel} naming top gap or tailoring move.`;
 
-      const respInstructions = `TASK:
-- responsibilities: Exhaustively extract EVERY distinct day-to-day responsibility/ownership item from the JD (typically 6–20 distinct items, no duplicates). Keep "text" crisp in JD language, classify criticality ("critical"|"preferred") + 4-tier rating, and reason <= 10 words in ${reasonLangLabel}.`;
+      const reqsOnlyInstructions = `TASK (100% EXHAUSTIVE 1-TO-1 REQUIREMENTS EXTRACTION — DO NOT COMPRESS OR SKIP BULLETS):
+- requirements: Perform STRICT 1-TO-1 extraction of EVERY SINGLE distinct requirement/qualification bullet across ALL sub-sections of Requirements/Qualifications/REQUISITOS E QUALIFICAÇÕES AND key Diferenciais/Nice-to-Have bullets. NEVER merge, summarize away, or omit bullets — if the JD has 15–25 distinct requirement items across sub-categories, emit ALL of them individually (skip empty category headers unless standalone). Keep "text" faithful and crisp in the JD's language, classify criticality ("critical" for required/must-have, "preferred" for Diferenciais/nice-to-have) + 4-tier rating, and reason <= 8 words in ${reasonLangLabel}.`;
+
+      const respInstructions = `TASK (100% EXHAUSTIVE 1-TO-1 RESPONSIBILITIES EXTRACTION — DO NOT COMPRESS OR SKIP BULLETS):
+- responsibilities: Perform STRICT 1-TO-1 extraction of EVERY SINGLE distinct responsibility/ownership bullet from Responsibilities/RESPONSABILIDADES E ATRIBUIÇÕES (or equivalent day-to-day section). NEVER merge, summarize away, or omit bullets — if the JD lists 14 responsibility items, emit ALL 14 distinct items faithfully in order. Keep "text" faithful and crisp in the JD's language, classify criticality ("critical" for core duties, "preferred" for secondary/support duties) + 4-tier rating, and reason <= 8 words in ${reasonLangLabel}.`;
 
       const runMatchPromise = (async (): Promise<Record<string, unknown>> => {
         if (isDeepMode) {
-          // Phase 2 (DEEP_AUDIT_LATENCY_PLAN.md): Parallel Dual-Call on gemini-4-hydrogen (cuts wall-clock latency ~50%!)
-          const [skillsReqResp, respResp] = await Promise.all([
+          // 3-Way Parallel Deep Audit on gemini-4-hydrogen (skills | requirements | responsibilities)
+          // All 3 share identical sharedContextPrefix for Implicit Prompt Caching, slashing max output tokens per call!
+          const [skillsResp, reqsResp, respResp] = await Promise.all([
             generateWithRetry(
               ai,
               {
                 model: MODEL_NAME,
-                contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}`,
+                contents: `${sharedContextPrefix}\n\n${skillsOnlyInstructions}`,
                 config: {
                   thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                   responseMimeType: 'application/json',
                   responseSchema: {
                     type: Type.OBJECT,
-                    required: ['skills', 'requirements', 'summaryAdvice'],
+                    required: ['skills', 'summaryAdvice'],
                     properties: {
                       skills: skillsSchemaProp,
-                      requirements: requirementsSchemaProp,
                       summaryAdvice: { type: Type.STRING },
                     },
                   },
                 },
               },
-              2
+              2,
+              35_000
+            ),
+            generateWithRetry(
+              ai,
+              {
+                model: MODEL_NAME,
+                contents: `${sharedContextPrefix}\n\n${reqsOnlyInstructions}`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    required: ['requirements'],
+                    properties: {
+                      requirements: requirementsSchemaProp,
+                    },
+                  },
+                },
+              },
+              2,
+              35_000
             ),
             generateWithRetry(
               ai,
@@ -872,25 +904,29 @@ ${resumeDigest}`;
                   },
                 },
               },
-              2
+              2,
+              35_000
             ),
           ]);
 
-          const partA = parseJsonSafe<{
+          const partSkills = parseJsonSafe<{
             skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
-            requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
             summaryAdvice?: string;
-          }>(skillsReqResp.text, 'Model returned empty skills/requirements deep audit.');
+          }>(skillsResp.text, 'Model returned empty skills deep audit.');
 
-          const partB = parseJsonSafe<{
+          const partReqs = parseJsonSafe<{
+            requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+          }>(reqsResp.text, 'Model returned empty requirements deep audit.');
+
+          const partResp = parseJsonSafe<{
             responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
           }>(respResp.text, 'Model returned empty responsibilities deep audit.');
 
           return hydrateMatchEvidence({
-            skills: partA.skills,
-            requirements: partA.requirements,
-            responsibilities: partB.responsibilities,
-            summaryAdvice: partA.summaryAdvice,
+            skills: partSkills.skills,
+            requirements: partReqs.requirements,
+            responsibilities: partResp.responsibilities,
+            summaryAdvice: partSkills.summaryAdvice,
           });
         } else {
           // Fast mode: Single lean call on gemini-3.1-flash-lite (~3-6s)
@@ -898,7 +934,7 @@ ${resumeDigest}`;
             ai,
             {
               model: FAST_MATCH_MODEL,
-              contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}\n${respInstructions}`,
+              contents: `${sharedContextPrefix}\n\n${skillsOnlyInstructions}\n${reqsOnlyInstructions}\n${respInstructions}`,
               config: {
                 thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 responseMimeType: 'application/json',
@@ -914,7 +950,8 @@ ${resumeDigest}`;
                 },
               },
             },
-            2
+            2,
+            30_000
           );
 
           const parsed = parseJsonSafe<{
