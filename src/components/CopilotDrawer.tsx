@@ -109,6 +109,7 @@ export function CopilotDrawer({
   const [scanElapsedSec, setScanElapsedSec] = useState(0);
   const [matchError, setMatchError] = useState<string | null>(null);
   const [deepAuditing, setDeepAuditing] = useState(false);
+  const matchInFlightRef = React.useRef(false);
   const [selectedSkillEvidence, setSelectedSkillEvidence] = useState<{
     name: string;
     matched: boolean;
@@ -196,6 +197,9 @@ export function CopilotDrawer({
   if (!open) return null;
 
   const handleAnalyzeMatch = async (mode: 'fast' | 'deep' = 'fast') => {
+    // Strict synchronous lock prevents rapid double-clicks from spawning duplicate Gemini calls
+    if (matchInFlightRef.current || analyzingMatch || deepAuditing) return;
+    matchInFlightRef.current = true;
     setMatchError(null);
     if (mode === 'deep') {
       setDeepAuditing(true);
@@ -215,6 +219,7 @@ export function CopilotDrawer({
     } catch (err) {
       setMatchError(err instanceof Error ? err.message : 'Match analysis failed.');
     } finally {
+      matchInFlightRef.current = false;
       if (mode === 'deep') {
         setDeepAuditing(false);
       } else {
@@ -539,10 +544,11 @@ export function CopilotDrawer({
                         ) : (
                           <button
                             type="button"
-                            disabled={deepAuditing}
+                            disabled={deepAuditing || analyzingMatch}
                             onClick={() => handleAnalyzeMatch('deep')}
-                            className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-60"
-                            title="Run deeper verification with Gemini 4 Hydrogen (cached 24h)"
+                            data-testid="deep-audit-btn"
+                            className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Run deeper verification with Gemini 4 Hydrogen (cached 7d)"
                           >
                             {deepAuditing ? 'Refining (Hydrogen)...' : 'Deep Audit (Hydrogen)'}
                           </button>

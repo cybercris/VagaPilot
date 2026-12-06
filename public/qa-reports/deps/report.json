@@ -1,0 +1,83 @@
+{
+  "generatedAt": "2026-12-06T14:54:37.948Z",
+  "passed": true,
+  "score": 92,
+  "vulnerabilities": {
+    "info": 0,
+    "low": 0,
+    "moderate": 4,
+    "high": 0,
+    "critical": 0,
+    "total": 4
+  },
+  "dependabotCoverage": {
+    "exists": true,
+    "npm": true,
+    "githubActions": true,
+    "docker": true
+  },
+  "hasLockfile": true,
+  "safeMinorPatchCount": 3,
+  "majorUpgradeCount": 6,
+  "safeMinorPatch": [
+    {
+      "package": "@google/genai",
+      "current": "3.6.1",
+      "wanted": "3.7.0",
+      "latest": "3.7.0",
+      "type": "dependencies"
+    },
+    {
+      "package": "@vitejs/plugin-react",
+      "current": "6.3.0",
+      "wanted": "6.3.1",
+      "latest": "6.3.1",
+      "type": "dependencies"
+    },
+    {
+      "package": "vite",
+      "current": "8.4.0",
+      "wanted": "8.4.1",
+      "latest": "8.4.1",
+      "type": "dependencies"
+    }
+  ],
+  "majorUpgrades": [
+    {
+      "package": "@types/express",
+      "current": "4.17.25",
+      "latest": "5.0.6",
+      "type": "dependencies"
+    },
+    {
+      "package": "@types/node",
+      "current": "22.20.7",
+      "latest": "26.6.11",
+      "type": "dependencies"
+    },
+    {
+      "package": "dotenv",
+      "current": "17.4.2",
+      "latest": "18.0.10",
+      "type": "dependencies"
+    },
+    {
+      "package": "express",
+      "current": "4.22.3",
+      "latest": "5.3.0",
+      "type": "dependencies"
+    },
+    {
+      "package": "lucide-react",
+      "current": "0.546.0",
+      "latest": "1.88.0",
+      "type": "dependencies"
+    },
+    {
+      "package": "motion",
+      "current": "12.43.0",
+      "latest": "15.0.1",
+      "type": "dependencies"
+    }
+  ]
+}

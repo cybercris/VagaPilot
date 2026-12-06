@@ -2237,6 +2237,8 @@ async function handleActivateTailoredCv() {
 }
 
 async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
+  // Strict re-entry guard: NEVER allow double-clicks or concurrent scans while an analysis is in flight
+  if (state.loading) return;
   const cv = getActiveResume();
   if (!cv) {
     state.error = 'Nenhum CV carregado. Clique em Sync ou importe seu backup JSON em ⚙.';
@@ -2253,10 +2255,12 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
 
   let targetNormUrl = state.currentNormalizedUrl;
   let cacheKey = '';
+  let inflightKey = '';
   try {
     const domRes = await readActiveTabDom();
     targetNormUrl = domRes.normUrl;
     cacheKey = getCacheKey(targetNormUrl, cv.id);
+    inflightKey = cacheKey + '::' + mode;
 
     if (!forceRefresh && mode !== 'deep' && state.scanCache[cacheKey]) {
       const hit = state.scanCache[cacheKey];
@@ -2272,9 +2276,11 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
       return;
     }
 
-    if (!forceRefresh && mode !== 'deep' && state.inFlightMatches[cacheKey]) {
+    // Prevent duplicate concurrent deep OR fast audits for the same URL+CV
+    if (state.inFlightMatches[inflightKey] || state.inFlightMatches[cacheKey]) {
+      const existingStart = state.inFlightMatches[inflightKey]?.startedAt || state.inFlightMatches[cacheKey]?.startedAt || startedAt;
       if (state.currentNormalizedUrl === targetNormUrl) {
-        startLoading('Análise em andamento...', state.inFlightMatches[cacheKey].startedAt);
+        startLoading(mode === 'deep' ? 'Auditoria profunda já em andamento...' : 'Análise em andamento...', existingStart);
         render();
       }
       return;
@@ -2288,7 +2294,8 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
     }
 
     const jobSnapshot = domRes.pageJob;
-    state.inFlightMatches[cacheKey] = { startedAt, normUrl: targetNormUrl };
+    state.inFlightMatches[inflightKey] = { startedAt, normUrl: targetNormUrl, mode };
+    state.inFlightMatches[cacheKey] = { startedAt, normUrl: targetNormUrl, mode };
 
     let evidence;
     if (mode === 'deep' && !state.preferTabRelay && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
@@ -2334,6 +2341,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
     }
 
     delete state.inFlightMatches[cacheKey];
+    if (inflightKey) delete state.inFlightMatches[inflightKey];
 
     const savedAt = Date.now();
     const prevSaved = Boolean(state.scanCache[cacheKey]?.savedToTracker);
@@ -2360,6 +2368,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
     }
   } catch (err) {
     if (cacheKey) delete state.inFlightMatches[cacheKey];
+    if (inflightKey) delete state.inFlightMatches[inflightKey];
     if (state.currentNormalizedUrl === targetNormUrl) {
       state.error = err instanceof Error ? err.message : 'Falha na análise da vaga.';
       stopLoading();
@@ -2711,7 +2720,9 @@ function render() {
       html += '<div class="row" style="justify-content:flex-end;">'
         + (state.matchEvidence.tier === 'deep'
           ? '<span class="cache-pill">' + escapeHtml(t('deepDone')) + '</span>'
-          : '<button id="deep-audit-btn" type="button" class="icon-btn">✨ ' + escapeHtml(t('deepAudit')) + '</button>')
+          : '<button id="deep-audit-btn" type="button" class="icon-btn"' + (state.loading ? ' disabled' : '') + '>'
+            + (state.loading ? '⏳ Aguardando...' : '✨ ' + escapeHtml(t('deepAudit')))
+            + '</button>')
         + '</div></div>';
     } else {
       html += '</div>';
@@ -2937,7 +2948,13 @@ function render() {
   });
 
   const deepAuditBtn = document.getElementById('deep-audit-btn');
-  if (deepAuditBtn) deepAuditBtn.addEventListener('click', () => handleAnalyzeMatch(true, 'deep'));
+  if (deepAuditBtn) {
+    deepAuditBtn.addEventListener('click', () => {
+      if (state.loading || deepAuditBtn.disabled) return;
+      deepAuditBtn.disabled = true;
+      handleAnalyzeMatch(true, 'deep');
+    });
+  }
 
   const rescanBtn = document.getElementById('rescan-fields-btn');
   if (rescanBtn) {

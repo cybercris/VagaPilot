@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T13:27:03.011Z",
+  "generatedAt": "2026-12-06T14:54:35.995Z",
   "securityScore": 100,
   "passed": true,
   "countsBySeverity": {
@@ -18,7 +18,7 @@
     {
       "name": "Secrets & Gitignore Hygiene",
       "passed": true,
-      "summary": "131 tracked files scanned (0 secret hit(s))"
+      "summary": "136 tracked files scanned (0 secret hit(s))"
     },
     {
       "name": "Express Server & Runtime Hardening",
