@@ -16,6 +16,8 @@
     "qa:ext": "node scripts/qa-extension-real.mjs",
     "autopilot": "node scripts/autopilot-apply.mjs",
     "sim:user": "node scripts/sim-user-critic.mjs",
+    "security": "node scripts/security-agent.mjs",
+    "security:strict": "node scripts/security-agent.mjs --strict",
     "mcp": "tsx mcp/vagapilot-mcp-server.ts",
     "build:extension": "tsx scripts/export-extension.ts"
   },
@@ -48,5 +50,8 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": ">=1.14.0"
   }
 }

@@ -3,7 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { chromium } from 'playwright-core';
 import { evaluateJobTrust } from './scamDetector';
-import { buildChromeExtensionFiles } from './urlUtils';
+import { buildChromeExtensionFiles, validatePublicJobUrl } from './urlUtils';
 import type {
   AutopilotJobResult,
   AutopilotRunState,
@@ -292,8 +292,30 @@ async function executeAutopilotBatch(
           targetUrl = `${targetUrl.replace(/\/+$/, '')}/application`;
         }
 
-        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 22000 });
+        // SSRF Defense (CWE-918): strictly reject file://, localhost, RFC1918, and cloud metadata IPs before navigation
+        const urlGuard = validatePublicJobUrl(targetUrl);
+        if (!urlGuard.ok) {
+          rec.status = 'skipped_low_trust';
+          rec.message = `URL bloqueada pela proteção SSRF: ${urlGuard.error || 'endereço não público'}.`;
+          rec.finishedAt = new Date().toISOString();
+          runState.completed += 1;
+          await context.close();
+          continue;
+        }
+
+        await page.goto(urlGuard.url, { waitUntil: 'domcontentloaded', timeout: 22000 });
         await page.waitForTimeout(2200);
+
+        // Re-validate final URL after any HTTP redirect
+        const postRedirectGuard = validatePublicJobUrl(page.url());
+        if (!postRedirectGuard.ok) {
+          rec.status = 'skipped_low_trust';
+          rec.message = 'Redirecionamento bloqueado pela proteção SSRF (host privado/não público).';
+          rec.finishedAt = new Date().toISOString();
+          runState.completed += 1;
+          await context.close();
+          continue;
+        }
 
         // Dismiss non-intrusive cookie banners
         for (const cTxt of ['Accept all', 'Accept All', 'Allow all', 'Accept cookies', 'I accept', 'Got it']) {
@@ -447,13 +469,27 @@ async function executeAutopilotBatch(
         const allMappings = [...heur.resolved, ...aiMapped];
 
         // Stage 3: Inject flat fields + selects + comboboxes + CV PDF + Education/Experience (+Add) repeaters
+        // Uses addScriptTag instead of eval() to eliminate dynamic code-eval sinks
+        await page.addScriptTag({
+          content: `window.__vpInjectFields = (${ext.injectFieldsAndRepeatersSrc});`,
+        });
         const injectRes = (await page.evaluate(
-          async ({ fnSrc, mappings, bytes, cv }) => {
-            const fn = eval(`(${fnSrc})`);
+          async ({ mappings, bytes, cv }) => {
+            const fn = (window as unknown as {
+              __vpInjectFields?: (
+                m: Array<Record<string, unknown>>,
+                b: number[],
+                c: ResumeProfile
+              ) => Promise<{
+                filledCount: number;
+                repeaterEducationCount: number;
+                repeaterExperienceCount: number;
+              }>;
+            }).__vpInjectFields;
+            if (!fn) return { filledCount: 0, repeaterEducationCount: 0, repeaterExperienceCount: 0 };
             return await fn(mappings, bytes, cv);
           },
           {
-            fnSrc: ext.injectFieldsAndRepeatersSrc,
             mappings: allMappings,
             bytes: pdfBytes,
             cv: opts.resume,

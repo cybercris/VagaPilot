@@ -119,6 +119,21 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'vagapilot_security_audit',
+    description:
+      'Run the VagaPilot Autonomous Security Agent (secrets leak scan, SAST, Express CSRF/DNS-rebinding/headers/SSRF audit, OWASP LLM01 prompt injection boundary check, Chrome MV3 extension hardening, Firestore/LGPD invariant tests, and npm supply-chain audit) and output structured findings + score.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        strict: {
+          type: 'boolean',
+          description: 'If true, fails when any CRITICAL or HIGH finding exists (default: false).',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function send(message: Record<string, unknown>) {
@@ -275,6 +290,30 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
           {
             type: 'text',
             text: e.stdout || e.stderr || e.message || 'Real-User Simulator failed',
+          },
+        ],
+      };
+    }
+  }
+
+  if (name === 'vagapilot_security_audit') {
+    const cliFlags = ['scripts/security-agent.mjs'];
+    if (args.strict) cliFlags.push('--strict');
+    try {
+      const output = execFileSync('node', cliFlags, {
+        cwd: WORKSPACE_ROOT,
+        encoding: 'utf8',
+        maxBuffer: 12 * 1024 * 1024,
+      });
+      return { content: [{ type: 'text', text: output }] };
+    } catch (err) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: e.stdout || e.stderr || e.message || 'Security audit failed',
           },
         ],
       };

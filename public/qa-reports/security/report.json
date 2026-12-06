@@ -1,0 +1,50 @@
+{
+  "generatedAt": "2026-12-06T13:27:03.011Z",
+  "securityScore": 100,
+  "passed": true,
+  "countsBySeverity": {
+    "CRITICAL": 0,
+    "HIGH": 0,
+    "MEDIUM": 0,
+    "LOW": 0
+  },
+  "npmAudit": {
+    "critical": 0,
+    "high": 0,
+    "moderate": 4,
+    "low": 0
+  },
+  "checks": [
+    {
+      "name": "Secrets & Gitignore Hygiene",
+      "passed": true,
+      "summary": "131 tracked files scanned (0 secret hit(s))"
+    },
+    {
+      "name": "Express Server & Runtime Hardening",
+      "passed": true,
+      "summary": "Checked network binding, CSRF/DNS-rebinding guards, security headers, Playwright SSRF, and LLM01 delimiters"
+    },
+    {
+      "name": "SAST Code Pattern Scan",
+      "passed": true,
+      "summary": "42 source files scanned (0 dangerous sink(s))"
+    },
+    {
+      "name": "Chrome Extension MV3 Security",
+      "passed": true,
+      "summary": "0 extension security finding(s)"
+    },
+    {
+      "name": "Security Invariant Unit Tests",
+      "passed": true,
+      "summary": "17 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam)"
+    },
+    {
+      "name": "Dependency Supply Chain (npm audit)",
+      "passed": true,
+      "summary": "critical=0, high=0, moderate=4, low=0"
+    }
+  ],
+  "findings": []
+}
