@@ -154,7 +154,7 @@
 
 ---
 
-### `v3.2.0` — Otimização Paralela do Deep Audit (`gemini-4-hydrogen`), Cotas Diária/Semanal/Mensal de Tokens, Correção do Flash de Onboarding, Deep Audit em Background na Extensão & Estratégia Open-Source Multi-LLM *(Versão Atual)*
+### `v3.2.0` — Otimização Paralela do Deep Audit (`gemini-4-hydrogen`), Cotas Diária/Semanal/Mensal de Tokens, Correção do Flash de Onboarding, Deep Audit em Background na Extensão & Estratégia Open-Source Multi-LLM (`52581b1`)
 - **Prompt-chave:**
   - Implementar o plano de latência do Deep Audit (`docs/DEEP_AUDIT_LATENCY_PLAN.md`), dar visão completa estilo GitHub Copilot para tokens (Diário, Semanal e Mensal — gasto vs. restante), manter o Deep Audit vivo ao trocar de aba na extensão, eliminar o flash da tela de onboarding ao abrir `localhost:3000` já logado no Google, e criar documentação estratégica separada (visão PO + arquitetura Multi-LLM Gemini/Claude/OpenAI/Ollama) para uma futura versão Open-Source pública.
 - **Estado entregue & verificado:**
@@ -163,6 +163,19 @@
   - **Zero Flash de Onboarding (`src/App.tsx`):** splash de restauração de sessão enquanto `authReady` + hidratação inicial de currículos do Firestore resolvem — usuários já logados no Google entram direto na área logada sem piscar onboarding.
   - **Deep Audit Persistente em Background na Extensão (`chromeExtensionBuilder.ts` + `chromeExtensionSidepanel.ts`):** delegado ao MV3 Service Worker (`VP_BG_DEEP_AUDIT`), escrevendo direto em `chrome.storage.local` e retomando/exibindo automaticamente ao voltar para a aba da vaga.
   - **Estratégia Open-Source & Multi-LLM (`docs/VAGAPILOT_OPENSOURCE_STRATEGY.md`):** plano completo de produto PO (VagaPilot Personal vs. `vagapilot-oss`), corte de escopo, arquitetura `LlmProvider` agnóstica (**Gemini, Claude, OpenAI, Ollama local**), distribuição zero-backend e playbook de lançamento no LinkedIn.
+
+---
+
+### `v3.3.0` — Skill & Agente Autônomo de Segurança (`vagapilot-security-guardian`), Ferramenta MCP & Hardening Completo AppSec/OWASP (`100/100`) *(Versão Atual)*
+- **Prompt-chave:**
+  - Criar skill e agente dedicado para manter o VagaPilot continuamente blindado contra vulnerabilidades modernas (OWASP Web, OWASP LLM, extensão Chrome, Firebase, vazamento de credenciais e cadeia de suprimentos).
+- **Estado entregue & verificado:**
+  - **Skill, Workflow & Agente Executável:** `.agent/skills/vagapilot-security-guardian/SKILL.md`, `.agent/workflows/security-audit.md`, `scripts/security-agent.mjs` (`npm run security` / `npm run security:strict`), e ferramenta MCP `vagapilot_security_audit` em `mcp/vagapilot-mcp-server.ts` gerando `public/qa-reports/security/security-report.md` e `report.json`.
+  - **Hardening completo de todos os achados da 1ª auditoria (`0/100 → 100/100`, 0 CRITICAL / 0 HIGH):**
+    - `server.ts`: bind padrão em `127.0.0.1` (`HOST=0.0.0.0` apenas no `Dockerfile`), proteção contra DNS Rebinding (allowlist de `Host`), proteção CSRF cross-site em `/api/*` (`Sec-Fetch-Site` + `Origin`), desabilitado `x-powered-by`, headers defensivos (`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `COOP: same-origin-allow-popups`) e delimitadores `<UNTRUSTED_JOB_POSTING>` contra Prompt Injection (OWASP LLM01).
+    - `autopilotRunner.ts`: proteção SSRF pré e pós-redirect via `validatePublicJobUrl()` (bloqueando `file://`, `localhost`, RFC1918, metadata cloud) e eliminação completa de `eval()` via `page.addScriptTag()`.
+    - Extensão MV3 (`chromeExtensionBuilder.ts` + `chromeExtensionSidepanel.ts`): verificação `sender?.id === chrome.runtime.id`, validação de protocolo `http(s)` em `apiOrigin` e `chrome.tabs.create`.
+    - Dependências (`package.json`): override `@grpc/grpc-js >= 1.14.0` eliminando os 4 alertas HIGH de `npm audit` sem quebrar Firebase v13.
 
 ---
 

@@ -374,10 +374,16 @@ const BG_SCAN_CACHE_KEY = 'vp_scan_cache_v4';
 const BG_INFLIGHT_KEY = 'vp_inflight_matches';
 const BG_SCAN_CACHE_MAX = 30;
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Security (CWE-346): strictly accept messages from this extension's own runtime ID
+  if (sender?.id !== chrome.runtime.id) return false;
   if (!msg || msg.type !== 'VP_BG_DEEP_AUDIT') return false;
   (async () => {
     const { apiOrigin, cacheKey, jobSnapshot, reqBody } = msg;
+    if (!/^https?:\\/\\//i.test(String(apiOrigin || ''))) {
+      sendResponse({ ok: false, error: 'Invalid API origin scheme' });
+      return;
+    }
     const startedAt = Date.now();
     try {
       const st0 = await chrome.storage.local.get([BG_INFLIGHT_KEY]);

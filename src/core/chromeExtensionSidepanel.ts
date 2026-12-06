@@ -2921,7 +2921,7 @@ function render() {
   document.querySelectorAll('[data-similar-url]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const u = btn.getAttribute('data-similar-url');
-      if (u) chrome.tabs.create({ url: u });
+      if (u && /^https?:\\/\\//i.test(u)) chrome.tabs.create({ url: u });
     });
   });
 
