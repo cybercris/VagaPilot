@@ -5,7 +5,7 @@ description: Automated post-prompt QA & visual self-healing agent for VagaPilot.
 
 # VagaPilot Post-Prompt QA & Self-Healing Agent
 
-Run this skill automatically after implementing any feature, UI adjustment, backend route, or Chrome extension update — **before reporting completion to the user**.
+**Token-Conservation Guardrail:** Run this skill **ONLY** when implementing real runtime code, building features, fixing application bugs, or refactoring (`src/`, `server.ts`, or Chrome Extension code). **SKIP** it on docs-only changes, `.md`/skill updates, GitHub UI/ruleset tasks, CI YAML tweaks, or pure Q&A/planning to conserve tokens.
 
 ## Step 1: Static & Unit Verification Gate
 Run all static and unit tests first:

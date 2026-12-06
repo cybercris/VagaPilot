@@ -28,7 +28,9 @@ This skill defines the cohesive multi-agent architecture used in VagaPilot and s
 
 ---
 
-## 3. When to Invoke Which Agent
-- **After every feature or bugfix (before commit & push):** Run `npm.cmd run agents:all` (runs all parallel gates in ~8–12 seconds).
-- **After UI/UX or onboarding changes:** Also run `npm.cmd run sim:user` to evaluate real-user usefulness and visual polish blindly.
+## 3. When to Invoke Which Agent (Strict Token-Conservation Policy)
+- **ONLY run Multi-Agent QA when implementing real code, building features, fixing runtime bugs, or refactoring** (`src/`, `server.ts`, Chrome Extension runtime, or executable `scripts/`).
+- **SKIP Multi-Agent QA on non-code tasks** (documentation/Markdown updates, skill/rule edits, GitHub settings/rulesets, pure Q&A, architecture planning, or minor config/YAML tweaks) to avoid wasting session and LLM tokens.
+- **After real code / feature / refactor changes (before commit & push):** Run `npm.cmd run agents:all` (0 Gemini tokens; runs deterministic parallel gates in ~10–14s).
+- **After major UI/UX or onboarding overhauls ONLY (explicitly budget-aware):** Run `npm.cmd run sim:user` (uses Gemini Vision tokens — do not run routinely on small backend or refactor tasks).
 - **When starting a new future project:** Copy `.agent/skills/`, `.github/dependabot.yml`, `.github/workflows/multi-agent-ci.yml`, and `scripts/*-agent.mjs` into the new repository, adjust `BASE_URL` and domain-specific probes, and you immediately inherit the full multi-agent quality, security, and dependency harness on Day 1.
