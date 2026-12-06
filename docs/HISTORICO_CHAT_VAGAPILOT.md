@@ -191,7 +191,7 @@
 
 ---
 
-### `v3.5.0` — Deep Audit (`gemini-4-hydrogen` Paralelo 3-Vias) como Padrão do Match Analysis & Extração Exaustiva 1-para-1 (Paridade OwlApply na Gupy e Todos os ATS) *(Versão Atual)*
+### `v3.5.0` — Deep Audit (`gemini-4-hydrogen` Paralelo 3-Vias) como Padrão do Match Analysis & Extração Exaustiva 1-para-1 (Paridade OwlApply na Gupy e Todos os ATS) (`21f52ea`)
 - **Prompt-chave:**
   - Atingir extração 100% completa de habilidades, requisitos e responsabilidades igual ao OwlApply na vaga do Grupo Boticário (Gupy) e tornar o **Deep Audit (`gemini-4-hydrogen`) o padrão direto** do Match Analysis sem passar antes pelo `flash-lite`.
 - **Estado entregue & verificado:**
@@ -199,6 +199,16 @@
   - **Extração 1-para-1 Sem Vazamento de CV (`server.ts` + `src/core/scoring.ts`):** ampliação do `SKILL_SYNONYM_CATALOG` com stack Mobile/Observabilidade/Push/CI (`Android`, `iOS`, `React Native Testing Library`, `Maestro`, `Sentry / New Relic`, `Bitrise`, `Firebase`, `Push Notifications (FCM / Salesforce Marketing Cloud)`, `Re.Pack / Module Federation`, `IA assistida`), remoção de boilerplate Gupy PT-BR (`INFORMAÇÕES ADICIONAIS`, `ETAPAS DO PROCESSO`, `SOBRE O GRUPO`) e regra estrita anti-vazamento de skills do CV.
   - **Extensão Chrome `v2.7.0` (`vp_scan_cache_v5`):** seleção inteligente do container DOM mais rico (`<main>` em vez de sub-bloco `[data-testid="job-description"]`), Deep Audit direto como padrão via MV3 Service Worker (`VP_BG_DEEP_AUDIT`) preservando cache quente de 7 dias no servidor.
   - **Benchmarks Ao Vivo & Frota Multi-Agente:** Gupy Grupo Boticário extraiu **20 skills / 19 requisitos / 14/14 responsabilidades** (`42ms` cache); VTEX extraiu **4 skills exatas (0 vazamentos do CV) / 10 requisitos / 3 responsabilidades** (`24.5s` frio / `15ms` cache); `npm run agents:all` **5/5 PASS (98/100 em 14.1s)** com 37/37 testes unitários verdes.
+
+---
+
+### `v3.6.0` — GitHub Ruleset na `main`, Workflow CodeQL (Security + Quality SARIF) & Gate de Cobertura LCOV (`>= 75%`) *(Versão Atual)*
+- **Prompts-chave:**
+  - Configurar o Ruleset de proteção da branch `main` no GitHub para dev solo e adicionar os workflows de **CodeQL + Test Coverage** para habilitar status checks e code scanning no Ruleset.
+- **Estado entregue & verificado:**
+  - **GitHub Repository Ruleset (`Protect main (Solo Dev + Multi-Agent Gate)`):** ativo na `main` com `Repository admin` bypass, bloqueio de deleção/force-push, PR obrigatório com `0` aprovações para dev solo e Copilot Code Review automático.
+  - **CodeQL Security & Quality (`.github/workflows/codeql.yml` + `.github/codeql/codeql-config.yml`):** análise contínua `javascript-typescript` com queries `security-extended` e `security-and-quality` (ignorando bundles minificados em `dist/`, `dev-dist/`, `public/`).
+  - **Gate de Cobertura LCOV sem dependências extras (`scripts/test-coverage-gate.mjs` + `npm run test:coverage` + job `coverage-gate` em `.github/workflows/multi-agent-ci.yml`):** gera `coverage/lcov.info` via cobertura nativa V8 do Node, publica tabela Markdown no `$GITHUB_STEP_SUMMARY` e valida cobertura mínima `>= 75%` (baseline atual: **85.7% de linhas** nos motores `src/core/`).
 
 ---
 
