@@ -97,7 +97,7 @@ async function main() {
   const agentTasks = [
     runAgentProcess('Security Guardian Agent', process.execPath, ['scripts/security-agent.mjs', '--strict']),
     runAgentProcess('Dependency & Supply-Chain Guardian', process.execPath, ['scripts/dep-guardian-agent.mjs', '--strict']),
-    runAgentProcess('TypeScript Strict Gate', process.execPath, [tscBin, '--noEmit']),
+    runAgentProcess('TypeScript Typecheck Gate', process.execPath, [tscBin, '--noEmit']),
     runAgentProcess('Deterministic Unit Test Suite', process.execPath, [
       tsxCli,
       '--test',
@@ -105,6 +105,7 @@ async function main() {
       'src/core/piiSanitizer.test.ts',
       'src/core/autofillEngine.test.ts',
       'src/core/urlUtils.test.ts',
+      'src/core/serverSsrf.test.ts',
       'src/core/gmailService.test.ts',
       'src/core/scamDetector.test.ts',
       'src/core/liveJobHarvester.test.ts',

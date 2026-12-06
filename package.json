@@ -1,16 +1,21 @@
 {
-  "name": "react-example",
+  "name": "vagapilot",
   "private": true,
-  "version": "0.0.0",
+  "version": "3.7.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
-    "build": "vite build",
+    "start": "node dist/server.mjs",
+    "build:client": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs",
+    "build": "npm run build:client && npm run build:server",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/core/scoring.test.ts src/core/piiSanitizer.test.ts src/core/autofillEngine.test.ts src/core/urlUtils.test.ts src/core/gmailService.test.ts src/core/scamDetector.test.ts src/core/liveJobHarvester.test.ts src/core/tokenTracker.test.ts firestore.rules.test.ts",
+    "test": "tsx --test src/core/scoring.test.ts src/core/piiSanitizer.test.ts src/core/autofillEngine.test.ts src/core/urlUtils.test.ts src/core/serverSsrf.test.ts src/core/gmailService.test.ts src/core/scamDetector.test.ts src/core/liveJobHarvester.test.ts src/core/tokenTracker.test.ts firestore.rules.test.ts",
     "test:coverage": "node scripts/test-coverage-gate.mjs",
     "qa": "node scripts/qa-agent.mjs",
     "qa:10sites": "node scripts/qa-autofill-10-sites.mjs",
@@ -26,12 +31,8 @@
     "build:extension": "tsx scripts/export-extension.ts"
   },
   "dependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^3.6.1",
-    "@tailwindcss/vite": "^4.3.3",
-    "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
-    "eslint": "^10.16.0",
     "express": "^4.21.2",
     "firebase": "^13.4.0",
     "jspdf": "^4.2.1",
@@ -39,20 +40,24 @@
     "motion": "^12.23.24",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "vite": "^8.3.0"
+    "react-dom": "^19.0.1"
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@tailwindcss/vite": "^4.3.3",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
+    "eslint": "^10.16.0",
     "playwright-core": "^1.65.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
+    "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0"
   },
   "overrides": {

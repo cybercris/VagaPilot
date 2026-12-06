@@ -1,6 +1,6 @@
 # VagaPilot Clean-Room Black-Box QA Report
 
-- **Generated At:** 2026-12-06T15:16:25.262Z
+- **Generated At:** 2026-12-06T16:06:56.870Z
 - **Score:** **100/100** (PASS)
 - **Probes:** 5/5 passed · Console Errors: 0 · 5xx: 0
 

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T15:39:27.590Z",
+  "generatedAt": "2026-12-06T16:06:49.167Z",
   "securityScore": 100,
   "passed": true,
   "countsBySeverity": {
@@ -23,7 +23,7 @@
     {
       "name": "Express Server & Runtime Hardening",
       "passed": true,
-      "summary": "Checked network binding, CSRF/DNS-rebinding guards, security headers, Playwright SSRF, and LLM01 delimiters"
+      "summary": "Checked loopback bind, prod API auth (APP_ACCESS_TOKEN), CSRF/DNS-rebinding, DNS SSRF, headers, LLM01, ext CORS & non-root Docker"
     },
     {
       "name": "SAST Code Pattern Scan",
@@ -38,7 +38,7 @@
     {
       "name": "Security Invariant Unit Tests",
       "passed": true,
-      "summary": "17 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam)"
+      "summary": "19 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam)"
     },
     {
       "name": "Dependency Supply Chain (npm audit)",

@@ -24,6 +24,7 @@ const TEST_FILES = [
   'src/core/piiSanitizer.test.ts',
   'src/core/autofillEngine.test.ts',
   'src/core/urlUtils.test.ts',
+  'src/core/serverSsrf.test.ts',
   'src/core/gmailService.test.ts',
   'src/core/scamDetector.test.ts',
   'src/core/liveJobHarvester.test.ts',

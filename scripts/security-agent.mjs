@@ -226,10 +226,73 @@ if (!serverCode.includes('UNTRUSTED_JOB_POSTING') && !serverCode.includes('UNTRU
   });
 }
 
+// 2f. Check Production API Auth Guard (CWE-306), DNS SSRF Guard (CWE-918), Extension Allowlist & Non-Root Docker
+if (!serverCode.includes('APP_ACCESS_TOKEN') || !serverCode.includes('timingSafeEqual')) {
+  addFinding({
+    severity: 'HIGH',
+    id: 'SEC-AUTH-01',
+    category: 'Missing Production API Authentication (CWE-306)',
+    title: 'Server lacks fail-closed APP_ACCESS_TOKEN guard for production/non-loopback deployments',
+    file: 'server.ts',
+    detail: 'When deployed on 0.0.0.0/Cloud Run, /api/* endpoints must require a constant-time verified token.',
+    remediation: 'Enforce APP_ACCESS_TOKEN via timingSafeEqual on /api/* (except /api/health) and disable /api/qa/* in NODE_ENV=production.',
+  });
+}
+
+if (!serverCode.includes('validatePublicJobUrlWithDns')) {
+  addFinding({
+    severity: 'MEDIUM',
+    id: 'SEC-SSRF-02',
+    category: 'DNS Rebinding SSRF Defense (CWE-918)',
+    title: 'Server URL fetcher does not validate DNS resolution against private/loopback IP ranges',
+    file: 'server.ts',
+    detail: 'Lexical URL checks alone allow DNS aliases like localtest.me -> 127.0.0.1.',
+    remediation: 'Use validatePublicJobUrlWithDns() (dns.lookup all:true) before fetching external job URLs and redirects.',
+  });
+}
+
+if (!serverCode.includes('ALLOWED_EXTENSION_IDS')) {
+  addFinding({
+    severity: 'LOW',
+    id: 'SEC-CORS-01',
+    category: 'Overly Permissive Extension CORS',
+    title: 'Extension CORS middleware lacks ALLOWED_EXTENSION_IDS pinning support',
+    file: 'server.ts',
+    detail: 'Production deployments should restrict chrome-extension:// CORS to explicitly configured extension IDs.',
+    remediation: 'Support ALLOWED_EXTENSION_IDS env allowlist and disable wildcard chrome-extension:// in production.',
+  });
+}
+
+const dockerfileCode = readSafe('Dockerfile');
+if (dockerfileCode && (!/^\s*USER\s+node\b/m.test(dockerfileCode) || dockerfileCode.includes('npx'))) {
+  addFinding({
+    severity: 'HIGH',
+    id: 'SEC-DOCKER-01',
+    category: 'Container Hardening & Supply Chain',
+    title: 'Dockerfile runs as root or invokes npx at runtime after --omit=dev',
+    file: 'Dockerfile',
+    detail: 'Production container should run pre-bundled dist/server.mjs with `node` under non-root `USER node`.',
+    remediation: 'Bundle server.ts during build stage, copy dist/, switch to `USER node`, and run `CMD ["node", "dist/server.mjs"]`.',
+  });
+}
+
 recordCheck(
   'Express Server & Runtime Hardening',
-  !findings.some((f) => ['SEC-NET-01', 'SEC-CSRF-01', 'SEC-SSRF-01', 'SEC-HDR-01', 'SEC-HDR-02', 'SEC-LLM-01'].includes(f.id)),
-  'Checked network binding, CSRF/DNS-rebinding guards, security headers, Playwright SSRF, and LLM01 delimiters'
+  !findings.some((f) =>
+    [
+      'SEC-NET-01',
+      'SEC-CSRF-01',
+      'SEC-SSRF-01',
+      'SEC-SSRF-02',
+      'SEC-HDR-01',
+      'SEC-HDR-02',
+      'SEC-LLM-01',
+      'SEC-AUTH-01',
+      'SEC-CORS-01',
+      'SEC-DOCKER-01',
+    ].includes(f.id)
+  ),
+  'Checked loopback bind, prod API auth (APP_ACCESS_TOKEN), CSRF/DNS-rebinding, DNS SSRF, headers, LLM01, ext CORS & non-root Docker'
 );
 
 // ============================================================================
@@ -341,6 +404,7 @@ try {
       'firestore.rules.test.ts',
       'src/core/piiSanitizer.test.ts',
       'src/core/urlUtils.test.ts',
+      'src/core/serverSsrf.test.ts',
       'src/core/gmailService.test.ts',
       'src/core/scamDetector.test.ts',
     ],
