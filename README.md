@@ -143,8 +143,15 @@ docker run -p 3000:3000 -e GEMINI_API_KEY=your_key vagapilot
 
 ## Documentation & Agent Skills Index
 
+- **Agent Operating Manual:** [`AGENTS.md`](AGENTS.md) · [`GEMINI.md`](GEMINI.md) · [`docs/README.md`](docs/README.md)
+- **Canonical Engineering Specs ("Do Prompt à Produção"):**
+  - [`docs/01-spec-funcional.md`](docs/01-spec-funcional.md) — Functional Spec & Business Rules (`R1–R6`)
+  - [`docs/02-spec-tecnica.md`](docs/02-spec-tecnica.md) — Technical Spec, APIs & Security Controls
+  - [`docs/03-design-system.md`](docs/03-design-system.md) — Design System, UX States & WCAG 2.2 AA Accessibility
+  - [`docs/04-prd.md`](docs/04-prd.md) — Consolidated PRD & Non-Functional Requirements
+  - [`docs/criterios-aceitacao.md`](docs/criterios-aceitacao.md) — Verifiable BDD Acceptance Criteria
 - **LLM Quick Bootstrap (`/init`):** [`.agent/workflows/init.md`](.agent/workflows/init.md) · [`docs/INIT_LLM_CONTEXT.md`](docs/INIT_LLM_CONTEXT.md)
-- **Living Software Design Document (SDD + Mermaid Diagrams):** [`docs/SDD_VAGAPILOT.md`](docs/SDD_VAGAPILOT.md)
+- **Living Software Design Document (SDD + Mermaid Diagrams + ADRs):** [`docs/SDD_VAGAPILOT.md`](docs/SDD_VAGAPILOT.md)
 - **Chronological Chat History & Versioned Changelog:** [`docs/HISTORICO_CHAT_VAGAPILOT.md`](docs/HISTORICO_CHAT_VAGAPILOT.md)
 - **Security Spec & Firestore Blueprint:** [`security_spec.md`](security_spec.md) · [`firebase-blueprint.json`](firebase-blueprint.json) · [`firestore.rules`](firestore.rules)
 - **Latest QA Verification Report:** [`public/qa-reports/latest/qa-report.md`](public/qa-reports/latest/qa-report.md)

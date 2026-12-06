@@ -1,0 +1,50 @@
+# Especificação Técnica — VagaPilot
+
+> **Escopo:** Como o VagaPilot é arquitetado, persistido, protegido e implantado.
+> **Arquitetura detalhada & ADRs (`ADR-001` a `ADR-018`):** ver [SDD_VAGAPILOT.md](./SDD_VAGAPILOT.md) (não duplicar diagramas aqui).
+
+## Arquitetura
+- **Frontend SPA / PWA:** React 19 + TypeScript + Vite 8 + Tailwind CSS 4 + `vite-plugin-pwa` (com `manualChunks` separando `vendor-react`, `vendor-firebase`, `vendor-pdf` e `vendor-ui`).
+- **Backend BFF:** Express (`server.ts`, compilado para produção via `esbuild` em `dist/server.mjs` e executado com `node dist/server.mjs`).
+- **Extensão Chrome MV3:** Side Panel nativo sem `<iframe>` gerado por `src/core/chromeExtensionBuilder.ts` + `src/core/chromeExtensionSidepanel.ts` (`npm run build:extension` → `vagapilot-extension/`).
+- **Motores de IA:** `@google/genai` com `gemini-4-hydrogen` (Deep Audit paralelo 3 vias padrão em `/api/ai/match`) e `gemini-3.1-flash-lite` (demais fluxos rápidos e failover).
+- **Deploy:** Docker multi-stage (`node:24-alpine`, `USER node` non-root, `CMD ["node", "dist/server.mjs"]`) pronto para Cloud Run ou VPS Linux; ambiente local ligado em `127.0.0.1:3000`.
+
+## Módulos principais
+- `server.ts` — BFF Express, middlewares de segurança, proxy Gemini, cache de match, rate limit e telemetria.
+- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `autofillEngine.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
+- `src/components/` — Workspaces React (`CopilotDrawer`, `ExploreJobs`, `LinkedInEmailApply`, `ResumeStudio`, `JobTracker`, `TokenUsageWidget`, `OnboardingGate`).
+- `scripts/` — Frota multi-agente (`agents-orchestrator.mjs`, `security-agent.mjs`, `dep-guardian-agent.mjs`, `qa-cleanroom-agent.mjs`, `test-coverage-gate.mjs`).
+- `mcp/` — Servidor MCP local (`vagapilot-mcp-server.ts`).
+
+## Persistência e Dados
+- **Cloud Firestore (`firestore.rules`):** `users/{uid}`, `resumes/{id}`, `trackedJobs/{id}`, `interviewReports/{id}` — `default-deny`, `email_verified`, isolamento por `ownerUid`, `hasOnly`/`hasAll` e `serverUpdatedAt == request.time`.
+- **Estado Local do Navegador / Extensão:** `localStorage` (`vagapilot_v1_*`) e `chrome.storage.local` (`vp_scan_cache_v5`, `vp_resumes`, `vp_settings`, `vp_locale`).
+- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v7::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal) e `data/autopilot-history.json`.
+
+## APIs (resumo)
+- `GET  /api/health` — status do servidor e modelos ativos (única rota pública sem token em produção).
+- `POST /api/ai/match` — Deep Audit paralelo 3 vias (`gemini-4-hydrogen` padrão; `mode: 'fast'` opcional) + coalescência `INFLIGHT_MATCHES`.
+- `POST /api/ai/autofill | cover-letter | tailor-resume-honest | parse-resume | fetch-job-url | linkedin-email-draft | chat`
+- `POST /api/jobs/harvest` & `POST /api/jobs/linkedin-organic` — coleta multi-ATS paginada + radar LinkedIn ≤7d.
+- `POST /api/autopilot/run | stop` & `GET /api/autopilot/status` — automação Playwright controlada.
+- `GET  /api/tokens/usage` & `POST /api/tokens/budget` — telemetria e cotas de tokens.
+- `GET  /api/metrics` — métricas operacionais zero-PII.
+- `GET/POST /api/qa/*` — disponível apenas fora de `NODE_ENV=production`.
+
+## Autenticação e autorização
+- **Web/Cloud:** Firebase Auth (Google Sign-In) + Firestore Rules estritas por `ownerUid`.
+- **API em Produção / Non-Loopback:** `APP_ACCESS_TOKEN` verificado via `crypto.timingSafeEqual` (`Authorization: Bearer` ou `X-App-Access-Token`); fail-closed (`503`) se ausente em `NODE_ENV=production` ou `HOST != loopback`.
+- **OAuth Google Workspace (`gmail.send`, `drive.file`):** tokens client-side apenas em memória + modal de confirmação antes de cada escrita.
+
+## Padrões de Engenharia
+- Toda regra de cálculo, sanitização, detecção de golpes e validação SSRF vive em `src/core/` (nunca dentro de componente React).
+- Inputs externos (descrições de vagas, posts) sempre encapsulados em `<UNTRUSTED_JOB_POSTING>` (OWASP LLM01) com `AbortSignal.timeout(...)` explícito.
+- Erros de API padronizados em `{ error: string }` com status HTTP semântico (`400`, `401`, `403`, `404`, `409`, `422`, `429`, `503`).
+- Scripts Node invocam sub-CLIs com `spawnSync(process.execPath, [cli, ...], { shell: false })` (zero `shell: true`, zero `eval()`).
+
+## Performance e segurança
+- **Headers defensivos:** `x-powered-by` desabilitado, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `COOP: same-origin-allow-popups`.
+- **Defesa de rede:** bind padrão `127.0.0.1`, allowlist de `Host` (DNS rebinding), guarda CSRF (`Sec-Fetch-Site` + `Origin`), pin de extensão via `ALLOWED_EXTENSION_IDS`, `trust proxy` em produção e rate limit deslizante em `/api/ai`, `/api/jobs` e `/api/autopilot`.
+- **SSRF:** validação léxica + resolução DNS real (`validatePublicJobUrlWithDns`) em URLs iniciais e em cada redirect.
+- **CI/CD & Cadeia de Suprimentos:** Branch `main` protegida por Ruleset exigindo `Parallel Multi-Agent Gate`, `Test Coverage Gate (LCOV >= 75%)`, `CodeQL` (`security-extended` + `security-and-quality`) e Dependabot semanal.
