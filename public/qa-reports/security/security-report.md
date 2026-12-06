@@ -1,6 +1,6 @@
 # VagaPilot Security Audit Report
 
-- **Generated At:** 2026-12-06T14:54:35.995Z
+- **Generated At:** 2026-12-06T15:16:14.562Z
 - **Security Score:** **100/100** (PASS — 0 CRITICAL / 0 HIGH)
 - **Findings:** CRITICAL=0 · HIGH=0 · MEDIUM=0 · LOW=0
 - **npm audit:** critical=0, high=0, moderate=4, low=0
@@ -8,7 +8,7 @@
 ## Automated Security Checks
 | Check | Status | Summary |
 | --- | --- | --- |
-| Secrets & Gitignore Hygiene | PASS | 136 tracked files scanned (0 secret hit(s)) |
+| Secrets & Gitignore Hygiene | PASS | 150 tracked files scanned (0 secret hit(s)) |
 | Express Server & Runtime Hardening | PASS | Checked network binding, CSRF/DNS-rebinding guards, security headers, Playwright SSRF, and LLM01 delimiters |
 | SAST Code Pattern Scan | PASS | 42 source files scanned (0 dangerous sink(s)) |
 | Chrome Extension MV3 Security | PASS | 0 extension security finding(s) |

@@ -12,7 +12,7 @@
  */
 export function buildSidepanelJs(safeOrigin: string): string {
   return `const DEFAULT_API_ORIGIN = ${JSON.stringify(safeOrigin)};
-const SCAN_CACHE_KEY = 'vp_scan_cache_v4';
+const SCAN_CACHE_KEY = 'vp_scan_cache_v5';
 const SCAN_CACHE_MAX = 30;
 const SESSION_CACHE_MAX = 12;
 
@@ -1190,10 +1190,33 @@ function extractLivePageDom() {
     return list;
   };
 
-  const mainContainer =
-    document.querySelector(
-      '#grnhse_app, .job-post-content, .job-description, [data-testid="job-description"], [data-ui="job-description"], .ashby-job-posting-brief-description, .posting-page, main, article, [role="main"], #content'
-    ) || document.body;
+  // Pick the richest job container so multi-section ATS pages (like Gupy where [data-testid="job-description"]
+  // only wraps the company intro, while <main id="main"> holds Responsibilities + Requirements + Diferenciais)
+  // NEVER get clipped to a single sub-block.
+  const containerSelectors = [
+    '#grnhse_app',
+    '.posting-page',
+    'main',
+    '[role="main"]',
+    'article',
+    '.job-post-content',
+    '.ashby-job-posting-brief-description',
+    '[data-ui="job-description"]',
+    '[data-testid="job-description"]',
+    '.job-description',
+    '#content',
+  ];
+  let mainContainer = document.body;
+  let bestLen = 0;
+  for (const sel of containerSelectors) {
+    const elNode = document.querySelector(sel);
+    if (!elNode) continue;
+    const len = (elNode.innerText || elNode.textContent || '').trim().length;
+    if (len > bestLen && len >= 300) {
+      bestLen = len;
+      mainContainer = elNode;
+    }
+  }
 
   const isGenericHeading = (txt) => {
     const clean = String(txt || '').trim();
@@ -2236,7 +2259,7 @@ async function handleActivateTailoredCv() {
   render();
 }
 
-async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
+async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
   // Strict re-entry guard: NEVER allow double-clicks or concurrent scans while an analysis is in flight
   if (state.loading) return;
   const cv = getActiveResume();
@@ -2262,18 +2285,21 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
     cacheKey = getCacheKey(targetNormUrl, cv.id);
     inflightKey = cacheKey + '::' + mode;
 
-    if (!forceRefresh && mode !== 'deep' && state.scanCache[cacheKey]) {
+    if (!forceRefresh && state.scanCache[cacheKey]) {
       const hit = state.scanCache[cacheKey];
-      if (state.currentNormalizedUrl === targetNormUrl) {
-        state.matchEvidence = hit.evidence;
-        state.savedToTracker = Boolean(hit.savedToTracker);
-        state.cachedScanMeta = { cached: true, savedAt: hit.savedAt };
-        state.selectedSkill = null;
-        stopLoading();
-        saveCurrentSessionSnapshot();
-        render();
+      // Use instant local cache when it already satisfies the requested tier (or is a deep Hydrogen audit)
+      if (mode !== 'deep' || hit.evidence?.tier === 'deep') {
+        if (state.currentNormalizedUrl === targetNormUrl) {
+          state.matchEvidence = hit.evidence;
+          state.savedToTracker = Boolean(hit.savedToTracker);
+          state.cachedScanMeta = { cached: true, savedAt: hit.savedAt };
+          state.selectedSkill = null;
+          stopLoading();
+          saveCurrentSessionSnapshot();
+          render();
+        }
+        return;
       }
-      return;
     }
 
     // Prevent duplicate concurrent deep OR fast audits for the same URL+CV
@@ -2310,7 +2336,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
             reqBody: {
               resume: cv,
               job: jobSnapshot,
-              forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+              forceRefresh: Boolean(forceRefresh),
               mode: 'deep',
               uiLocale: state.locale,
               autoRedact: Boolean(state.settings.lgpdAutoRedact),
@@ -2325,7 +2351,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
         evidence = await apiPost('match', {
           resume: cv,
           job: jobSnapshot,
-          forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+          forceRefresh: Boolean(forceRefresh),
           mode,
           uiLocale: state.locale,
         });
@@ -2334,7 +2360,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'fast') {
       evidence = await apiPost('match', {
         resume: cv,
         job: jobSnapshot,
-        forceRefresh: Boolean(forceRefresh || mode === 'deep'),
+        forceRefresh: Boolean(forceRefresh),
         mode,
         uiLocale: state.locale,
       });
@@ -2717,12 +2743,15 @@ function render() {
         html += '<div class="muted" style="color:#cbd5e1;line-height:1.45;">' + escapeHtml(state.matchEvidence.summaryAdvice) + '</div>';
       }
 
-      html += '<div class="row" style="justify-content:flex-end;">'
-        + (state.matchEvidence.tier === 'deep'
-          ? '<span class="cache-pill">' + escapeHtml(t('deepDone')) + '</span>'
-          : '<button id="deep-audit-btn" type="button" class="icon-btn"' + (state.loading ? ' disabled' : '') + '>'
-            + (state.loading ? '⏳ Aguardando...' : '✨ ' + escapeHtml(t('deepAudit')))
-            + '</button>')
+      html += '<div class="row" style="justify-content:flex-end; gap:6px;">'
+        + (state.matchEvidence.tier === 'deep' ? '<span class="cache-pill">' + escapeHtml(t('deepDone')) + '</span>' : '')
+        + '<button id="deep-audit-btn" type="button" class="icon-btn"' + (state.loading ? ' disabled' : '') + '>'
+        + (state.loading
+          ? '⏳ Aguardando...'
+          : state.matchEvidence.tier === 'deep'
+            ? '↻ ' + escapeHtml(t('rescan'))
+            : '✨ ' + escapeHtml(t('deepAudit')))
+        + '</button>'
         + '</div></div>';
     } else {
       html += '</div>';
@@ -2877,7 +2906,7 @@ function render() {
   el.body.innerHTML = html;
 
   const heroScanBtn = document.getElementById('hero-scan-btn');
-  if (heroScanBtn) heroScanBtn.addEventListener('click', () => handleAnalyzeMatch(Boolean(state.matchEvidence)));
+  if (heroScanBtn) heroScanBtn.addEventListener('click', () => handleAnalyzeMatch(Boolean(state.matchEvidence), 'deep'));
 
   const inlineCvSelect = document.getElementById('inline-cv-select');
   if (inlineCvSelect) {
@@ -3122,7 +3151,7 @@ async function handleTabContextChange(allowAutoScan = true) {
       const targetNorm = normUrl;
       state.autoScanTimer = setTimeout(() => {
         if (state.currentNormalizedUrl === targetNorm && !state.loading && !state.matchEvidence) {
-          handleAnalyzeMatch(false);
+          handleAnalyzeMatch(false, 'deep');
         }
       }, 450);
     }

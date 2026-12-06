@@ -98,7 +98,7 @@ async function runCleanRoomQa() {
                 languages: [{ name: 'English', proficiency: 'Fluent' }],
               },
             ],
-            vp_scan_cache_v4: {
+            vp_scan_cache_v5: {
               'https://job-boards.greenhouse.io/vtex/jobs/5224072004::cv-qa::pt-BR': {
                 savedAt: Date.now(),
                 job: {
