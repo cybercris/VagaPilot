@@ -1,0 +1,94 @@
+# Critérios de Aceitação — VagaPilot
+
+> **Como o agente (ou revisor humano) sabe que uma entrega está pronta:** todos os cenários abaixo aplicáveis à mudança precisam passar antes do commit/merge.
+
+---
+
+## 1. Match Analysis Exaustivo & Honesto
+
+```gherkin
+Cenário: Extração 1-para-1 em vaga real (Gupy / Greenhouse) sem vazamento de CV
+  Dado que o usuário possui um currículo ativo carregado
+  Quando solicita análise de match em uma vaga com requisitos e diferenciais explícitos
+  Então o sistema executa Deep Audit paralelo (gemini-4-hydrogen) por padrão
+  E extrai todas as habilidades, requisitos e responsabilidades presentes na vaga
+  E nunca copia habilidades do currículo que não existam na descrição da vaga
+  E calcula as porcentagens deterministicamente em TypeScript (35% / 45% / 20%)
+
+Cenário: Revisita de vaga já auditada usa cache quente
+  Dado que a mesma combinação (vaga + currículo + idioma) já foi auditada nos últimos 7 dias
+  Quando o usuário abre a vaga novamente sem forçar refresh
+  Então o resultado é retornado do cache em menos de 100ms consumindo 0 tokens Gemini
+```
+
+## 2. Idempotência & Trava de Concorrência (Clean-Room QA)
+
+```gherkin
+Cenário: Cliques repetidos em Auditoria Profunda não duplicam chamadas
+  Dado que o usuário está no CopilotDrawer ou no Chrome Side Panel
+  Quando clica 5 vezes rapidamente no botão de Auditoria Profunda / Re-auditar
+  Então o botão fica desabilitado imediatamente após o primeiro clique
+  E exatamente 1 única requisição é enviada para /api/ai/match
+```
+
+## 3. Autofill Seguro (Human-in-the-Loop)
+
+```gherkin
+Cenário: Preenchimento inteligente sem auto-submit e com proteção anti-honeypot
+  Dado uma página de candidatura ATS com inputs, selects/React-Select, upload de CV e campo honeypot oculto
+  Quando o usuário clica em "Preencher para mim!"
+  Então os campos compatíveis são preenchidos e destacados em verde
+  E o PDF do currículo é anexado apenas ao campo de currículo (nunca foto ou carta)
+  E campos honeypot (ex.: "Leave this field blank") permanecem intactos
+  E o formulário NUNCA é submetido automaticamente sem ação do usuário
+```
+
+## 4. Segurança de Servidor, SSRF & Privacidade LGPD
+
+```gherkin
+Cenário: Proteção fail-closed de API em produção
+  Dado que o servidor roda com NODE_ENV=production e sem APP_ACCESS_TOKEN
+  Quando um cliente chama GET /api/metrics ou POST /api/ai/match
+  Então o servidor responde HTTP 503 recusando o acesso
+  E GET /api/health continua respondendo HTTP 200
+  E rotas /api/qa/* retornam HTTP 404 JSON
+
+Cenário: Bloqueio de SSRF por IP literal e por alias DNS
+  Dado um payload contendo "http://127.0.0.1/admin", "http://169.254.169.254/" ou "http://localtest.me/"
+  Quando enviado para /api/ai/fetch-job-url ou /api/ai/linkedin-email-draft
+  Então o servidor bloqueia a requisição com HTTP 400 antes de abrir conexão externa
+
+Cenário: Redação LGPD de CPF/RG
+  Dado que a opção de redação LGPD está ativa
+  Quando um currículo contendo CPF ou RG é enviado para qualquer endpoint de IA
+  Então os documentos são substituídos por marcadores redigidos antes de sair do servidor
+```
+
+## 5. Escudo Anti-Scam & Candidatura por E-mail
+
+```gherkin
+Cenário: Detecção de golpe internacional
+  Dado uma vaga exigindo entrevista apenas via Telegram e taxa adiantada de equipamento
+  Quando avaliada pelo detector Anti-Scam
+  Então recebe veredito "high_risk" e fica sinalizada/filtrada antes da candidatura
+
+Cenário: Envio por Gmail exige confirmação explícita
+  Dado um rascunho de candidatura por e-mail pronto com PDF anexado
+  Quando o usuário clica em enviar pelo Gmail
+  Então o sistema abre o modal de confirmação mostrando destinatário, assunto e anexo antes de chamar a API do Gmail
+```
+
+## 6. Experiência, Mobile & Acessibilidade (WCAG 2.2 AA)
+
+```gherkin
+Cenário: Sessão autenticada sem flash de onboarding
+  Dado um usuário já autenticado no Google no localhost:3000
+  Quando recarrega a página
+  Então vê apenas o splash de restauração enquanto a sessão hidrata e entra direto na área logada
+
+Cenário: Navegação responsiva e por teclado
+  Dado o Web App aberto em viewport Desktop (1366x900) e Mobile (390x844)
+  Quando o usuário alterna entre abas e controles usando apenas o teclado
+  Então o foco permanece visível em todos os elementos interativos
+  E não ocorre overflow horizontal nem erro 5xx ou console error
+```

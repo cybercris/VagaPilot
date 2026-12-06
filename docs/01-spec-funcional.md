@@ -1,0 +1,52 @@
+# Especificação Funcional — VagaPilot
+
+> **Escopo:** O que o VagaPilot precisa fazer do ponto de vista de produto, regras de negócio, fluxos e exceções.
+> **Referência técnica:** [02-spec-tecnica.md](./02-spec-tecnica.md) · **Critérios de aceitação:** [criterios-aceitacao.md](./criterios-aceitacao.md)
+
+## Funcionalidades
+- **Análise de Match 1-para-1 (Web App & Chrome Side Panel):** extrai exaustivamente habilidades, requisitos e responsabilidades de qualquer vaga (Gupy, Greenhouse, Ashby, Lever, Workable, LinkedIn, etc.) usando Deep Audit (`gemini-4-hydrogen` em 3 vias paralelas) e calcula score determinístico (`35% Skills + 45% Requirements [críticos 2x] + 20% Responsibilities`).
+- **Caçador de Vagas Reais + Escudo Anti-Scam:** coleta vagas ativas em APIs oficiais de ATS (Greenhouse, Ashby, Lever, Workable, Gupy, Remotive, Jobicy) + LinkedIn orgânico (≤7 dias), classifica risco de golpe (`0–100`) e filtra elegibilidade Brasil/LATAM.
+- **Preenchimento Inteligente (Human-in-the-Loop):** preenche inputs, `<select>`, React-Select/ARIA comboboxes, upload de PDF via `DataTransfer` e repeaters dinâmicos de Formação/Experiência (`+ Add`), destacando campos em verde sem nunca clicar em *Submit* sem ação do usuário.
+- **Candidatura por E-mail (LinkedIn → Gmail):** extrai e-mail do recrutador, verifica Anti-Scam, gera currículo adaptado honesto (*truth-locked*) e envia via Gmail OAuth mediante modal de confirmação explícita.
+- **Gestão de Currículos & Candidaturas:** galeria multi-CV com parser ATS/PDF, reescrita honesta, cartas curtas humanas (95–135 palavras), Kanban/Tabela de candidaturas e monitor de orçamento de tokens (Diário / Semanal / Mensal).
+
+## Regras de negócio
+- **R1 — Honestidade Absoluta (Zero Invenção):** nunca inventar habilidades, experiências ou empresas ausentes do CV ativo, nem vazar skills do CV para dentro da lista de requisitos da vaga.
+- **R2 — Scoring 100% Determinístico:** a IA extrai evidências estruturadas (4 níveis: `excellent`, `good`, `fair`, `missing`), mas todo cálculo de porcentagem e veredito acontece em TypeScript (`src/core/scoring.ts`).
+- **R3 — Human-in-the-Loop & Respeito a CAPTCHAs:** a extensão e o modo `dry_run` nunca submetem formulários automaticamente; em `auto_submit` armado pelo usuário, qualquer CAPTCHA pausa a vaga em `needs_human_captcha` (nunca tenta burlar).
+- **R4 — Privacidade LGPD First:** redação automática opcional de CPF/RG antes do envio ao Gemini; tokens OAuth (Gmail/Drive) existem apenas em memória; `GEMINI_API_KEY` nunca sai do servidor.
+- **R5 — Idempotência de Auditoria:** múltiplos cliques rápidos em *Analisar / Auditoria Profunda* devem travar o botão e coalescer em 1 única chamada (4 camadas: UI, Extensão, Service Worker, Servidor).
+- **R6 — Isolamento da Extensão por Contexto:** o Side Panel nunca ativa em `localhost`, `127.0.0.1`, WhatsApp, Gmail ou sites que não sejam páginas de vaga.
+
+## Perfis e permissões
+| Perfil / Modo | Match & Autofill | Salvar no Tracker | Gmail / Drive OAuth | Autopilot & Rotas `/api/*` | Rotas `/api/qa/*` |
+| --- | --- | --- | --- | --- | --- |
+| **Usuário Local (`127.0.0.1`, dev)** | sim | localStorage + Firestore (se logado) | sim (com confirmação explícita) | sim | sim (`?dev=1`) |
+| **Usuário Autenticado (Produção / Docker)** | sim (com `APP_ACCESS_TOKEN`) | Firestore isolado por `ownerUid` | sim (com confirmação explícita) | sim (com `APP_ACCESS_TOKEN`) | desabilitado (`404`) |
+| **Visitante Não Autenticado (Produção)** | não (`401`/`503`) | não (`default-deny` Firestore) | não | bloqueado (`401`/`503`) | desabilitado (`404`) |
+
+## Fluxos principais
+1. **Análise & Candidatura via Extensão Chrome:** Usuário abre vaga real → Side Panel detecta URL/DOM completo → Deep Audit (`gemini-4-hydrogen` ou cache 7d) exibe score + lacunas → usuário aciona *Salvar vaga* / *Carta* / *Reescrever CV* / *Preencher para mim!* → revisa campos verdes → envia manualmente.
+2. **Descoberta & Triagem no Web App:** Usuário autentica no Google (sem flash de onboarding) → importa CV em PDF → busca vagas no Caçador Multi-ATS ou LinkedIn ≤7d → filtra `Verificada` + elegível Brasil/LATAM → analisa fit ou envia para fila de candidatura/e-mail.
+3. **Candidatura por E-mail:** Usuário cola post do LinkedIn → sistema extrai e-mail + checa Anti-Scam + redige corpo conciso + anexa PDF → usuário confirma no modal → envia pelo Gmail.
+
+## Validações
+- URLs externas validadas léxica e via resolução DNS (`validatePublicJobUrlWithDns`) bloqueando protocolos não-HTTP(S), credenciais embutidas, loopback, RFC1918, CGNAT e metadata cloud (`169.254.169.254`).
+- E-mails de recrutador validados contra CRLF header injection; anexos sanitizados contra path traversal.
+- Salário em modo `Auto` calibrado por senioridade/mercado (nunca divide placeholders antigos cegamente); URLs de perfil rejeitam palavras literais como `"LinkedIn"`.
+- Campos honeypot ocultos (ex.: `#edit-url` *"Leave this field blank"*) são sempre ignorados.
+
+## Estados de uma vaga no Tracker
+`Bookmarked` > `Applied` > `Interview` > `Offer` | `Closed`
+
+## Estados de execução do Autopilot
+`queued` > `running` > `filled_dry_run` | `submitted` | `needs_human_captcha` | `failed` | `skipped_duplicate`
+
+## Exceções
+- **Página de vaga com login/bloqueio de bot:** retorna HTTP `422` orientando colar a descrição manualmente.
+- **Timeout/503 na API Gemini:** `AbortSignal.timeout(35s)` por chamada + retry com backoff e failover automático para `gemini-3.1-flash-lite`.
+- **Produção sem `APP_ACCESS_TOKEN`:** servidor falha fechado (`503`) em todas as rotas `/api/*` exceto `/api/health`.
+- **Rate limit atingido:** retorna HTTP `429` informando o teto por minuto.
+
+## Critérios de aceitação
+Ver [criterios-aceitacao.md](./criterios-aceitacao.md).
