@@ -16,8 +16,11 @@
     "qa:ext": "node scripts/qa-extension-real.mjs",
     "autopilot": "node scripts/autopilot-apply.mjs",
     "sim:user": "node scripts/sim-user-critic.mjs",
+    "qa:cleanroom": "node scripts/qa-cleanroom-agent.mjs --strict",
     "security": "node scripts/security-agent.mjs",
     "security:strict": "node scripts/security-agent.mjs --strict",
+    "agents:deps": "node scripts/dep-guardian-agent.mjs",
+    "agents:all": "node scripts/agents-orchestrator.mjs",
     "mcp": "tsx mcp/vagapilot-mcp-server.ts",
     "build:extension": "tsx scripts/export-extension.ts"
   },

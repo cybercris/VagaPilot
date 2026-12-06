@@ -373,6 +373,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 const BG_SCAN_CACHE_KEY = 'vp_scan_cache_v4';
 const BG_INFLIGHT_KEY = 'vp_inflight_matches';
 const BG_SCAN_CACHE_MAX = 30;
+const bgInFlightPromises = new Map();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Security (CWE-346): strictly accept messages from this extension's own runtime ID
@@ -384,8 +385,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, error: 'Invalid API origin scheme' });
       return;
     }
+
+    // Coalesce duplicate clicks onto the single active in-flight Deep Audit promise
+    if (bgInFlightPromises.has(cacheKey)) {
+      try {
+        const sharedData = await bgInFlightPromises.get(cacheKey);
+        sendResponse({ ok: true, data: sharedData });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Deep audit error' });
+      }
+      return;
+    }
+
     const startedAt = Date.now();
-    try {
+    const runPromise = (async () => {
       const st0 = await chrome.storage.local.get([BG_INFLIGHT_KEY]);
       const inflight = { ...(st0[BG_INFLIGHT_KEY] || {}), [cacheKey]: startedAt };
       await chrome.storage.local.set({ [BG_INFLIGHT_KEY]: inflight });
@@ -429,6 +442,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const nextInflight = { ...(st1[BG_INFLIGHT_KEY] || {}) };
       delete nextInflight[cacheKey];
       await chrome.storage.local.set({ [BG_SCAN_CACHE_KEY]: cache, [BG_INFLIGHT_KEY]: nextInflight });
+      return data;
+    })();
+
+    bgInFlightPromises.set(cacheKey, runPromise);
+    try {
+      const data = await runPromise;
       sendResponse({ ok: true, data });
     } catch (err) {
       try {
@@ -440,6 +459,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         // Ignore cleanup error
       }
       sendResponse({ ok: false, error: err instanceof Error ? err.message : 'Deep audit error' });
+    } finally {
+      bgInFlightPromises.delete(cacheKey);
     }
   })();
   return true;
@@ -513,6 +534,7 @@ button, select, input, textarea {
   transition: all 0.15s ease;
 }
 .icon-btn:hover { border-color: #2dd4bf; color: #ffffff; }
+.icon-btn:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
 .top-tabs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

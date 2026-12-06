@@ -166,7 +166,7 @@
 
 ---
 
-### `v3.3.0` — Skill & Agente Autônomo de Segurança (`vagapilot-security-guardian`), Ferramenta MCP & Hardening Completo AppSec/OWASP (`100/100`) *(Versão Atual)*
+### `v3.3.0` — Skill & Agente Autônomo de Segurança (`vagapilot-security-guardian`), Ferramenta MCP & Hardening Completo AppSec/OWASP (`100/100`) (`be772e0`)
 - **Prompt-chave:**
   - Criar skill e agente dedicado para manter o VagaPilot continuamente blindado contra vulnerabilidades modernas (OWASP Web, OWASP LLM, extensão Chrome, Firebase, vazamento de credenciais e cadeia de suprimentos).
 - **Estado entregue & verificado:**
@@ -176,6 +176,18 @@
     - `autopilotRunner.ts`: proteção SSRF pré e pós-redirect via `validatePublicJobUrl()` (bloqueando `file://`, `localhost`, RFC1918, metadata cloud) e eliminação completa de `eval()` via `page.addScriptTag()`.
     - Extensão MV3 (`chromeExtensionBuilder.ts` + `chromeExtensionSidepanel.ts`): verificação `sender?.id === chrome.runtime.id`, validação de protocolo `http(s)` em `apiOrigin` e `chrome.tabs.create`.
     - Dependências (`package.json`): override `@grpc/grpc-js >= 1.14.0` eliminando os 4 alertas HIGH de `npm audit` sem quebrar Firebase v13.
+
+---
+
+### `v3.4.0` — Trava 4-Camadas contra Duplo Clique no Deep Audit & Frota Multi-Agente Paralela/Contínua (Padrão Replicável de Mercado) *(Versão Atual)*
+- **Prompt-chave:**
+  - Corrigir múltiplos disparos ao clicar repetidamente em "Auditoria Profunda", resolver o viés do agente de QA criando um **QA Clean-Room Black-Box** sem contexto do chat, e estruturar toda a frota de agentes seguindo os melhores padrões de IA de 2025/2026 (execução paralela e contínua, Dependabot/Dependency Guardian, Security Guardian, Clean-Room QA e Product Critic) com skills e blueprint replicáveis para projetos futuros.
+- **Estado entregue & verificado:**
+  - **Trava 4-Camadas no Deep Audit:** botão `disabled` + lock síncrono em `CopilotDrawer.tsx` (`matchInFlightRef`) e `chromeExtensionSidepanel.ts` (`#deep-audit-btn` + `state.loading` + `inFlightMatches`), coalescência no MV3 Service Worker (`bgInFlightPromises`) e coalescência no servidor (`INFLIGHT_MATCHES` em `server.ts`).
+  - **Clean-Room Black-Box QA Agent (`scripts/qa-cleanroom-agent.mjs` + `.agent/skills/clean-room-blackbox-qa/SKILL.md`):** testa a aplicação e a extensão construída às cegas como tester real — incluindo ataque de **5 cliques rápidos** no Deep Audit (Web + Extensão), inputs adversariais SSRF na UI, validação das cotas Diária/Semanal/Mensal e estresse de navegação/overflow Desktop & Mobile.
+  - **Dependency & Supply-Chain Guardian (`scripts/dep-guardian-agent.mjs` + `.github/dependabot.yml`):** auditoria de `npm outdated`, `npm audit`, lockfile e Dependabot semanal (`npm`, `github-actions`, `docker`).
+  - **Orquestrador Paralelo & CI Contínuo (`scripts/agents-orchestrator.mjs`, `npm run agents:all`, MCP `vagapilot_run_agent_fleet`, `.github/workflows/multi-agent-ci.yml`):** executa todos os agentes especialistas em paralelo e consolida em `public/qa-reports/fleet/fleet-report.md`.
+  - **Padrão Replicável para Projetos Futuros:** `.agent/skills/multi-agent-engineering-standard/SKILL.md` + `docs/MULTI_AGENT_BLUEPRINT.md`.
 
 ---
 

@@ -1,0 +1,49 @@
+{
+  "generatedAt": "2026-12-06T14:54:46.526Z",
+  "mode": "full-live-fleet",
+  "passed": true,
+  "fleetScore": 98,
+  "totalElapsedMs": 13737,
+  "agents": [
+    {
+      "name": "Security Guardian Agent",
+      "exitCode": 0,
+      "passed": true,
+      "score": 100,
+      "elapsedMs": 3186,
+      "summary": "{\"passed\":true,\"score\":100,\"counts\":{\"CRITICAL\":0,\"HIGH\":0,\"MEDIUM\":0,\"LOW\":0}}"
+    },
+    {
+      "name": "Dependency & Supply-Chain Guardian",
+      "exitCode": 0,
+      "passed": true,
+      "score": 92,
+      "elapsedMs": 5124,
+      "summary": "{\"passed\":true,\"score\":92,\"counts\":{\"info\":0,\"low\":0,\"moderate\":4,\"high\":0,\"critical\":0,\"total\":4}}"
+    },
+    {
+      "name": "TypeScript Strict Gate",
+      "exitCode": 0,
+      "passed": true,
+      "score": 100,
+      "elapsedMs": 1096,
+      "summary": "exit=0"
+    },
+    {
+      "name": "Deterministic Unit Test Suite",
+      "exitCode": 0,
+      "passed": true,
+      "score": 100,
+      "elapsedMs": 1217,
+      "summary": "ℹ todo 0 | ℹ duration_ms 976.1023"
+    },
+    {
+      "name": "Clean-Room Black-Box QA Agent",
+      "exitCode": 0,
+      "passed": true,
+      "score": 100,
+      "elapsedMs": 13676,
+      "summary": "{\"passed\":true,\"score\":100,\"counts\":\"5/5\"}"
+    }
+  ]
+}

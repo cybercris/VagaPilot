@@ -134,6 +134,21 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'vagapilot_run_agent_fleet',
+    description:
+      'Run the complete Parallel Multi-Agent Quality Gate (Security Guardian + Dependency Guardian + TypeScript + Unit Tests + Clean-Room Black-Box QA double-click/adversarial probes) and return the unified Fleet Scorecard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        baseUrl: {
+          type: 'string',
+          description: 'Optional running app URL for live Clean-Room Black-Box QA (defaults to http://127.0.0.1:3000)',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function send(message: Record<string, unknown>) {
@@ -314,6 +329,33 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
           {
             type: 'text',
             text: e.stdout || e.stderr || e.message || 'Security audit failed',
+          },
+        ],
+      };
+    }
+  }
+
+  if (name === 'vagapilot_run_agent_fleet') {
+    const baseUrl =
+      typeof args.baseUrl === 'string' && args.baseUrl.trim()
+        ? args.baseUrl.trim()
+        : 'http://127.0.0.1:3000';
+    try {
+      const output = execFileSync('node', ['scripts/agents-orchestrator.mjs'], {
+        cwd: WORKSPACE_ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, QA_BASE_URL: baseUrl },
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      return { content: [{ type: 'text', text: output }] };
+    } catch (err) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: e.stdout || e.stderr || e.message || 'Multi-Agent Fleet Gate failed',
           },
         ],
       };

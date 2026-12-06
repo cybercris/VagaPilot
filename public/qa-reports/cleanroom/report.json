@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-12-06T14:54:46.514Z",
+  "baseUrl": "http://127.0.0.1:3000",
+  "passed": true,
+  "score": 100,
+  "passedProbes": 5,
+  "totalProbes": 5,
+  "consoleErrors": [],
+  "failed5xx": [],
+  "probes": [
+    {
+      "id": "CR-EXT-DBLCLICK",
+      "name": "Extension Side Panel: Deep Audit Double-Click Spam (5x rapid clicks)",
+      "passed": true,
+      "detail": "{\"found\":true,\"disabledImmediately\":true,\"disabledDuringFlight\":true,\"callsWhileInFlight\":1,\"callsAfterDone\":1,\"deepBadgePresent\":true}"
+    },
+    {
+      "id": "CR-WEB-DBLCLICK",
+      "name": "Web App CopilotDrawer: Deep Audit Double-Click Spam (5x rapid clicks)",
+      "passed": true,
+      "detail": "disabledDuringFlight=true, outboundMatchCalls=1 (expected 1)"
+    },
+    {
+      "id": "CR-TOKEN-QUOTAS",
+      "name": "Token Budget Widget: Daily, Weekly & Monthly Quotas Visible",
+      "passed": true,
+      "detail": "tokenQuotasVisible=true"
+    },
+    {
+      "id": "CR-ADV-SSRF-UI",
+      "name": "Adversarial Input: Private Loopback URL Rejected Cleanly in UI",
+      "passed": true,
+      "detail": "ssrfBlockedInUi=true"
+    },
+    {
+      "id": "CR-NAV-LAYOUT",
+      "name": "Rapid Tab Stress + Desktop/Mobile Layout Overflow Check",
+      "passed": true,
+      "detail": "tabsClicked=4, desktopOverflow=false, mobileOverflow=false, consoleErrors=0, server5xx=0"
+    }
+  ]
+}

@@ -95,8 +95,10 @@ npm run autopilot        # Personal Playwright Autopilot CLI (defaults to safe -
 npm run qa               # Full Playwright E2E + live AssureSoft DOM + screenshots + qa-report.md
 npm run qa:10sites       # 10 live ATS sites autofill & Education/Experience repeater test
 npm run sim:user         # Real-User Recife/PT-BR Playwright Persona + Gemini Vision UX Critic
-npm run security         # Autonomous AppSec & AI Security Agent (secrets, SAST, OWASP, MV3, npm audit)
-npm run security:strict  # Same security audit failing on any CRITICAL or HIGH finding (CI gate)
+npm run qa:cleanroom     # Context-Isolated Clean-Room Black-Box QA (5x spam-click, SSRF UI, overflow)
+npm run security:strict  # Autonomous AppSec & AI Security Agent (0 CRITICAL/HIGH gate)
+npm run agents:deps      # Dependency & Supply-Chain Guardian (outdated, CVEs, Dependabot check)
+npm run agents:all       # Parallel Multi-Agent Fleet Orchestrator (runs all gates simultaneously)
 npm run mcp              # Starts local VagaPilot MCP Server (stdio)
 ```
 
@@ -132,6 +134,7 @@ docker run -p 3000:3000 -e GEMINI_API_KEY=your_key vagapilot
 | **v3.1.0** | AI Token Monitor, Paginated CV-Deep Harvester, Organic LinkedIn (≤7d), Universal React-Select Autofill & Zero-Freeze Extension `v2.6.0` | Live Gemini token telemetry (`tokenTracker.ts` + `TokenUsageWidget.tsx` + `/api/tokens/*`), Deep Audit optimization plan (`docs/DEEP_AUDIT_LATENCY_PLAN.md`), 20/page diversified & CV-deep `liveJobHarvester.ts` (479+ scanned, fixes Greenhouse HTML entities & `"Less"`/`"Go"` false positives), `linkedinOrganicHunter.ts` (≤7d jobs + recruiter posts auto-routed to Email/Autopilot), 15/15 live VTEX Greenhouse React-Select autofill, lightweight zero-freeze Chrome Extension `v2.6.0` (auto-disabled on `localhost:3000`), and `vagapilot-clean-code-refactor` skill. |
 | **v3.2.0** | Parallel Deep Audit Optimization, Daily/Weekly/Monthly Token Quotas, Auth Splash Guard, Background Deep Audit & OSS Multi-LLM Strategy | Phases 1–3 Deep Audit optimization (`stripJdBoilerplate`, lean schema + deterministic `status`/`aligned`, parallel dual-call `gemini-4-hydrogen` + 7-day disk cache `data/match-cache.json`), GitHub Copilot-style Daily/Weekly/Monthly spent-vs-remaining token budget bars, zero-flash Auth/Cloud hydration splash on `localhost:3000`, MV3 background-persisted Deep Audit (`VP_BG_DEEP_AUDIT`), and PO + Multi-LLM (`Gemini`/`Claude`/`OpenAI`/`Ollama`) Open-Source launch blueprint (`docs/VAGAPILOT_OPENSOURCE_STRATEGY.md`). |
 | **v3.3.0** | Autonomous Security Guardian Agent, Skill, MCP Tool & Full AppSec Hardening (`100/100`) | Created `vagapilot-security-guardian` skill, `/security-audit` workflow, executable `scripts/security-agent.mjs` (`npm run security:strict`), and MCP tool `vagapilot_security_audit`. Hardened `server.ts` (`127.0.0.1` loopback default, DNS-rebinding Host allowlist, Cross-Site CSRF guard, defensive HTTP headers, `<UNTRUSTED_JOB_POSTING>` OWASP LLM01 defense), `autopilotRunner.ts` (pre/post-redirect SSRF guard + eliminated `eval`), Chrome MV3 (`sender.id` + `http(s)` checks), and patched `@grpc/grpc-js >= 1.14.0` (0 CRITICAL / 0 HIGH CVEs). |
+| **v3.4.0** | 4-Layer Deep Audit Idempotency Lock & Portable Parallel Multi-Agent Fleet Architecture | Fixed Deep Audit rapid double-click bug across UI (`disabled` + `useRef`/`state.loading`), MV3 Service Worker (`bgInFlightPromises`), and Express server (`INFLIGHT_MATCHES` promise coalescing). Built industry-standard Parallel Multi-Agent Fleet (`npm run agents:all`, MCP `vagapilot_run_agent_fleet`, `.github/workflows/multi-agent-ci.yml`, `.github/dependabot.yml`) with Clean-Room Black-Box QA (`npm run qa:cleanroom`), Dependency Guardian (`npm run agents:deps`), Security Guardian, and reusable skills (`clean-room-blackbox-qa`, `multi-agent-engineering-standard`) + `docs/MULTI_AGENT_BLUEPRINT.md`. |
 
 ---
 

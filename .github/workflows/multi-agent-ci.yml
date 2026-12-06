@@ -1,0 +1,49 @@
+name: Multi-Agent Quality, Security & Dependency Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly continuous security & dependency sweep (Monday 12:00 UTC / 09:00 Recife)
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-fleet:
+    name: Parallel Multi-Agent Gate (Security + Deps + Types + Tests + Build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle & MV3 extension
+        run: |
+          npm run build
+          npm run build:extension
+
+      - name: Run Parallel Multi-Agent Fleet (Security + Dependency Guardian + Types + Unit Tests)
+        run: node scripts/agents-orchestrator.mjs --ci
+
+      - name: Upload Multi-Agent Audit Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vagapilot-multi-agent-reports
+          path: |
+            public/qa-reports/fleet/
+            public/qa-reports/security/
+            public/qa-reports/deps/

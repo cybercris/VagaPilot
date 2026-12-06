@@ -42,6 +42,7 @@ interface CachedMatchEntry {
   createdAt: number;
 }
 const MATCH_CACHE = new Map<string, CachedMatchEntry>();
+const INFLIGHT_MATCHES = new Map<string, Promise<Record<string, unknown>>>();
 const MATCH_CACHE_MAX = 200;
 const MATCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day persistent disk + RAM cache
 const MATCH_CACHE_FILE = path.resolve(process.cwd(), 'data', 'match-cache.json');
@@ -741,6 +742,23 @@ async function createServer() {
         }
       }
 
+      const activeCacheKey = isDeepMode ? deepCacheKey : fastCacheKey;
+
+      // Server-side request coalescing: concurrent identical Match/Deep Audit clicks share 1 single Gemini call!
+      const existingInflight = INFLIGHT_MATCHES.get(activeCacheKey);
+      if (existingInflight) {
+        const sharedHydrated = await existingInflight;
+        res.json({
+          ...sharedHydrated,
+          cached: false,
+          coalesced: true,
+          elapsedMs: Date.now() - startedAt,
+          modelUsed: selectedModel,
+          tier: isDeepMode ? 'deep' : 'fast',
+        });
+        return;
+      }
+
       const ai = getAiClient(req.header('x-gemini-api-key'));
       const reasonLangLabel = outputLang === 'pt-BR' ? 'Brazilian Portuguese (PT-BR)' : 'English';
 
@@ -812,105 +830,113 @@ ${resumeDigest}`;
       const respInstructions = `TASK:
 - responsibilities: Exhaustively extract EVERY distinct day-to-day responsibility/ownership item from the JD (typically 6–20 distinct items, no duplicates). Keep "text" crisp in JD language, classify criticality ("critical"|"preferred") + 4-tier rating, and reason <= 10 words in ${reasonLangLabel}.`;
 
-      let hydrated: Record<string, unknown>;
+      const runMatchPromise = (async (): Promise<Record<string, unknown>> => {
+        if (isDeepMode) {
+          // Phase 2 (DEEP_AUDIT_LATENCY_PLAN.md): Parallel Dual-Call on gemini-4-hydrogen (cuts wall-clock latency ~50%!)
+          const [skillsReqResp, respResp] = await Promise.all([
+            generateWithRetry(
+              ai,
+              {
+                model: MODEL_NAME,
+                contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    required: ['skills', 'requirements', 'summaryAdvice'],
+                    properties: {
+                      skills: skillsSchemaProp,
+                      requirements: requirementsSchemaProp,
+                      summaryAdvice: { type: Type.STRING },
+                    },
+                  },
+                },
+              },
+              2
+            ),
+            generateWithRetry(
+              ai,
+              {
+                model: MODEL_NAME,
+                contents: `${sharedContextPrefix}\n\n${respInstructions}`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    required: ['responsibilities'],
+                    properties: {
+                      responsibilities: responsibilitiesSchemaProp,
+                    },
+                  },
+                },
+              },
+              2
+            ),
+          ]);
 
-      if (isDeepMode) {
-        // Phase 2 (DEEP_AUDIT_LATENCY_PLAN.md): Parallel Dual-Call on gemini-4-hydrogen (cuts wall-clock latency ~50%!)
-        const [skillsReqResp, respResp] = await Promise.all([
-          generateWithRetry(
+          const partA = parseJsonSafe<{
+            skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
+            requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+            summaryAdvice?: string;
+          }>(skillsReqResp.text, 'Model returned empty skills/requirements deep audit.');
+
+          const partB = parseJsonSafe<{
+            responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+          }>(respResp.text, 'Model returned empty responsibilities deep audit.');
+
+          return hydrateMatchEvidence({
+            skills: partA.skills,
+            requirements: partA.requirements,
+            responsibilities: partB.responsibilities,
+            summaryAdvice: partA.summaryAdvice,
+          });
+        } else {
+          // Fast mode: Single lean call on gemini-3.1-flash-lite (~3-6s)
+          const response = await generateWithRetry(
             ai,
             {
-              model: MODEL_NAME,
-              contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}`,
+              model: FAST_MATCH_MODEL,
+              contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}\n${respInstructions}`,
               config: {
                 thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 responseMimeType: 'application/json',
                 responseSchema: {
                   type: Type.OBJECT,
-                  required: ['skills', 'requirements', 'summaryAdvice'],
+                  required: ['skills', 'requirements', 'responsibilities', 'summaryAdvice'],
                   properties: {
                     skills: skillsSchemaProp,
                     requirements: requirementsSchemaProp,
+                    responsibilities: responsibilitiesSchemaProp,
                     summaryAdvice: { type: Type.STRING },
                   },
                 },
               },
             },
             2
-          ),
-          generateWithRetry(
-            ai,
-            {
-              model: MODEL_NAME,
-              contents: `${sharedContextPrefix}\n\n${respInstructions}`,
-              config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  required: ['responsibilities'],
-                  properties: {
-                    responsibilities: responsibilitiesSchemaProp,
-                  },
-                },
-              },
-            },
-            2
-          ),
-        ]);
+          );
 
-        const partA = parseJsonSafe<{
-          skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
-          requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
-          summaryAdvice?: string;
-        }>(skillsReqResp.text, 'Model returned empty skills/requirements deep audit.');
+          const parsed = parseJsonSafe<{
+            skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
+            requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+            responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
+            summaryAdvice?: string;
+          }>(response.text, 'Model returned empty match analysis.');
 
-        const partB = parseJsonSafe<{
-          responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
-        }>(respResp.text, 'Model returned empty responsibilities deep audit.');
+          return hydrateMatchEvidence(parsed);
+        }
+      })();
 
-        hydrated = hydrateMatchEvidence({
-          skills: partA.skills,
-          requirements: partA.requirements,
-          responsibilities: partB.responsibilities,
-          summaryAdvice: partA.summaryAdvice,
-        });
-      } else {
-        // Fast mode: Single lean call on gemini-3.1-flash-lite (~3-6s)
-        const response = await generateWithRetry(
-          ai,
-          {
-            model: FAST_MATCH_MODEL,
-            contents: `${sharedContextPrefix}\n\n${skillsReqInstructions}\n${respInstructions}`,
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                required: ['skills', 'requirements', 'responsibilities', 'summaryAdvice'],
-                properties: {
-                  skills: skillsSchemaProp,
-                  requirements: requirementsSchemaProp,
-                  responsibilities: responsibilitiesSchemaProp,
-                  summaryAdvice: { type: Type.STRING },
-                },
-              },
-            },
-          },
-          2
-        );
-
-        const parsed = parseJsonSafe<{
-          skills?: Array<{ name: string; matched: boolean; evidence?: string | null }>;
-          requirements?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
-          responsibilities?: Array<{ text: string; criticality: 'critical' | 'preferred'; rating: 'excellent' | 'good' | 'fair' | 'missing'; reason: string }>;
-          summaryAdvice?: string;
-        }>(response.text, 'Model returned empty match analysis.');
-
-        hydrated = hydrateMatchEvidence(parsed);
+      INFLIGHT_MATCHES.set(activeCacheKey, runMatchPromise);
+      let hydrated: Record<string, unknown>;
+      try {
+        hydrated = await runMatchPromise;
+      } finally {
+        INFLIGHT_MATCHES.delete(activeCacheKey);
       }
 
-      setMatchCache(isDeepMode ? deepCacheKey : fastCacheKey, hydrated);
+      setMatchCache(activeCacheKey, hydrated);
       res.json({
         ...hydrated,
         cached: false,
