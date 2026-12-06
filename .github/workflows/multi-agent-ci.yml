@@ -47,3 +47,32 @@ jobs:
             public/qa-reports/fleet/
             public/qa-reports/security/
             public/qa-reports/deps/
+
+  coverage-gate:
+    name: Test Coverage Gate (LCOV >= 75%)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run LCOV Test Coverage Gate (>= 75% lines)
+        run: npm run test:coverage
+
+      - name: Upload LCOV Coverage Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vagapilot-lcov-coverage
+          path: |
+            coverage/lcov.info
+            coverage/coverage-summary.json
+            public/qa-reports/coverage/coverage-report.md

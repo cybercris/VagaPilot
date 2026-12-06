@@ -11,6 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "tsx --test src/core/scoring.test.ts src/core/piiSanitizer.test.ts src/core/autofillEngine.test.ts src/core/urlUtils.test.ts src/core/gmailService.test.ts src/core/scamDetector.test.ts src/core/liveJobHarvester.test.ts src/core/tokenTracker.test.ts firestore.rules.test.ts",
+    "test:coverage": "node scripts/test-coverage-gate.mjs",
     "qa": "node scripts/qa-agent.mjs",
     "qa:10sites": "node scripts/qa-autofill-10-sites.mjs",
     "qa:ext": "node scripts/qa-extension-real.mjs",
