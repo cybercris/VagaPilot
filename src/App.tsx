@@ -620,7 +620,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-chrome-extension-v3.10.0.zip';
+    a.download = 'vagapilot-chrome-extension-v4.0.0.zip';
     a.click();
     URL.revokeObjectURL(url);
     showToast(

@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-07T14:40:42.041Z",
+  "generatedAt": "2026-12-07T16:45:39.572Z",
   "baseUrl": "http://127.0.0.1:3000",
   "passed": true,
   "score": 100,
-  "passedProbes": 5,
-  "totalProbes": 5,
+  "passedProbes": 6,
+  "totalProbes": 6,
   "consoleErrors": [],
   "failed5xx": [],
   "probes": [
@@ -37,6 +37,12 @@
       "name": "Rapid Tab Stress + Desktop/Mobile Layout Overflow Check",
       "passed": true,
       "detail": "tabsClicked=4, desktopOverflow=false, mobileOverflow=false, consoleErrors=0, server5xx=0"
+    },
+    {
+      "id": "CR-OUTCOME-TRUTH",
+      "name": "Outcome Truthfulness: Smart Anti-Bot Routing, Zero Skill Fabrication & v4.0 Side Panel Queue Sync",
+      "passed": true,
+      "detail": "status=200, prepMs=27ms, ashbyRoute=assisted_sidepanel, emailRoute=direct_email, zeroFabrication=true, extV4Synced=true"
     }
   ]
 }

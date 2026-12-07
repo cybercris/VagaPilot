@@ -1,7 +1,7 @@
 # Especificação Técnica — VagaPilot
 
 > **Escopo:** Como o VagaPilot é arquitetado, persistido, protegido e implantado.
-> **Arquitetura detalhada & ADRs (`ADR-001` a `ADR-018`):** ver [SDD_VAGAPILOT.md](./SDD_VAGAPILOT.md) (não duplicar diagramas aqui).
+> **Arquitetura detalhada & ADRs (`ADR-001` a `ADR-022`):** ver [SDD_VAGAPILOT.md](./SDD_VAGAPILOT.md) (não duplicar diagramas aqui).
 
 ## Arquitetura
 - **Frontend SPA / PWA:** React 19 + TypeScript + Vite 8 + Tailwind CSS 4 + `vite-plugin-pwa` (com `manualChunks` separando `vendor-react`, `vendor-firebase`, `vendor-pdf` e `vendor-ui`).
@@ -12,22 +12,24 @@
 
 ## Módulos principais
 - `server.ts` — BFF Express, middlewares de segurança, proxy Gemini, cache de match, rate limit e telemetria.
-- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `autofillEngine.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
+- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `autofillEngine.ts`, `expressQueueEngine.ts`, `liveAgentsEngine.ts`, `atsParser.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
 - `src/components/` — Workspaces React (`CopilotDrawer`, `ExploreJobs`, `LinkedInEmailApply`, `ResumeStudio`, `JobTracker`, `TokenUsageWidget`, `OnboardingGate`).
 - `scripts/` — Frota multi-agente (`agents-orchestrator.mjs`, `security-agent.mjs`, `dep-guardian-agent.mjs`, `qa-cleanroom-agent.mjs`, `test-coverage-gate.mjs`).
 - `mcp/` — Servidor MCP local (`vagapilot-mcp-server.ts`).
 
 ## Persistência e Dados
 - **Cloud Firestore (`firestore.rules`):** `users/{uid}`, `resumes/{id}`, `trackedJobs/{id}`, `interviewReports/{id}` — `default-deny`, `email_verified`, isolamento por `ownerUid`, `hasOnly`/`hasAll` e `serverUpdatedAt == request.time`.
-- **Estado Local do Navegador / Extensão:** `localStorage` (`vagapilot_v1_*`) e `chrome.storage.local` (`vp_scan_cache_v5`, `vp_resumes`, `vp_settings`, `vp_locale`).
-- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v7::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal) e `data/autopilot-history.json`.
+- **Estado Local do Navegador / Extensão:** `localStorage` (`vagapilot_v1_*`, incluindo `vagapilot_v1_express_queue`) e `chrome.storage.local` (`vp_scan_cache_v5`, `vp_express_queue`, `vp_resumes`, `vp_settings`, `vp_locale`).
+- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v7::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json` e `data/express-queue.json`.
 
 ## APIs (resumo)
 - `GET  /api/health` — status do servidor e modelos ativos (única rota pública sem token em produção).
 - `POST /api/ai/match` — Deep Audit paralelo 3 vias (`gemini-4-hydrogen` padrão; `mode: 'fast'` opcional) + coalescência `INFLIGHT_MATCHES`.
 - `POST /api/ai/autofill | cover-letter | tailor-resume-honest | parse-resume | fetch-job-url | linkedin-email-draft | chat`
 - `POST /api/jobs/harvest` & `POST /api/jobs/linkedin-organic` — coleta multi-ATS paginada + radar LinkedIn ≤7d.
-- `POST /api/autopilot/run | stop` & `GET /api/autopilot/status` — automação Playwright controlada.
+- `POST /api/autopilot/run | stop` & `GET /api/autopilot/status` — automação Playwright controlada com verificação pós-envio honesta.
+- `POST /api/express-queue/prepare | advance` & `GET /api/express-queue/current` — Fila Expressa Assistida v4.0 (roteamento inteligente de canal + pré-cálculo `<5ms` zero-invenção).
+- `GET  /api/agents/stream` & `POST /api/agents/live-inspect` — HUD de QA + UX em tempo real (`?qa-live=1`).
 - `GET  /api/tokens/usage` & `POST /api/tokens/budget` — telemetria e cotas de tokens.
 - `GET  /api/metrics` — métricas operacionais zero-PII.
 - `GET/POST /api/qa/*` — disponível apenas fora de `NODE_ENV=production`.

@@ -8,6 +8,8 @@ import type {
   CoverLetterTone,
   ExploredJobLead,
   ExploreJobsResult,
+  ExpressQueueItemStatus,
+  ExpressQueueState,
   FollowUpChannel,
   FollowUpMessageResult,
   HonestTailoredResumeResult,
@@ -424,6 +426,34 @@ export async function stopAutopilotRunApi(): Promise<{ stopped: boolean; status:
   const res = await fetch('/api/autopilot/stop', { method: 'POST' });
   if (!res.ok) throw new Error(`Failed to stop autopilot (${res.status})`);
   return (await res.json()) as { stopped: boolean; status: AutopilotRunState };
+}
+
+export async function prepareExpressQueueApi(params: {
+  jobs: ExploredJobLead[];
+  resume: ResumeProfile;
+  settings?: UserSettings;
+}): Promise<ExpressQueueState> {
+  const res = await fetch('/api/express-queue/prepare', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Failed to prepare Express Queue' }));
+  if (!res.ok) throw new Error(data?.error || `Express Queue preparation failed (${res.status})`);
+  return data as ExpressQueueState;
+}
+
+export async function advanceExpressQueueApi(params: {
+  jobId: string;
+  status: ExpressQueueItemStatus;
+}): Promise<ExpressQueueState | null> {
+  const res = await fetch('/api/express-queue/advance', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as ExpressQueueState;
 }
 
 

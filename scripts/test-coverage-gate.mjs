@@ -30,6 +30,7 @@ const TEST_FILES = [
   'src/core/liveJobHarvester.test.ts',
   'src/core/tokenTracker.test.ts',
   'src/core/liveAgentsEngine.test.ts',
+  'src/core/expressQueueEngine.test.ts',
   'firestore.rules.test.ts',
 ];
 

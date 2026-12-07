@@ -434,4 +434,41 @@ export interface HonestTailoredResumeResult {
   matchSummary: string;
 }
 
+export type ApplicationRouteType = 'direct_email' | 'assisted_sidepanel' | 'auto_eligible';
+
+export type ExpressQueueItemStatus = 'ready' | 'opened' | 'submitted' | 'skipped';
+
+export interface ExpressQueueItem {
+  jobId: string;
+  position: number;
+  title: string;
+  company: string;
+  location: string;
+  salary: string;
+  atsType: AtsPlatform;
+  url: string;
+  recruiterEmail?: string;
+  matchEstimate: number;
+  matchedSkills: string[];
+  missingSkills: string[];
+  routeType: ApplicationRouteType;
+  routeReasonPt: string;
+  routeReasonEn: string;
+  estimatedSecondsHuman: number;
+  preComputedPitch: string;
+  status: ExpressQueueItemStatus;
+  preparedAt: string;
+}
+
+export interface ExpressQueueState {
+  queueId: string;
+  version: string;
+  createdAt: string;
+  resumeId: string;
+  resumeLabel: string;
+  activeIndex: number;
+  estimatedTotalSeconds: number;
+  items: ExpressQueueItem[];
+}
+
 

@@ -318,6 +318,7 @@ const state = {
   error: null,
   statusMsg: null,
   needsAuthTab: false,
+  expressQueue: null,
 };
 
 const el = {
@@ -2764,6 +2765,29 @@ function render() {
 
   let html = '';
 
+  // v4.0 Express Queue Pre-Computed Banner (1-Click Fill + Next Queued Job!)
+  if (state.expressQueue && Array.isArray(state.expressQueue.items) && state.expressQueue.items.length > 0) {
+    const qItems = state.expressQueue.items;
+    const pendingItems = qItems.filter((it) => it.status === 'ready' || it.status === 'opened');
+    if (pendingItems.length > 0) {
+      const curItem =
+        pendingItems.find((it) => normalizeJobUrl(it.url) === state.currentNormalizedUrl) || pendingItems[0];
+      const doneCount = qItems.length - pendingItems.length;
+      const isPtLoc = state.locale === 'pt-BR';
+      html += '<div class="card" style="border-color:rgba(16,185,129,0.45); background:rgba(16,185,129,0.08); margin-bottom:8px;">'
+        + '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">'
+        + '<strong style="color:#5eead4; font-size:11px;">⚡ ' + (isPtLoc ? 'Fila Expressa v4.0' : 'Express Queue v4.0') + ' (' + (doneCount + 1) + '/' + qItems.length + ')</strong>'
+        + '<span class="muted" style="font-family:monospace; font-size:10px;">~' + (curItem.estimatedSecondsHuman || 8) + 's</span>'
+        + '</div>'
+        + '<div style="font-weight:600; font-size:11px; color:#f8fafc; margin-bottom:4px;">' + escapeHtml(curItem.title) + ' · ' + escapeHtml(curItem.company) + '</div>'
+        + '<div style="display:flex; gap:5px; margin-top:6px;">'
+        + '<button id="express-copy-pitch-btn" class="btn-secondary" type="button" style="flex:1; font-size:10.5px;">' + (isPtLoc ? 'Copiar Pitch (0s)' : 'Copy Pitch (0s)') + '</button>'
+        + '<button id="express-next-btn" class="btn-primary" type="button" style="flex:1.2; font-size:10.5px;">' + (isPtLoc ? '✓ Aplicada + Próxima →' : '✓ Applied + Next →') + '</button>'
+        + '</div>'
+        + '</div>';
+    }
+  }
+
   if (state.error) {
     html += '<div class="alert alert-error"><div>' + escapeHtml(state.error) + '</div>';
     if (state.needsAuthTab) {
@@ -3162,6 +3186,46 @@ function render() {
     });
   }
 
+  const expressCopyBtn = document.getElementById('express-copy-pitch-btn');
+  if (expressCopyBtn && state.expressQueue && Array.isArray(state.expressQueue.items)) {
+    expressCopyBtn.addEventListener('click', async () => {
+      const pending = state.expressQueue.items.filter((it) => it.status === 'ready' || it.status === 'opened');
+      const cur = pending.find((it) => normalizeJobUrl(it.url) === state.currentNormalizedUrl) || pending[0];
+      if (cur && cur.preComputedPitch) {
+        await navigator.clipboard.writeText(cur.preComputedPitch).catch(() => {});
+        state.coverLetter = cur.preComputedPitch;
+        state.statusMsg = state.locale === 'pt-BR' ? 'Pitch pré-calculado copiado!' : 'Pre-computed pitch copied!';
+        render();
+      }
+    });
+  }
+  const expressNextBtn = document.getElementById('express-next-btn');
+  if (expressNextBtn && state.expressQueue && Array.isArray(state.expressQueue.items)) {
+    expressNextBtn.addEventListener('click', async () => {
+      const pending = state.expressQueue.items.filter((it) => it.status === 'ready' || it.status === 'opened');
+      const cur = pending.find((it) => normalizeJobUrl(it.url) === state.currentNormalizedUrl) || pending[0];
+      if (!cur) return;
+      const nextItems = state.expressQueue.items.map((it) =>
+        it.jobId === cur.jobId ? { ...it, status: 'submitted' } : it
+      );
+      const nextQueue = { ...state.expressQueue, items: nextItems };
+      state.expressQueue = nextQueue;
+      await chrome.storage.local.set({ vp_express_queue: nextQueue }).catch(() => {});
+      fetch(state.apiOrigin.replace(/\\/+$/, '') + '/api/express-queue/advance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: cur.jobId, status: 'submitted' }),
+      }).catch(() => {});
+      const nextPending = nextItems.find((it) => it.status === 'ready' || it.status === 'opened');
+      if (nextPending && nextPending.url) {
+        chrome.tabs.create({ url: nextPending.url });
+      } else {
+        state.statusMsg = state.locale === 'pt-BR' ? '🎉 Fila Expressa concluída!' : '🎉 Express Queue completed!';
+        render();
+      }
+    });
+  }
+
   document.querySelectorAll('.quick-q').forEach((btn) => {
     btn.addEventListener('click', () => handleSendChat(btn.getAttribute('data-q')));
   });
@@ -3388,6 +3452,10 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     state.locale = changes.vp_locale.newValue;
     localeChanged = true;
   }
+  if (changes.vp_express_queue) {
+    state.expressQueue = changes.vp_express_queue.newValue || null;
+    localeChanged = true;
+  }
   if (cvChanged) {
     if (!state.resumes.some((r) => r.id === state.activeResumeId)) {
       state.activeResumeId = state.resumes[0]?.id || '';
@@ -3424,8 +3492,12 @@ async function bootstrap() {
     'vp_settings',
     'vp_locale',
     'vp_autoScanOnJob',
+    'vp_express_queue',
     SCAN_CACHE_KEY,
   ]);
+  if (stored.vp_express_queue && typeof stored.vp_express_queue === 'object') {
+    state.expressQueue = stored.vp_express_queue;
+  }
   if (stored.vp_apiOrigin) {
     state.apiOrigin = stored.vp_apiOrigin;
     state.preferTabRelay = state.apiOrigin.includes('ais-dev-') || state.apiOrigin.includes('ais-pre-');

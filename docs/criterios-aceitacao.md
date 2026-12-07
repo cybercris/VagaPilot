@@ -92,3 +92,19 @@ Cenário: Navegação responsiva e por teclado
   Então o foco permanece visível em todos os elementos interativos
   E não ocorre overflow horizontal nem erro 5xx ou console error
 ```
+
+## 7. Fila Expressa Assistida v4.0 & Zero-Dead-End UX
+
+```gherkin
+Cenário: Roteamento inteligente anti-bot e pitch pré-computado zero-invenção (<5ms)
+  Dado um lote de vagas contendo portais com verificação humana (Ashby/Greenhouse/Gupy) e vagas com e-mail direto
+  Quando o usuário aciona "Preparar Fila Expressa" (/api/express-queue/prepare)
+  Então os portais protegidos recebem rota "assisted_sidepanel" e e-mails diretos recebem "direct_email"
+  E o pitch pré-computado menciona apenas habilidades comprovadamente presentes no currículo ativo (zero alucinação)
+  E a fila sincroniza automaticamente via bridge.js com o Chrome Side Panel v4.0.0
+
+Cenário: Zero-Dead-End Recovery em paradas por verificação humana
+  Dado uma vaga que pausou em "needs_human_captcha" ou erro externo
+  Quando exibida na tela de resultados ou alertas
+  Então o card apresenta sempre uma ação de recuperação imediata em 1 clique ("⚡ Fila Expressa" ou "Abrir Vaga") sem beco sem saída
+```

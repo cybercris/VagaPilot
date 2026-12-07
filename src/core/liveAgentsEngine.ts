@@ -21,6 +21,7 @@ export interface LiveDomChecks {
   viewportWidth: number;
   viewportHeight: number;
   visibleErrorBanners: string[];
+  deadEndAlerts?: string[];
 }
 
 export interface LiveInspectPayload {
@@ -218,6 +219,15 @@ export function runDeterministicLiveQaChecks(payload: LiveInspectPayload): LiveA
           'server.ts'
         );
       }
+    }
+    for (const deadEnd of (dom.deadEndAlerts || []).slice(0, 3)) {
+      push(
+        'ux',
+        'P1',
+        'Estado de bloqueio/erro sem saída (Dead-End UX sem CTA de recuperação)',
+        deadEnd,
+        'Adicione um botão de recuperação em 1 clique ao lado do alerta (ex.: "Enviar p/ Fila Expressa", "Usar parser local" ou "Tentar novamente").'
+      );
     }
   }
 
