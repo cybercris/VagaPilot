@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
@@ -85,13 +86,16 @@ test('buildHiringCafeUrl encodes searchState query cleanly', () => {
   );
 });
 
-test('buildChromeExtensionFiles generates valid v2.9.0 lightweight Manifest V3 Side Panel bundle with OwlApply UI, quick actions, and repeater autofill', () => {
+test('buildChromeExtensionFiles generates valid Manifest V3 Side Panel bundle aligned 1:1 with package.json version', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  };
   const files = buildChromeExtensionFiles('https://vagapilot.example.com/');
   assert.equal(files.length, 7);
 
   const manifest = JSON.parse(files.find((f) => f.filename === 'manifest.json')!.content);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.9.0');
+  assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
   assert.ok(manifest.permissions.includes('scripting'));
   assert.ok(manifest.permissions.includes('storage'));

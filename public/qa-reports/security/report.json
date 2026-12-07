@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T14:20:33.996Z",
+  "generatedAt": "2026-12-07T14:40:34.085Z",
   "securityScore": 100,
   "passed": true,
   "countsBySeverity": {
@@ -18,7 +18,7 @@
     {
       "name": "Secrets & Gitignore Hygiene",
       "passed": true,
-      "summary": "164 tracked files scanned (0 secret hit(s))"
+      "summary": "167 tracked files scanned (0 secret hit(s))"
     },
     {
       "name": "Express Server & Runtime Hardening",
@@ -28,7 +28,7 @@
     {
       "name": "SAST Code Pattern Scan",
       "passed": true,
-      "summary": "43 source files scanned (0 dangerous sink(s))"
+      "summary": "45 source files scanned (0 dangerous sink(s))"
     },
     {
       "name": "Chrome Extension MV3 Security",
