@@ -46,6 +46,7 @@ export type CopilotTab = 'match' | 'autofill' | 'cover' | 'chat';
 interface CopilotDrawerProps {
   open: boolean;
   side: 'right' | 'left';
+  locale?: 'pt-BR' | 'en';
   onToggleSide: () => void;
   onClose: () => void;
   resumes: ResumeProfile[];
@@ -85,6 +86,7 @@ const QUICK_CHAT_PROMPTS = [
 export function CopilotDrawer({
   open,
   side,
+  locale = 'pt-BR',
   onToggleSide,
   onClose,
   resumes,
@@ -102,6 +104,7 @@ export function CopilotDrawer({
   onApplyAutofillToSimulator,
   onPrintCoverLetter,
 }: CopilotDrawerProps) {
+  const isPt = locale === 'pt-BR';
   const [tab, setTab] = useState<CopilotTab>('match');
 
   // Match tab state
@@ -421,7 +424,7 @@ export function CopilotDrawer({
           className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5 shrink-0"
         >
           <FileText className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Active CV</span>
+          <span>{isPt ? 'Currículo Ativo' : 'Active CV'}</span>
         </label>
         <select
           id="copilot-cv-select"
@@ -445,14 +448,15 @@ export function CopilotDrawer({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  Deterministic Match Analysis
+                  {isPt ? 'Análise de Match (Deep Audit)' : 'Deterministic Match Analysis'}
                 </h3>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Gemini extracts evidence · TypeScript calculates score
+                  {isPt ? 'Gemini 4 Hydrogen · Score determinístico em TypeScript' : 'Gemini extracts evidence · TypeScript calculates score'}
                 </p>
               </div>
               <button
                 type="button"
+                data-testid="analyze-fit-btn"
                 onClick={() => handleAnalyzeMatch('deep', Boolean(currentEvidence))}
                 disabled={analyzingMatch || deepAuditing}
                 className="px-3 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
@@ -466,8 +470,8 @@ export function CopilotDrawer({
                   {analyzingMatch || deepAuditing
                     ? `Hydrogen ${scanElapsedSec}s...`
                     : currentEvidence
-                    ? 'Re-scan'
-                    : 'Analyze Fit'}
+                    ? (isPt ? 'Re-escanear' : 'Re-scan')
+                    : (isPt ? 'Analisar Vaga' : 'Analyze Fit')}
                 </span>
               </button>
             </div>
@@ -500,7 +504,7 @@ export function CopilotDrawer({
                   <div className="pt-2.5 border-t border-zinc-200 dark:border-zinc-800 space-y-2 text-left">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-semibold text-zinc-700 dark:text-zinc-300">
-                        Instant Stack Preview (0ms)
+                        {isPt ? 'Prévia Instantânea de Stack (0ms)' : 'Instant Stack Preview (0ms)'}
                       </span>
                       <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
                         ~{instantPreScan.estimatedSkillsPercent}% stack
@@ -535,7 +539,7 @@ export function CopilotDrawer({
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                          Overall Match
+                          {isPt ? 'Compatibilidade Geral' : 'Overall Match'}
                         </span>
                         {currentEvidence?.tier === 'deep' && (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">

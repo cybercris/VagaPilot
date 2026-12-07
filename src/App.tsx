@@ -46,6 +46,7 @@ import { fetchJobFromUrl, type GeminiClientOptions } from './core/geminiService'
 import {
   buildChromeExtensionFiles,
   createZipBytes,
+  normalizeJobUrl,
   validatePublicJobUrl,
 } from './core/urlUtils';
 import {
@@ -711,9 +712,11 @@ export default function App() {
       const nowIso = new Date().toISOString();
       let savedDoc: TrackedJob | null = null;
       setTrackedJobs((prev) => {
+        const normActive = activeJob.url ? normalizeJobUrl(activeJob.url) : '';
         const existingIdx = prev.findIndex(
           (j) =>
             (activeJob.simulatorKey && j.simulatorKey === activeJob.simulatorKey) ||
+            (normActive && j.url && normalizeJobUrl(j.url) === normActive) ||
             (j.title.toLowerCase() === activeJob.title.toLowerCase() &&
               j.company.toLowerCase() === activeJob.company.toLowerCase())
         );
@@ -778,38 +781,76 @@ export default function App() {
       setDrawerOpen(true);
       showToast(
         locale === 'pt-BR'
-          ? `Vaga "${job.title}" (${job.company}) carregada! Clique em "Analyze Fit" no painel lateral.`
+          ? `Vaga "${job.title}" (${job.company}) carregada! Clique em "Analisar Vaga" no painel lateral.`
           : `Loaded ${job.title} at ${job.company}. Click "Analyze Fit" in the drawer.`
       );
     },
     [devMode, locale, showToast]
   );
 
-  // Save an explored lead directly to Job Tracker
+  // Save an explored lead directly to Job Tracker (deduplicated by normalized URL or title+company)
   const handleSaveExploredLead = useCallback(
-    (lead: ExploredJobLead) => {
+    (lead: ExploredJobLead, targetStage: JobStage = 'Bookmarked') => {
       const nowIso = new Date().toISOString();
-      const created: TrackedJob = {
-        id: `track-${Date.now()}`,
-        title: lead.title,
-        company: lead.company,
-        location: lead.location,
-        salary: lead.salary,
-        atsType: lead.atsType,
-        language: lead.language,
-        url: lead.url || undefined,
-        description: `${lead.title} at ${lead.company}\n\n${lead.summary}`,
-        stage: 'Bookmarked',
-        resumeIdUsed: activeResume.id,
-        resumeLabelUsed: activeResume.label,
-        createdAt: nowIso,
-        notes: lead.whyItFits ? `AI Fit Note: ${lead.whyItFits}` : '',
-      };
-      setTrackedJobs((prev) => [created, ...prev]);
-      if (user) {
-        void upsertCloudTrackedJob(user.uid, created).catch(() => undefined);
+      const normLeadUrl = lead.url ? normalizeJobUrl(lead.url) : '';
+      let savedDoc: TrackedJob | null = null;
+      let wasExisting = false;
+
+      setTrackedJobs((prev) => {
+        const existingIdx = prev.findIndex(
+          (j) =>
+            (normLeadUrl && j.url && normalizeJobUrl(j.url) === normLeadUrl) ||
+            (j.title.trim().toLowerCase() === lead.title.trim().toLowerCase() &&
+              j.company.trim().toLowerCase() === lead.company.trim().toLowerCase())
+        );
+        if (existingIdx >= 0) {
+          wasExisting = true;
+          const existing = prev[existingIdx];
+          const nextStage = targetStage === 'Applied' ? 'Applied' : existing.stage;
+          const updated: TrackedJob = {
+            ...existing,
+            stage: nextStage,
+            appliedAt:
+              nextStage === 'Applied' && !existing.appliedAt ? nowIso : existing.appliedAt,
+            url: existing.url || lead.url || undefined,
+            notes: existing.notes || (lead.whyItFits ? `AI Fit Note: ${lead.whyItFits}` : ''),
+          };
+          savedDoc = updated;
+          const copy = [...prev];
+          copy[existingIdx] = updated;
+          return copy;
+        }
+
+        const created: TrackedJob = {
+          id: `track-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: lead.title,
+          company: lead.company,
+          location: lead.location,
+          salary: lead.salary,
+          atsType: lead.atsType,
+          language: lead.language,
+          url: lead.url || undefined,
+          description: `${lead.title} at ${lead.company}\n\n${lead.summary}`,
+          stage: targetStage,
+          resumeIdUsed: activeResume.id,
+          resumeLabelUsed: activeResume.label,
+          createdAt: nowIso,
+          appliedAt: targetStage === 'Applied' ? nowIso : undefined,
+          notes: lead.whyItFits ? `AI Fit Note: ${lead.whyItFits}` : '',
+        };
+        savedDoc = created;
+        return [created, ...prev];
+      });
+      if (user && savedDoc) {
+        void upsertCloudTrackedJob(user.uid, savedDoc).catch(() => undefined);
       }
-      showToast(`Saved ${lead.company} (${lead.title}) to Bookmarked.`);
+      showToast(
+        targetStage === 'Applied'
+          ? `Candidatura registrada como Aplicada: ${lead.company} (${lead.title}).`
+          : wasExisting
+            ? `${lead.company} (${lead.title}) já está em Minhas Candidaturas.`
+            : `Salva em Minhas Candidaturas: ${lead.company} (${lead.title}).`
+      );
     },
     [activeResume, user, showToast]
   );
@@ -945,6 +986,7 @@ export default function App() {
     <CopilotDrawer
       open={drawerOpen}
       side={settings.copilotSide}
+      locale={locale}
       onToggleSide={() =>
         persistSettings((prev) => ({
           ...prev,

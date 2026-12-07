@@ -543,6 +543,14 @@ export function runHeuristicAutofill(
       hint === 'resumefile' ||
       /\b(resume|curr[ií]culo|cv)\b/.test(keyText)
     ) {
+      // NEVER attach the CV PDF to non-resume upload slots (medical/PcD laudo, cover letter, photo, portfolio)
+      const isNonResumeFile =
+        /\b(laudo|m[ée]dic[oa]|pcd|defici[êe]ncia|medical|certificate|comprovante|cover\s*letter|carta|photo|foto|avatar|picture|portfolio|portf[óo]lio)\b/.test(
+          keyText
+        ) && !/\b(resume|curr[ií]culo|cv)\b/.test(keyText);
+      if (isNonResumeFile) {
+        continue;
+      }
       const pdfName =
         resume.sourcePdfName ||
         `${resume.basics.fullName.trim().replace(/\s+/g, '_') || 'Candidate'}_CV.pdf`;

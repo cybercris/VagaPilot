@@ -130,7 +130,7 @@ export function TopNav({
 
   return (
     <header className="no-print sticky top-0 z-30 h-14 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm">
-      <div className="h-full px-4 flex items-center justify-between gap-3">
+      <div className="h-full px-3 lg:px-4 flex items-center justify-between gap-2 min-w-0">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -140,15 +140,15 @@ export function TopNav({
           <span className="w-7 h-7 rounded-md bg-emerald-500 text-zinc-950 flex items-center justify-center shrink-0">
             <Briefcase className="w-4 h-4 stroke-[2.25]" />
           </span>
-          <span className="font-display text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+          <span className="font-display text-sm lg:text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 hidden xl:inline">
             VagaPilot
           </span>
         </button>
 
-        {/* Zone 2: Main Workspace Navigation */}
+        {/* Zone 2: Main Workspace Navigation (justify-start prevents left-clipping when scrolling on narrow split-panes) */}
         <nav
           aria-label="Main workspaces"
-          className="hidden md:flex items-center gap-1 overflow-x-auto"
+          className="hidden md:flex flex-1 min-w-0 items-center justify-start gap-1 overflow-x-auto px-1"
         >
           {visibleTabs.map((tabId) => {
             const meta = TAB_META[tabId];
@@ -161,7 +161,7 @@ export function TopNav({
                 type="button"
                 onClick={() => onSelectTab(tabId)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'bg-emerald-500/12 text-emerald-700 border border-emerald-500/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-emerald-400'
                     : 'border border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900'
@@ -180,7 +180,7 @@ export function TopNav({
         </nav>
 
         {/* Zone 3: Active Resume Switcher + Theme + Account/Preferences Menu */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
           <div className="flex items-center gap-1.5">
             <label htmlFor="active-resume-select" className="sr-only">
               {copy.nav.activeCv}
@@ -190,7 +190,7 @@ export function TopNav({
               value={activeResumeId}
               onChange={(e) => onSelectResume(e.target.value)}
               disabled={resumes.length === 0}
-              className="h-8 max-w-[130px] sm:max-w-[190px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="h-8 max-w-[115px] lg:max-w-[145px] xl:max-w-[175px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               {resumes.length === 0 ? (
                 <option value="">{copy.nav.noCvYet}</option>
