@@ -28,6 +28,11 @@ A **Clean-Room QA Agent** operates under strict context segregation:
    - Verify desktop (`1366×900`) and mobile (`390×844`) viewports have zero horizontal overflow (`scrollWidth <= innerWidth + 2`) and zero clipped interactive buttons.
 5. **Product Utility Reality Check:**
    - Ask from an outsider's perspective: *"If I just discovered this app today without reading docs, is every visible button useful, obvious, and responsive?"* Flag dead/confusing controls as P1 defects.
+6. **Anti-Theater End-to-End Outcome Truthfulness Probe (`CR-OUTCOME-TRUTH` — CRITICAL):**
+   - Passing UI mechanics (`200 OK`, disabled buttons) is **NOT** sufficient if the core value promise silently fails or hallucinates downstream.
+   - **Outcome Honesty:** Verify automation/submission routes NEVER report `submitted` without verifiable post-submit confirmation; human gates (CAPTCHA, email code, SSO login) MUST surface truthfully (`needs_human_captcha` / `assisted_sidepanel`).
+   - **Zero Fabrication & Routing:** Inject synthetic missing skills (e.g., `Rust`, `COBOL`, `Kubernetes`) into a probe job and assert `0%` leakage into generated pitches/payloads, `< 2s` batch preparation, and honest routing (`direct_email` vs. `assisted_sidepanel` vs. `auto_eligible`).
+   - **Zero-Dead-End Alerts & Extension Sync:** Assert every error/blocked state includes a 1-click recovery CTA (`deadEndAlerts === 0`) and that Web App queue state (`vagapilot_v1_express_queue`) matches Chrome Extension MV3 (`bridge.js` → `sidepanel.js`) version `1:1`.
 
 ## 3. How to Run in VagaPilot (or Any Future Project)
 ```powershell

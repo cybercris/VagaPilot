@@ -14,7 +14,14 @@ Use this skill after any UI, onboarding, i18n, Chrome Extension, Explore Jobs, E
    - Records every console error, HTTP 4xx/5xx failure, step latency, and captures 7 screenshots in `public/qa-reports/user-sim/`.
 2. **Independent Gemini Vision UX Critic (`scripts/sim-user-critic.mjs --critique` / MCP `vagapilot_critique_ux_as_user`):**
    - Sends the actual PNG screenshots + interaction telemetry to an independent Gemini Vision instance prompted strictly as a **skeptical first-time Brazilian senior software engineer** (NOT the developer who wrote the code).
+   - Scores strictly by the **4-Axis Anti-Theater & Outcome-Obsessed UX Rubric** (penalizing static-screen theater):
+     1. **Core Outcome Honesty (`40%`):** Does the flow deliver its real promise without over-promising headless automation on human-gated portals?
+     2. **Zero-Dead-End Recovery UX (`25%`):** Does every alert, quota limit, or CAPTCHA pause provide an immediate 1-click recovery CTA (`deadEndAlerts === 0`)?
+     3. **Perceived Speed & Non-Blocking Flows (`20%`):** `< 100ms` feedback, `< 15ms` deterministic previews, Blob/jsPDF exports (never blocking `window.print()`), and preserved tab state (`sessionStorage`).
+     4. **Responsive Width Budget, WCAG 2.2 AA & PT-BR Copy (`15%`):** Zero clipped `<nav>` tabs or truncated `<select>` labels across `862px` split-screen, `1280px` desktop, and `390px` mobile; zero raw English API error leaks.
    - Generates `public/qa-reports/user-sim/critic-report.json` and `critic-report.md` with `overallUserScore (0–100)`, `shipV1Ready`, `p0Blockers`, `p1UxFrictions`, and `p2PolishSuggestions`.
+3. **In-Screen Live QA + UX Agent HUD (`?qa-live=1` / `/api/agents/live-inspect`):**
+   - Use `?qa-live=1` during interactive verification to stream `0ms` deterministic QA checks (nav clipping, `deadEndAlerts`, 5xx/slow fetches, raw English error leaks) alongside optional Gemini Vision critiques via SSE (`/api/agents/stream`).
 
 ## 2. Autonomous Self-Healing Execution Loop
 1. Ensure local dev server is running (`http://127.0.0.1:3000`) and `.env` has `GEMINI_API_KEY`.
