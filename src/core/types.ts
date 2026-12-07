@@ -100,17 +100,21 @@ export interface JobPosting {
   applicationFields?: SimulatorFormField[];
 }
 
+export type SkillMatchLevel = 'strong' | 'partial' | 'missing';
+
 export interface SkillEvidence {
   name: string;
   matched: boolean;
+  level?: SkillMatchLevel;
   evidence: string | null;
 }
 
+export type RequirementCriticality = 'critical' | 'important' | 'preferred';
 export type EvidenceRating = 'excellent' | 'good' | 'fair' | 'missing';
 
 export interface RequirementEvidence {
   text: string;
-  criticality: 'critical' | 'preferred';
+  criticality: RequirementCriticality;
   status: 'met' | 'partial' | 'missing';
   rating?: EvidenceRating;
   reason: string;
@@ -119,7 +123,7 @@ export interface RequirementEvidence {
 export interface ResponsibilityEvidence {
   text: string;
   aligned: boolean;
-  criticality?: 'critical' | 'preferred';
+  criticality?: RequirementCriticality;
   status?: 'aligned' | 'partial' | 'missing';
   rating?: EvidenceRating;
   reason?: string;
@@ -133,7 +137,7 @@ export interface MatchEvidence {
   cached?: boolean;
   elapsedMs?: number;
   modelUsed?: string;
-  tier?: 'fast' | 'deep';
+  tier?: 'fast' | 'deep' | 'local_fallback';
 }
 
 export type FitVerdict =
@@ -147,10 +151,14 @@ export interface MatchScoreBreakdown {
   requirementsScore: number;
   responsibilitiesScore: number;
   matchedSkillsCount: number;
+  strongSkillsCount: number;
+  partialSkillsCount: number;
   totalSkillsCount: number;
   matchedRequirementsCount: number;
+  strongRequirementsCount: number;
   totalRequirementsCount: number;
   matchedResponsibilitiesCount: number;
+  strongResponsibilitiesCount: number;
   totalResponsibilitiesCount: number;
   missingCriticalRequirements: string[];
   verdict: FitVerdict;

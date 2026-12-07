@@ -152,7 +152,7 @@ export function TopNav({
             data-testid="app-version-badge"
             className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
           >
-            v4.1
+            v4.2
           </span>
         </button>
 

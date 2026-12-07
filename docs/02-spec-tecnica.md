@@ -12,7 +12,7 @@
 
 ## Módulos principais
 - `server.ts` — BFF Express, middlewares de segurança, proxy Gemini, cache de match, rate limit e telemetria.
-- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `autofillEngine.ts`, `expressQueueEngine.ts`, `dailyRadarEngine.ts`, `liveAgentsEngine.ts`, `atsParser.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
+- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `jobPageExtractor.ts`, `autofillEngine.ts`, `expressQueueEngine.ts`, `dailyRadarEngine.ts`, `liveAgentsEngine.ts`, `atsParser.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
 - `src/components/` — Workspaces React (`CopilotDrawer`, `ExploreJobs`, `LinkedInEmailApply`, `ResumeStudio`, `JobTracker`, `TokenUsageWidget`, `OnboardingGate`).
 - `scripts/` — Frota multi-agente (`agents-orchestrator.mjs`, `security-agent.mjs`, `dep-guardian-agent.mjs`, `qa-cleanroom-agent.mjs`, `test-coverage-gate.mjs`).
 - `mcp/` — Servidor MCP local (`vagapilot-mcp-server.ts`).
@@ -20,7 +20,7 @@
 ## Persistência e Dados
 - **Cloud Firestore (`firestore.rules`):** `users/{uid}`, `resumes/{id}`, `trackedJobs/{id}`, `interviewReports/{id}` — `default-deny`, `email_verified`, isolamento por `ownerUid`, `hasOnly`/`hasAll` e `serverUpdatedAt == request.time`.
 - **Estado Local do Navegador / Extensão:** `localStorage` (`vagapilot_v1_*`, incluindo `vagapilot_v1_express_queue`) e `chrome.storage.local` (`vp_scan_cache_v5`, `vp_express_queue`, `vp_resumes`, `vp_settings`, `vp_locale`).
-- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v7::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json`, `data/express-queue.json` e `data/daily-recommendations.json`.
+- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v8::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json`, `data/express-queue.json` e `data/daily-recommendations.json`.
 
 ## APIs (resumo)
 - `GET  /api/health` — status do servidor e modelos ativos (única rota pública sem token em produção).

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDeterministicFallbackMatch,
   computeMatchScore,
   computeInstantLocalPreScan,
   extractJdCatalogSkills,
@@ -281,6 +282,102 @@ test('extractJdCatalogSkills detects complete Grupo Boticario Gupy React Native 
   ]) {
     assert.ok(skills.includes(expected), `Expected skill "${expected}" to be detected in Gupy JD, got: ${skills.join(', ')}`);
   }
+});
+
+test('calibrates 3-tier criticality (critical/important/preferred) and graded skills (strong/partial/missing) to OwlApply BHG Financial benchmark', () => {
+  const bhgJd = `
+    Software Engineer — BHG Financial
+    Requirements:
+    - Practical experience building backend applications with C# and .NET, including ASP.NET Core APIs
+    - Strong working knowledge of SQL and Microsoft SQL Server
+    - Experience with Entity Framework Core or a comparable ORM
+    - Experience with Azure, particularly Blob Storage, Key Vault, and Microsoft Entra ID
+    - Experience with React, TypeScript, Docker, Kubernetes, Redis, CI/CD, GitHub Actions, Playwright
+  `;
+  const detected = extractJdCatalogSkills(bhgJd, 24);
+  for (const expected of ['Azure', 'SQL Server', 'Entity Framework Core', 'ASP.NET Core', '.NET / C#', 'React', 'TypeScript']) {
+    assert.ok(detected.includes(expected), `Expected "${expected}" to be detected in BHG JD, got: ${detected.join(', ')}`);
+  }
+
+  // Exact OwlApply BHG Financial evidence distribution:
+  // Skills: 5 strong + 3 partial + 2 missing = 6.5/10 -> 65%
+  // Requirements: 6 critical (3 exc, 2 fair, 1 miss), 5 important (2 exc, 1 good, 2 fair), 7 preferred (4 exc, 3 fair) -> 10/18 strong, 72%
+  const bhgEvidence: MatchEvidence = {
+    skills: [
+      { name: 'C#', matched: true, level: 'strong', evidence: 'XP & Nutcache' },
+      { name: 'ASP.NET Core', matched: true, level: 'strong', evidence: 'Production APIs' },
+      { name: 'React / TypeScript', matched: true, level: 'strong', evidence: 'NTT Data' },
+      { name: 'REST APIs', matched: true, level: 'strong', evidence: 'Production' },
+      { name: 'CI/CD', matched: true, level: 'strong', evidence: 'GitHub Actions' },
+      { name: 'SQL Server', matched: true, level: 'partial', evidence: 'Generic SQL only' },
+      { name: 'Azure', matched: true, level: 'partial', evidence: 'No Key Vault/Entra ID' },
+      { name: 'Kubernetes / Docker', matched: true, level: 'partial', evidence: 'Skills list only' },
+      { name: 'Entity Framework Core', matched: false, level: 'missing', evidence: null },
+      { name: 'Redis', matched: false, level: 'missing', evidence: null },
+    ],
+    requirements: [
+      { text: 'Degree or 3-5 yrs', criticality: 'critical', rating: 'excellent', status: 'met', reason: 'BSc + 7y' },
+      { text: 'C# / ASP.NET Core', criticality: 'critical', rating: 'excellent', status: 'met', reason: 'XP' },
+      { text: 'SQL Server', criticality: 'critical', rating: 'fair', status: 'partial', reason: 'SQL only' },
+      { text: 'React / TypeScript', criticality: 'critical', rating: 'excellent', status: 'met', reason: 'NTT Data' },
+      { text: 'Entity Framework Core', criticality: 'critical', rating: 'missing', status: 'missing', reason: 'Absent' },
+      { text: 'Azure Blob/KeyVault/Entra', criticality: 'critical', rating: 'fair', status: 'partial', reason: 'Azure generic' },
+      { text: 'Urgency & comm', criticality: 'important', rating: 'fair', status: 'partial', reason: 'Indirect' },
+      { text: 'Autonomy', criticality: 'important', rating: 'good', status: 'met', reason: 'End-to-end ownership' },
+      { text: 'Analytical problem-solving', criticality: 'important', rating: 'excellent', status: 'met', reason: 'Lead role' },
+      { text: 'Resilience under pressure', criticality: 'important', rating: 'fair', status: 'partial', reason: 'Indirect' },
+      { text: 'Mentoring team', criticality: 'important', rating: 'excellent', status: 'met', reason: 'Mentoring' },
+      { text: 'Kubernetes', criticality: 'preferred', rating: 'fair', status: 'partial', reason: 'Skill tag' },
+      { text: 'Redis / queues', criticality: 'preferred', rating: 'fair', status: 'partial', reason: 'Skill tag' },
+      { text: 'Docker / CI/CD', criticality: 'preferred', rating: 'fair', status: 'partial', reason: 'Partial' },
+      { text: 'Playwright', criticality: 'preferred', rating: 'excellent', status: 'met', reason: 'E2E at NTT' },
+      { text: 'Financial / regulated', criticality: 'preferred', rating: 'excellent', status: 'met', reason: 'XP Bank' },
+      { text: 'Bachelors degree', criticality: 'preferred', rating: 'excellent', status: 'met', reason: 'Degree' },
+      { text: 'Leadership skills', criticality: 'preferred', rating: 'excellent', status: 'met', reason: 'Tech lead' },
+    ],
+    responsibilities: [
+      { text: 'Implement backlog', criticality: 'critical', rating: 'excellent', aligned: true, status: 'aligned' },
+      { text: 'Write unit tests', criticality: 'critical', rating: 'good', aligned: true, status: 'aligned' },
+      { text: 'File processing reconciliation', criticality: 'important', rating: 'missing', aligned: false, status: 'missing' },
+      { text: 'Write SQL & EF Core', criticality: 'important', rating: 'fair', aligned: false, status: 'partial' },
+    ],
+    summaryAdvice: 'Strong .NET + React fit; highlight EF Core/SQL Server readiness.',
+  };
+
+  const score = computeMatchScore(bhgEvidence);
+  assert.equal(score.skillsScore, 65);
+  assert.equal(score.strongSkillsCount, 5);
+  assert.equal(score.partialSkillsCount, 3);
+  assert.equal(score.requirementsScore, 72);
+  assert.equal(score.strongRequirementsCount, 10);
+  assert.equal(score.totalRequirementsCount, 18);
+  assert.equal(score.strongResponsibilitiesCount, 2);
+  assert.deepEqual(score.missingCriticalRequirements, ['Entity Framework Core']);
+
+  // Verify zero-token local fallback produces graded evidence without fabricating missing skills
+  const fallback = buildDeterministicFallbackMatch(
+    {
+      id: 'cv-1',
+      label: 'CV',
+      language: 'en',
+      template: 'technical',
+      updatedAt: '2026-12-08T00:00:00.000Z',
+      basics: { fullName: 'Cristiano', headline: 'Senior Engineer', email: '', phone: '', location: 'Recife', linkedin: '', github: '', portfolio: '' },
+      summary: 'React and TypeScript engineer',
+      skills: ['React', 'TypeScript', 'Kubernetes'],
+      experiences: [{ id: 'e1', company: 'NTT', role: 'Senior', location: 'Remote', startDate: '2022', endDate: 'Present', current: true, bullets: ['Built React and TypeScript apps.'] }],
+      education: [],
+      languages: [],
+    },
+    { title: 'Software Engineer', company: 'BHG', description: bhgJd },
+    'pt-BR'
+  );
+  const reactSkill = fallback.skills.find((s) => s.name === 'React');
+  const k8sSkill = fallback.skills.find((s) => s.name === 'Kubernetes');
+  const efSkill = fallback.skills.find((s) => s.name === 'Entity Framework Core');
+  assert.equal(reactSkill?.level, 'strong');
+  assert.equal(k8sSkill?.level, 'partial');
+  assert.equal(efSkill?.level, 'missing');
 });
 
 
