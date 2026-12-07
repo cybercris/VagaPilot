@@ -1,16 +1,16 @@
 {
-  "generatedAt": "2026-12-07T12:34:59.144Z",
+  "generatedAt": "2026-12-07T14:20:41.696Z",
   "mode": "full-live-fleet",
   "passed": true,
   "fleetScore": 98,
-  "totalElapsedMs": 13809,
+  "totalElapsedMs": 14074,
   "agents": [
     {
       "name": "Security Guardian Agent",
       "exitCode": 0,
       "passed": true,
       "score": 100,
-      "elapsedMs": 6146,
+      "elapsedMs": 6358,
       "summary": "{\"passed\":true,\"score\":100,\"counts\":{\"CRITICAL\":0,\"HIGH\":0,\"MEDIUM\":0,\"LOW\":0}}"
     },
     {
@@ -18,7 +18,7 @@
       "exitCode": 0,
       "passed": true,
       "score": 92,
-      "elapsedMs": 5189,
+      "elapsedMs": 5433,
       "summary": "{\"passed\":true,\"score\":92,\"counts\":{\"info\":0,\"low\":0,\"moderate\":4,\"high\":0,\"critical\":0,\"total\":4}}"
     },
     {
@@ -26,7 +26,7 @@
       "exitCode": 0,
       "passed": true,
       "score": 100,
-      "elapsedMs": 1082,
+      "elapsedMs": 1286,
       "summary": "exit=0"
     },
     {
@@ -34,15 +34,15 @@
       "exitCode": 0,
       "passed": true,
       "score": 100,
-      "elapsedMs": 3779,
-      "summary": "ℹ todo 0 | ℹ duration_ms 3558.0416"
+      "elapsedMs": 3870,
+      "summary": "ℹ todo 0 | ℹ duration_ms 3623.3288"
     },
     {
       "name": "Clean-Room Black-Box QA Agent",
       "exitCode": 0,
       "passed": true,
       "score": 100,
-      "elapsedMs": 13750,
+      "elapsedMs": 14014,
       "summary": "{\"passed\":true,\"score\":100,\"counts\":\"5/5\"}"
     }
   ]

@@ -149,6 +149,21 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'vagapilot_get_live_findings',
+    description:
+      'Reads deduplicated P0/P1/P2 QA, UX Vision, and performance latency findings captured live inside the browser via the In-Screen QA + UX Live HUD (?qa-live=1).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        severity: {
+          type: 'string',
+          description: 'Optional severity filter: P0, P1, P2, or ALL (default: ALL)',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function send(message: Record<string, unknown>) {
@@ -360,6 +375,53 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
         ],
       };
     }
+  }
+
+  if (name === 'vagapilot_get_live_findings') {
+    const file = path.resolve(WORKSPACE_ROOT, 'data', 'live-findings.json');
+    if (!fs.existsSync(file)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                findings: [],
+                summary: { total: 0, p0: 0, p1: 0, p2: 0 },
+                note: 'Open http://localhost:3000/?qa-live=1 and click Auditar QA + UX to collect live findings.',
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+    const store = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      updatedAt?: string;
+      findings?: Array<{ severity?: string }>;
+    };
+    const sev = typeof args.severity === 'string' ? args.severity.toUpperCase() : 'ALL';
+    const all = Array.isArray(store.findings) ? store.findings : [];
+    const filtered =
+      sev === 'P0' || sev === 'P1' || sev === 'P2' ? all.filter((f) => f.severity === sev) : all;
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(
+            {
+              updatedAt: store.updatedAt,
+              filter: sev,
+              count: filtered.length,
+              findings: filtered,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
   }
 
   throw new Error(`Unknown tool: ${name}`);

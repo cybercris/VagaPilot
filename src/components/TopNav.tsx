@@ -148,7 +148,7 @@ export function TopNav({
         {/* Zone 2: Main Workspace Navigation (justify-start prevents left-clipping when scrolling on narrow split-panes) */}
         <nav
           aria-label="Main workspaces"
-          className="hidden md:flex flex-1 min-w-0 items-center justify-start gap-1 overflow-x-auto px-1"
+          className="hidden md:flex flex-1 min-w-0 items-center justify-start gap-0.5 lg:gap-1 overflow-x-auto px-0.5"
         >
           {visibleTabs.map((tabId) => {
             const meta = TAB_META[tabId];
@@ -161,7 +161,7 @@ export function TopNav({
                 type="button"
                 onClick={() => onSelectTab(tabId)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex items-center gap-1 lg:gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-md text-[11px] lg:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'bg-emerald-500/12 text-emerald-700 border border-emerald-500/30 dark:border-zinc-700 dark:bg-zinc-800 dark:text-emerald-400'
                     : 'border border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-900'
@@ -180,8 +180,8 @@ export function TopNav({
         </nav>
 
         {/* Zone 3: Active Resume Switcher + Theme + Account/Preferences Menu */}
-        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 lg:gap-1.5 shrink-0">
+          <div className="flex items-center">
             <label htmlFor="active-resume-select" className="sr-only">
               {copy.nav.activeCv}
             </label>
@@ -190,7 +190,7 @@ export function TopNav({
               value={activeResumeId}
               onChange={(e) => onSelectResume(e.target.value)}
               disabled={resumes.length === 0}
-              className="h-8 max-w-[115px] lg:max-w-[145px] xl:max-w-[175px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="h-8 max-w-[96px] lg:max-w-[125px] xl:max-w-[155px] truncate rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-1.5 lg:px-2 text-[11px] lg:text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               {resumes.length === 0 ? (
                 <option value="">{copy.nav.noCvYet}</option>
@@ -203,19 +203,6 @@ export function TopNav({
               )}
             </select>
           </div>
-
-          {featureFlags.showSampleCvButton && (
-            <button
-              type="button"
-              onClick={onLoadSampleCv}
-              title="Load Sample Senior Full-Stack CV"
-              aria-label="Load Sample Senior Full-Stack CV"
-              className="hidden sm:flex h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Sample CV</span>
-            </button>
-          )}
 
           {/* Live Gemini Token Usage & Quota Meter */}
           <TokenUsageWidget locale={locale} />
@@ -278,7 +265,7 @@ export function TopNav({
             </button>
 
             {menuOpen && (
-              <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xl p-4 space-y-4 z-50">
+              <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-4.5rem)] overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xl p-4 space-y-4 z-50">
                 {/* Account Status */}
                 <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-200 dark:border-zinc-800">
                   <div className="min-w-0">
@@ -411,6 +398,26 @@ export function TopNav({
                       className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px] font-mono"
                     />
                   </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <label htmlFor="account-contract-type" className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                      {locale === 'pt-BR' ? 'Regime preferido' : 'Contract type'}
+                    </label>
+                    <select
+                      id="account-contract-type"
+                      value={settings.contractType}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          ...settings,
+                          contractType: e.target.value as UserSettings['contractType'],
+                        })
+                      }
+                      className="h-7 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 text-[11px]"
+                    >
+                      <option value="Both">{locale === 'pt-BR' ? 'CLT e PJ' : 'Both (CLT / PJ)'}</option>
+                      <option value="CLT">CLT</option>
+                      <option value="PJ">PJ / Contractor</option>
+                    </select>
+                  </div>
                 </div>
 
                 {/* LGPD Toggle */}
@@ -484,6 +491,20 @@ export function TopNav({
                       className="h-3.5 w-3.5 accent-emerald-500 mt-0.5"
                     />
                   </label>
+
+                  {featureFlags.showSampleCvButton && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onLoadSampleCv();
+                      }}
+                      className="w-full h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>{locale === 'pt-BR' ? 'Carregar CV de Exemplo (Dev)' : 'Load Sample CV (Dev)'}</span>
+                    </button>
+                  )}
 
                   <div className="flex items-center gap-3 text-[10px] text-zinc-500">
                     <a href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-emerald-500 underline">

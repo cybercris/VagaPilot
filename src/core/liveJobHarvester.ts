@@ -269,9 +269,13 @@ export function evaluateDomainAlignment(
       t
     );
   const isSalesOrTam =
-    /\b(technical account|partner technical|solutions architect|sales engineer|pre-?sales|customer engineer|support engineer|forward deployed|field engineer|developer advocate|technical writer|scrum master|agile coach|product manager|project manager|recruiter|account executive|customer success)\b/i.test(
+    /\b(technical account|partner technical|solutions architect|sales engineer|pre-?sales|customer engineer|support engineer|forward deployed|field engineer|developer advocate|technical writer|scrum master|agile coach|product manager|project manager|recruiter|account executive|customer success|events?\s+coordinator|virtual\s+events|product\s+designer|ux\s+designer|ui\/ux\s+designer|graphic\s+designer|brand\s+designer|operations\s+manager|executive\s+assistant)\b/i.test(
       t
     );
+  const isJuniorMismatch =
+    archetype.isSeniorOrLead &&
+    /\b(junior|j[úu]nior|\bjr\.?\b|intern|internship|est[áa]gio|estagi[áa]rio|trainee|entry[- ]?level)\b/i.test(t) &&
+    !/\b(senior|s[êe]nior|staff|lead|principal)\b/i.test(t);
   const isHardwareOrEmbedded =
     /\b(embedded|firmware|hardware|fpga|asic|robotics|kernel|bios|plc|iot hardware|automotive)\b/i.test(t);
   const isNativeMobileOnly =
@@ -303,7 +307,7 @@ export function evaluateDomainAlignment(
     );
 
   if (archetype.primaryDomain === 'frontend' || archetype.primaryDomain === 'fullstack_frontend') {
-    if (isAnalyticsOrData || isInfraOrGov || isSalesOrTam || isHardwareOrEmbedded || isNativeMobileOnly || isQaOnly) {
+    if (isAnalyticsOrData || isInfraOrGov || isSalesOrTam || isHardwareOrEmbedded || isNativeMobileOnly || isQaOnly || isJuniorMismatch) {
       return { allowed: false, bonus: -50, label: 'Fora do perfil Frontend' };
     }
     if (isFrontendTitle) {

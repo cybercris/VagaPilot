@@ -226,9 +226,33 @@ export function ExploreJobs({
         ? lead.url.split('#')[0].split('?utm_')[0].replace(/\/(apply|application)\/?$/i, '').replace(/\/+$/, '').toLowerCase()
         : '';
       const key = `${lead.company.trim().toLowerCase()}::${lead.title.trim().toLowerCase()}`;
-      return !appliedJobUrlSet.has(norm) && !appliedJobUrlSet.has(key);
+      if (appliedJobUrlSet.has(norm) || appliedJobUrlSet.has(key)) return false;
+
+      // Instant 0ms live client-side filtering when user adjusts Market / WorkMode / Date dropdowns
+      const locLow = (lead.location || '').toLowerCase();
+      if (market === 'Brazil') {
+        const isBr =
+          lead.language === 'pt-BR' ||
+          lead.eligibility === 'brazil_only' ||
+          lead.eligibility === 'latam_brazil_friendly' ||
+          /\b(brazil|brasil|latam|s[ãa]o paulo|recife|rio|curitiba|clt|pj)\b/i.test(locLow);
+        if (!isBr) return false;
+      } else if (market === 'International') {
+        if (lead.eligibility === 'brazil_only') return false;
+      }
+      if (
+        workMode === 'Remote' &&
+        /on-?site|presencial/i.test(locLow) &&
+        !/remote|remoto|hybrid|h[íi]brido/i.test(locLow)
+      ) {
+        return false;
+      }
+      if (maxDaysOld > 0 && typeof lead.postedDaysAgo === 'number' && lead.postedDaysAgo > maxDaysOld) {
+        return false;
+      }
+      return true;
     });
-  }, [results, appliedJobUrlSet]);
+  }, [results, appliedJobUrlSet, market, workMode, maxDaysOld]);
 
   const hiringCafeUrl = useMemo(() => buildHiringCafeUrl(query), [query]);
 
@@ -484,8 +508,8 @@ export function ExploreJobs({
                   ? 'Ocultar guia da Extensão'
                   : 'Hide Chrome Extension Setup'
                 : isPt
-                  ? 'Extensão Chrome (Side Panel v2.5)'
-                  : 'Chrome Extension (Side Panel v2.5)'}
+                  ? 'Extensão Chrome (Side Panel v2.9)'
+                  : 'Chrome Extension (Side Panel v2.9)'}
             </span>
           </button>
         </div>
@@ -642,7 +666,7 @@ export function ExploreJobs({
                     <span className="font-mono text-zinc-700 dark:text-zinc-200">
                       &ldquo;{query.trim() || 'front end'}&rdquo;
                     </span>
-                    . Ao abrir qualquer vaga lá, o Side Panel v2.5 faz o Match e preenche automaticamente.
+                    . Ao abrir qualquer vaga lá, o Side Panel v2.9 faz o Match e preenche automaticamente.
                   </>
                 ) : (
                   <>
@@ -760,7 +784,7 @@ export function ExploreJobs({
                   aria-label="Market"
                   value={market}
                   onChange={(e) => setMarket(e.target.value as 'Both' | 'International' | 'Brazil')}
-                  className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
+                  className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 text-xs text-zinc-900 dark:text-zinc-100 whitespace-nowrap truncate"
                 >
                   <option value="Both">{copy.explore.marketBoth}</option>
                   <option value="International">{copy.explore.marketIntl}</option>

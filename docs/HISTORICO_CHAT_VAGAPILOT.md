@@ -232,7 +232,7 @@
 
 ---
 
-### `v3.9.0` — Piloto Automático Real (Iframes, Ashby CSP-Safe, Comboboxes Assíncronos, Verificação Honesta), Ocultação de Vagas Aplicadas, Recibo Gmail & Suporte `hiring.cafe` *(Versão Atual)*
+### `v3.9.0` — Piloto Automático Real (Iframes, Ashby CSP-Safe, Comboboxes Assíncronos, Verificação Honesta), Ocultação de Vagas Aplicadas, Recibo Gmail & Suporte `hiring.cafe` (`7f84d8f`)
 - **Prompt-chave:**
   - Ocultar da busca vagas já aplicadas ativamente e salvá-las em `Minhas Candidaturas` com link direto; corrigir preenchimento incompleto e verificação real de envio no Piloto Automático; testar fluxo ao vivo no **Hiring.cafe** + Side Panel; e enviar recibo estruturado no Gmail para tracking futuro de entrevistas.
 - **Estado entregue & verificado:**
@@ -240,6 +240,17 @@
   - **Ocultação de Vagas Já Aplicadas & Geo-Filter (`liveJobHarvester.ts`, `scamDetector.ts`, `ExploreJobs.tsx`, `App.tsx`):** vagas com `status === 'submitted'` ou `stage !== 'Bookmarked'` são excluídas automaticamente no backend (`data/autopilot-history.json` + `excludeAppliedUrls`) e no live-filter do frontend (`filteredAlreadyApplied`), e `North America` / `Costa Rica` / `Remote, San Francisco, CA, US` passaram a ser bloqueadas no filtro Brasil/LATAM.
   - **Recibo Estruturado de Tracking no Gmail (`gmailService.ts`, `gmailService.test.ts`, `ExploreJobs.tsx`, `JobTracker.tsx`):** envio automático opcional ao confirmar candidatura e botão 1-clique **"Recibo no Gmail"** no drawer de `Minhas Candidaturas` (`[VagaPilot Tracking] Você se aplicou: ...` com URL direta, ATS, salário, CV usado e `[VP-TRACK-ID: ...]`).
   - **Extensão Chrome Side Panel `v2.9.0` (`chromeExtensionBuilder.ts`, `urlUtils.ts`):** suporte nativo ao domínio `hiring.cafe` (além de `hiringcafe.com`), validado no fluxo ao vivo **Hiring.cafe → NetBox Labs (Ashby, Remote LATAM \$85K–\$98K)**.
+
+---
+
+### `v3.10.0` — Auditoria Completa ao Vivo (87 Passos), Correções P0/P1 de Resiliência & UX, e HUD `QA + UX Live` Dentro da Tela (`?qa-live=1` + SSE + MCP) *(Versão Atual)*
+- **Prompt-chave:**
+  - Testar todos os fluxos possíveis no Live Browser junto com agentes de QA e UX (cronometrando cada ação em `ms`), corrigir todos os bugs/gargalos encontrados e implementar a infra para chamar e receber respostas de QA + UX diretamente dentro da tela.
+- **Estado entregue & verificado:**
+  - **Correções P0:** `Exportar PDF` em `ResumeStudio.tsx` trocado de `window.print()` bloqueante para download Blob `jsPDF` (`<500ms`); cadeia de failover de **4 modelos** (`gemini-4-hydrogen` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`) + erros traduzidos em PT-BR + parser determinístico local `<15ms` (`parseResumeLocally` em `atsParser.ts`) impedindo travamento de Onboarding em `503`; Escudo Anti-Scam (`evaluateJobTrust`) em `0ms` offline antes de chamar Gemini em `LinkedInEmailApply.tsx`.
+  - **Correções P1:** `TopNav.tsx` compactado sem clipping em `862px`/`1280px` + popover `Conta` com scroll interno e seletor `Regime preferido`; filtros instantâneos `0ms` em `ExploreJobs.tsx` + bloqueio de cargos não-dev/Júnior; `AbortSignal.timeout(8_500)` no LinkedIn Orgânico; `<h1>` semântico e colunas Kanban PT-BR em `JobTracker.tsx`; `Escape` fechando `CopilotDrawer.tsx`; deduplicação em `MockInterview.tsx`.
+  - **HUD `QA + UX Live` dentro da tela (`?qa-live=1`):** `src/components/LiveAgentHud.tsx` + `src/core/liveAgentsEngine.ts` + rotas dev-only SSE (`GET /api/agents/stream`, `POST /api/agents/live-inspect`, `GET/DELETE /api/agents/live-findings`) + tool MCP `vagapilot_get_live_findings` — coleta latência de `fetch`, erros HTTP/console, checks DOM/A11y e screenshot `html2canvas` transmitindo achados `P0/P1/P2` de QA (`0ms`) + UX Vision ao vivo dentro da tela.
+  - **Qualidade:** `npm run agents:all` **5/5 PASS (98/100)**, **42/42 testes unitários**, **85.85% LCOV** e revalidação ao vivo no Live Browser.
 
 ---
 

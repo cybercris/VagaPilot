@@ -65,14 +65,7 @@ export function MockInterview({
   geminiOptions,
 }: MockInterviewProps) {
   const jobChoices = useMemo(() => {
-    const items: Array<{ id: string; title: string; company: string; description: string; language: JobLanguage }> = [
-      ...simulatorJobs.map((j) => ({
-        id: j.id,
-        title: j.title,
-        company: j.company,
-        description: j.description,
-        language: j.language,
-      })),
+    const raw: Array<{ id: string; title: string; company: string; description: string; language: JobLanguage }> = [
       ...trackedJobs.map((j) => ({
         id: j.id,
         title: j.title,
@@ -80,8 +73,22 @@ export function MockInterview({
         description: j.description,
         language: j.language,
       })),
+      ...simulatorJobs.map((j) => ({
+        id: j.id,
+        title: j.title,
+        company: j.company,
+        description: j.description,
+        language: j.language,
+      })),
     ];
-    return items;
+    // Deduplicate by company + title so saved jobs never appear twice in Target Job Posting
+    const seen = new Set<string>();
+    return raw.filter((item) => {
+      const k = `${item.company.trim().toLowerCase()}::${item.title.trim().toLowerCase()}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }, [trackedJobs, simulatorJobs]);
 
   const [selectedJobId, setSelectedJobId] = useState(jobChoices[0]?.id || '');

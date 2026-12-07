@@ -29,6 +29,7 @@ const TEST_FILES = [
   'src/core/scamDetector.test.ts',
   'src/core/liveJobHarvester.test.ts',
   'src/core/tokenTracker.test.ts',
+  'src/core/liveAgentsEngine.test.ts',
   'firestore.rules.test.ts',
 ];
 
