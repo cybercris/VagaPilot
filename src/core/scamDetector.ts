@@ -146,17 +146,30 @@ export function detectGeoEligibility(
     return 'latam_brazil_friendly';
   }
 
-  // Strong US/EU/UK residency restrictions (auto-reject traps for Brazil residents)
+  // Strong US/EU/UK/APAC residency restrictions (auto-reject traps for Brazil residents)
+  const restrictedCountryTokenRx =
+    /^(?:remote\s*[-–,/|(]?\s*)?(?:us|usa|u\.s\.a?\.?|united\s+states|canada|uk|u\.k\.?|united\s+kingdom|england|scotland|ireland|germany|france|spain|italy|greece|netherlands|belgium|sweden|norway|denmark|finland|switzerland|austria|poland|czechia|czech\s+republic|portugal|romania|ukraine|estonia|emea|europe|eu|asia|apac|australia|new\s+zealand|india|bangalore|bengaluru|hyderabad|mumbai|delhi|pune|singapore|philippines|japan|korea|israel)(?:\s+timezones?|\s*only|\s*\(us\)|\s*\(uk\)|\s*\(eu\))?$/i;
+
+  const locSegments = loc
+    .replace(/[()]/g, ',')
+    .split(/[,/|;&]+/)
+    .map((s) => s.replace(/^\s*remote\s*[-–:]?\s*/i, '').trim())
+    .filter((s) => s.length > 0 && !/^remote$/i.test(s));
+
+  const allSegmentsRestricted =
+    locSegments.length > 0 &&
+    !/\b(worldwide|global|anywhere|latam|latin\s*america|south\s*america|brazil|brasil|americas)\b/i.test(loc) &&
+    locSegments.every((seg) => restrictedCountryTokenRx.test(seg));
+
   if (
-    /\b(us\s+citizens?\s+only|u\.s\.\s+citizens?\s+only|must\s+(?:be\s+)?(?:located|reside|based)\s+in\s+(?:the\s+)?(?:us|u\.s\.|united\s+states|canada|uk|europe|eu)\b|authorized\s+to\s+work\s+in\s+the\s+(?:united\s+states|us|u\.s\.)\s+without|security\s+clearance\s+required|active\s+(?:secret|ts\/sci)\s+clearance|remote\s*[-–·(]?\s*(?:us\s+only|usa\s+only|u\.s\.\s+only|uk\s+only|eu\s+only|emea\s+only|canada\s+only))\b/i.test(
+    allSegmentsRestricted ||
+    /\b(us\s+citizens?\s+only|u\.s\.\s+citizens?\s+only|must\s+(?:be\s+)?(?:located|reside|based)\s+in\s+(?:the\s+)?(?:us|u\.s\.|united\s+states|canada|uk|europe|eu|philippines|india)\b|authorized\s+to\s+work\s+in\s+the\s+(?:united\s+states|us|u\.s\.)\s+without|security\s+clearance\s+required|active\s+(?:secret|ts\/sci)\s+clearance|remote\s*[-–·(]?\s*(?:us\s+only|usa\s+only|u\.s\.\s+only|uk\s+only|eu\s+only|emea\s+only|canada\s+only|apac\s+only)|(?:us|usa|u\.s\.)\s+timezones?)\b/i.test(
       combined
     ) ||
-    /^(?:remote\s*[-–,/|]?\s*)?(?:us|usa|u\.s\.a?\.|united\s+states|canada|uk|united\s+kingdom|germany|france|spain|poland|emea|europe|australia|india|singapore)(?:\s*only|\s*\(us\))?$/i.test(
+    restrictedCountryTokenRx.test(loc) ||
+    (/\b(san\s+francisco|new\s+york|seattle|austin|boston|chicago|los\s+angeles|london|berlin|amsterdam|dublin|paris|stockholm|munich|zurich|toronto|vancouver|sydney|manila|lisbon|madrid|barcelona|bangalore|bengaluru|athens)\b/i.test(
       loc
-    ) ||
-    /\b(san\s+francisco|new\s+york|seattle|austin|boston|chicago|los\s+angeles|london|berlin|amsterdam|dublin|paris|stockholm|munich|zurich|toronto|vancouver|sydney)\b/i.test(
-      loc
-    ) && !/\b(remote|worldwide|global|anywhere|latam|brazil|brasil)\b/i.test(loc)
+    ) && !/\b(remote|worldwide|global|anywhere|latam|brazil|brasil)\b/i.test(loc))
   ) {
     return 'us_eu_restricted';
   }

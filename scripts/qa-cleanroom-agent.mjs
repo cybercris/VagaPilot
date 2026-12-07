@@ -271,8 +271,8 @@ async function runCleanRoomQa() {
       await page.goto(`${BASE_URL}/?dev=1`, { waitUntil: 'domcontentloaded', timeout: 20000 });
       await page.waitForTimeout(1200);
 
-      // Trigger initial fast match, then spam-click Deep Audit button 5 times!
-      const analyzeBtn = page.locator('button:has-text("Analyze Fit"), button:has-text("Re-scan")').first();
+      // Trigger initial match, then spam-click Deep Audit button 5 times!
+      const analyzeBtn = page.locator('[data-testid="analyze-fit-btn"], button:has-text("Analyze Fit"), button:has-text("Analisar Vaga"), button:has-text("Re-scan"), button:has-text("Re-escanear")').first();
       if (await analyzeBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
         await analyzeBtn.click();
         await page.waitForSelector('[data-testid="deep-audit-btn"]', { timeout: 6000 });

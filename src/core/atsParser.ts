@@ -68,6 +68,8 @@ export function generateAtsPlainText(resume: ResumeProfile): string {
 export function normalizeExtractedResumeText(raw: string): string {
   return String(raw || '')
     .replace(/\r/g, '')
+    // Strip Private Use Area icon-font glyphs (e.g., FontAwesome \ue081, \ue09d) extracted from PDFs
+    .replace(/[\uE000-\uF8FF]/g, ' ')
     .replace(/([A-Za-zÀ-ÿ])\uFFFD([A-Za-zÀ-ÿ])/g, '$1-$2')
     .replace(/[\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]/g, '-')
     .replace(/([A-Za-zÀ-ÿ])-\s*\n\s*([A-Za-zÀ-ÿ])/g, '$1-$2')

@@ -63,7 +63,7 @@ interface ExploreJobsProps {
   initialQuery?: string;
   geminiOptions: GeminiClientOptions;
   onOpenJobInCopilot: (job: JobPosting) => void;
-  onSaveLeadToTracker: (lead: ExploredJobLead) => void;
+  onSaveLeadToTracker: (lead: ExploredJobLead, stage?: 'Bookmarked' | 'Applied') => void;
   onRouteToEmailApply?: (lead: ExploredJobLead) => void;
 }
 
@@ -174,7 +174,7 @@ export function ExploreJobs({
             syncedAutopilotJobIds.current.add(r.jobId);
             const matchLead = results?.jobs.find((j) => j.id === r.jobId);
             if (matchLead) {
-              onSaveLeadToTracker(matchLead);
+              onSaveLeadToTracker(matchLead, r.status === 'submitted' ? 'Applied' : 'Bookmarked');
               setSavedIds((prev) => ({ ...prev, [matchLead.id]: true }));
             }
           }
@@ -846,7 +846,7 @@ export function ExploreJobs({
                       {isPt ? 'Modo Simulação (Preenche + Print, sem enviar)' : 'Dry Run (Fill + Screenshot, no submit)'}
                     </option>
                     <option value="auto_submit">
-                      {isPt ? 'Modo Envio Automático (Submete sem CAPTCHA)' : 'Auto-Submit (Submit if no CAPTCHA)'}
+                      {isPt ? 'Modo Envio Automático (Pausa se houver verificação humana)' : 'Auto-Submit (Pauses on human verification)'}
                     </option>
                   </select>
 

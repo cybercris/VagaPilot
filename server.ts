@@ -274,44 +274,48 @@ async function generateWithRetry(
       return resp;
     } catch (err) {
       lastErr = err;
+      const statusCode =
+        err && typeof err === 'object' && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 0;
       const msg = err instanceof Error ? err.message : String(err);
       const isTransient =
-        msg.includes('503') ||
-        msg.includes('UNAVAILABLE') ||
-        msg.includes('high demand') ||
-        msg.includes('429') ||
-        msg.includes('TimeoutError') ||
-        msg.includes('timed out') ||
-        msg.includes('aborted');
+        [429, 500, 502, 503, 504].includes(statusCode) ||
+        /503|UNAVAILABLE|high demand|overloaded|RESOURCE_EXHAUSTED|quota|limit:|429|TimeoutError|timed out|aborted|fetch failed/i.test(
+          msg
+        );
       if (!isTransient) {
         throw err;
       }
       if (attempt === maxAttempts) {
-        // Automatic cross-model failover on transient 503/UNAVAILABLE/timeout spikes
+        // Automatic cross-model failover (2 attempts) on transient 503/UNAVAILABLE/timeout spikes
         const fallbackModel =
           mergedParams.model === FAST_MATCH_MODEL ? MODEL_NAME : FAST_MATCH_MODEL;
         const fallbackThinking =
           fallbackModel === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
-        try {
-          const fallbackResp = await ai.models.generateContent({
-            ...mergedParams,
-            model: fallbackModel,
-            config: {
-              ...(params.config ?? {}),
-              thinkingConfig: { thinkingLevel: fallbackThinking },
-              abortSignal: AbortSignal.timeout(timeoutMs),
-            },
-          });
-          recordGeminiUsage({
-            model: fallbackModel,
-            usageMetadata: fallbackResp.usageMetadata,
-          });
-          return fallbackResp;
-        } catch {
-          throw err;
+        for (let fb = 1; fb <= 2; fb += 1) {
+          try {
+            const fallbackResp = await ai.models.generateContent({
+              ...mergedParams,
+              model: fallbackModel,
+              config: {
+                ...(params.config ?? {}),
+                thinkingConfig: { thinkingLevel: fallbackThinking },
+                abortSignal: AbortSignal.timeout(timeoutMs),
+              },
+            });
+            recordGeminiUsage({
+              model: fallbackModel,
+              usageMetadata: fallbackResp.usageMetadata,
+            });
+            return fallbackResp;
+          } catch {
+            if (fb < 2) await new Promise((resolve) => setTimeout(resolve, 800));
+          }
         }
+        throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+      await new Promise((resolve) => setTimeout(resolve, attempt * 900));
     }
   }
   throw lastErr;
@@ -932,7 +936,7 @@ ${resumeDigest}`;
                 },
               },
               2,
-              35_000
+              22_000
             ),
             generateWithRetry(
               ai,
@@ -952,7 +956,7 @@ ${resumeDigest}`;
                 },
               },
               2,
-              35_000
+              22_000
             ),
             generateWithRetry(
               ai,
@@ -972,7 +976,7 @@ ${resumeDigest}`;
                 },
               },
               2,
-              35_000
+              22_000
             ),
           ]);
 
@@ -1139,6 +1143,7 @@ STRICT GROUNDING & ANTI-FABRICATION RULES (APPLIES TO EVERY FIELD):
 5. DROPDOWNS ("select" / "isCombobox"): If "options" are provided, you MUST return one of the exact option strings. If "type" is "select" or "isCombobox" is true WITHOUT explicit options and the label is a Yes/No question (e.g. "Are you...", "Will you...", "Have you...", "Do you..."), return ONLY "Yes" or "No" (or "Sim" / "Não" in PT-BR) — NEVER a full sentence.
 6. OPEN-ENDED SCREENING QUESTIONS ("textarea"): Write crisp, authentic 2–4 sentence answers grounded in concrete resume projects/metrics, in the job's language (${job.language === 'pt-BR' ? 'Portuguese PT-BR' : 'English'}).
 7. TRANSPARENT REASONING: Every field MUST include a factual 1-sentence "reasoning" showing the real logic behind the value.
+8. OPTIONAL ACCESSIBILITY / DISABILITY ACCOMMODATION FIELDS: If a field asks about disability accommodations ("adaptação", "acessibilidade", "accommodation", "necessidade especial", "laudo") and is NOT required (or candidate is not PcD), return value="" rather than picking an arbitrary accommodation option.
 
 ${salaryBenchmarks.length > 0 ? `GROUNDED MARKET SALARY BENCHMARK ANCHORS (stay realistically within these bands unless the JD explicitly posts another range):\n${JSON.stringify(salaryBenchmarks, null, 2)}\n` : ''}
 CANDIDATE SETTINGS:
@@ -1158,7 +1163,7 @@ ${JSON.stringify(fields)}`;
         model: FAST_MATCH_MODEL,
         contents: prompt,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1323,7 +1328,7 @@ STRICT PRESERVATION RULES:
 RAW RESUME TEXT:
 ${normalizedResumeText}`,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -2485,7 +2490,7 @@ ${JSON.stringify({
         model: tailorModel,
         contents: prompt,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: schema,
         },

@@ -833,11 +833,14 @@ function runHeuristics(fields, resume, settings, job) {
       continue;
     }
     if (f.type === 'file') {
-      if (/\\b(photo|avatar|headshot|picture|foto|imagem|cover.?letter|carta.?de.?apresenta)\\b/.test(haystack) && !/\\b(resume|curr[ií]culo|cv)\\b/.test(haystack)) {
+      if (/\\b(laudo|m[ée]dic[oa]|pcd|defici[êe]ncia|medical|certificate|comprovante|photo|avatar|headshot|picture|foto|imagem|cover.?letter|carta.?de.?apresenta|portfolio|portf[óo]lio)\\b/.test(haystack) && !/\\b(resume|curr[ií]culo|cv)\\b/.test(haystack)) {
         continue;
       }
       const pdfName = resume.sourcePdfName || ((resume.basics?.fullName || 'Candidate').trim().replace(/\\s+/g, '_') + '_CV.pdf');
       resolved.push({ fieldId: f.id, label: f.label || 'Resume / CV', value: pdfName, source: 'file', fieldType: 'file', reasoning: 'Attached active resume PDF' });
+      continue;
+    }
+    if (!f.required && (f.type === 'select' || f.isCombobox) && /adapta[çc][aã]o|acessibilidade|accommodat|necessidade.?especial|tipo.?de.?defici[êe]ncia/.test(haystack)) {
       continue;
     }
     if (f.type === 'checkbox') {
@@ -1922,7 +1925,11 @@ async function injectFieldsAndRepeaters(items, pdfBytes, cvProfile) {
   };
 
   if (cvProfile && typeof cvProfile === 'object') {
-    const eduItems = Array.isArray(cvProfile.education) ? cvProfile.education.slice(0, 2) : [];
+    const validEdu = (Array.isArray(cvProfile.education) ? cvProfile.education : []).filter((e) => e && (e.institution || e.degree));
+    // If an Education school/institution field is already visible on initial render (e.g. Greenhouse default row),
+    // avoid clicking +Add to spawn redundant blank rows!
+    const existingEduControls = getVisibleControls().some((c) => /\\b(school|university|college|institution|universidade|faculdade)\\b/.test(getControlKeyText(c)));
+    const eduItems = existingEduControls ? validEdu.slice(1, 2) : validEdu.slice(0, 2);
     for (const edu of eduItems) {
       const addBtn = findRepeaterAddButton('education');
       if (!addBtn) break;

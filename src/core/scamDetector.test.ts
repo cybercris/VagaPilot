@@ -42,6 +42,10 @@ test('detectGeoEligibility flags US-only restrictions while allowing Brazil & Gl
     detectGeoEligibility('Remote (US Only)', 'Must reside in the United States without sponsorship.'),
     'us_eu_restricted'
   );
+  assert.equal(detectGeoEligibility('UK, USA', 'Remote Frontend Engineer'), 'us_eu_restricted');
+  assert.equal(detectGeoEligibility('Spain / UK / Ireland', 'EMEA Engineering'), 'us_eu_restricted');
+  assert.equal(detectGeoEligibility('Canada, USA', 'North America Remote'), 'us_eu_restricted');
+  assert.equal(detectGeoEligibility('Philippines', 'Remote developer'), 'us_eu_restricted');
   assert.equal(
     detectGeoEligibility('Remote - Worldwide', 'Open to engineers anywhere in the world.'),
     'global_remote'
