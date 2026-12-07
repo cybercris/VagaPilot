@@ -399,6 +399,59 @@ async function runCleanRoomQa() {
         `tabsClicked=${navCount}, desktopOverflow=${desktopOverflow}, mobileOverflow=${mobileOverflow}, consoleErrors=${consoleErrors.length}, server5xx=${failed5xx.length}`
       );
 
+      // =========================================================================
+      // PROBE 6 (Fine-Tuned Anti-Theater Gate): End-to-End Outcome Truthfulness &
+      // Zero-Dead-End Express Queue Recovery Verification
+      // =========================================================================
+      const t0 = Date.now();
+      const eqRes = await fetch(`${BASE_URL}/api/express-queue/prepare`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resume: {
+            id: 'cv-outcome-probe',
+            label: 'Outcome Probe CV',
+            basics: { fullName: 'QA Engineer', headline: 'Senior Frontend', email: 'qa@example.com', location: 'Recife, Brazil' },
+            summary: 'React, TypeScript, Next.js',
+            skills: ['React', 'TypeScript', 'Next.js'],
+            experiences: [{ id: 'e1', company: 'Acme', role: 'Senior Engineer', location: 'Remote', startDate: '2024-01', endDate: 'Present', current: true, bullets: ['Built React UI'] }],
+            education: [],
+            languages: [],
+          },
+          jobs: [
+            { id: 'ashby-1', title: 'Senior Frontend Engineer', company: 'NetBox Labs', location: 'Remote LATAM', salary: '$90k', atsType: 'Ashby', language: 'en', url: 'https://jobs.ashbyhq.com/netboxlabs/b3d5c604-74c9-4e9b-87ca-a63637c535f3/application', summary: 'React, TypeScript, Go', matchEstimate: 90, matchedSkillsPreview: [], missingSkillsPreview: [] },
+            { id: 'email-1', title: 'Dev Front-End Sênior', company: 'Getronics', location: 'Brasil', salary: 'R$ 18k', atsType: 'LinkedIn', language: 'pt-BR', url: 'https://linkedin.com/posts/1', recruiterEmail: 'recruiter@getronics.com', summary: 'React, TypeScript', matchEstimate: 94, matchedSkillsPreview: [], missingSkillsPreview: [] },
+          ],
+        }),
+      });
+      const eqMs = Date.now() - t0;
+      const eqData = eqRes.ok ? await eqRes.json() : null;
+      const extDir = path.resolve(ROOT, 'vagapilot-extension');
+      const manifestRaw = fs.existsSync(path.join(extDir, 'manifest.json'))
+        ? JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'))
+        : {};
+      const bridgeRaw = fs.existsSync(path.join(extDir, 'bridge.js'))
+        ? fs.readFileSync(path.join(extDir, 'bridge.js'), 'utf8')
+        : '';
+      const spRaw = fs.existsSync(path.join(extDir, 'sidepanel.js'))
+        ? fs.readFileSync(path.join(extDir, 'sidepanel.js'), 'utf8')
+        : '';
+
+      const ashbyRouted = eqData?.items?.[0]?.routeType === 'assisted_sidepanel';
+      const emailRouted = eqData?.items?.[1]?.routeType === 'direct_email';
+      const zeroSkillFabrication = eqData?.items?.[0] && !/\bgo\b/i.test(eqData.items[0].preComputedPitch);
+      const extSynced =
+        manifestRaw.version === '4.0.0' &&
+        bridgeRaw.includes('vp_express_queue') &&
+        spRaw.includes('express-next-btn');
+
+      recordProbe(
+        'CR-OUTCOME-TRUTH',
+        'Outcome Truthfulness: Smart Anti-Bot Routing, Zero Skill Fabrication & v4.0 Side Panel Queue Sync',
+        Boolean(eqRes.ok && eqMs < 2000 && ashbyRouted && emailRouted && zeroSkillFabrication && extSynced),
+        `status=${eqRes.status}, prepMs=${eqMs}ms, ashbyRoute=${eqData?.items?.[0]?.routeType}, emailRoute=${eqData?.items?.[1]?.routeType}, zeroFabrication=${zeroSkillFabrication}, extV4Synced=${extSynced}`
+      );
+
       await ctx.close();
     }
   } finally {

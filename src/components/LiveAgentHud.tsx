@@ -214,11 +214,22 @@ export function LiveAgentHud({ activeTab, locale }: LiveAgentHudProps) {
       const aria = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').trim();
       if (!txt && !aria) unlabeledButtonsCount += 1;
     });
-    const visibleErrorBanners = Array.from(document.querySelectorAll('[role="alert"]'))
-      .filter((n) => !n.closest('[data-live-agent-hud="true"]'))
+    const alertNodes = Array.from(document.querySelectorAll('[role="alert"]')).filter(
+      (n) => !n.closest('[data-live-agent-hud="true"]')
+    );
+    const visibleErrorBanners = alertNodes
       .map((n) => (n.textContent || '').replace(/\s+/g, ' ').trim())
       .filter(Boolean)
       .slice(0, 4);
+    const deadEndAlerts = alertNodes
+      .filter((n) => {
+        const hasActionInside = Boolean(n.querySelector('button, a[href]'));
+        const parentHasAction = Boolean(n.parentElement?.querySelector('button, a[href]'));
+        return !hasActionInside && !parentHasAction;
+      })
+      .map((n) => (n.textContent || '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 3);
 
     return {
       horizontalOverflowPx,
@@ -228,6 +239,7 @@ export function LiveAgentHud({ activeTab, locale }: LiveAgentHudProps) {
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
       visibleErrorBanners,
+      deadEndAlerts,
     };
   };
 
@@ -317,13 +329,18 @@ export function LiveAgentHud({ activeTab, locale }: LiveAgentHudProps) {
     }
   };
 
+  const [dockSide, setDockSide] = useState<'right' | 'left'>('right');
   const p0 = findings.filter((f) => f.severity === 'P0').length;
   const p1 = findings.filter((f) => f.severity === 'P1').length;
   const p2 = findings.filter((f) => f.severity === 'P2').length;
   const visibleFindings = filterSev === 'ALL' ? findings : findings.filter((f) => f.severity === filterSev);
 
   return (
-    <div data-live-agent-hud="true" className="no-print fixed bottom-4 right-4 z-50">
+    <div
+      data-live-agent-hud="true"
+      data-testid="live-agent-hud"
+      className={`no-print fixed bottom-4 ${dockSide === 'right' ? 'right-4' : 'left-4'} z-50`}
+    >
       {!open ? (
         <button
           type="button"
@@ -357,14 +374,24 @@ export function LiveAgentHud({ activeTab, locale }: LiveAgentHudProps) {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Fechar HUD QA + UX"
-              className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setDockSide((s) => (s === 'right' ? 'left' : 'right'))}
+                title="Alternar lado do painel (Esquerda / Direita)"
+                className="px-1.5 py-0.5 rounded border border-zinc-700 hover:bg-zinc-800 text-[10px] font-mono text-zinc-300"
+              >
+                {dockSide === 'right' ? '← Esq' : 'Dir →'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Fechar HUD QA + UX"
+                className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Primary Actions */}

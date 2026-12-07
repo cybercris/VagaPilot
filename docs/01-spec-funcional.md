@@ -7,6 +7,7 @@
 - **Análise de Match 1-para-1 (Web App & Chrome Side Panel):** extrai exaustivamente habilidades, requisitos e responsabilidades de qualquer vaga (Gupy, Greenhouse, Ashby, Lever, Workable, LinkedIn, etc.) usando Deep Audit (`gemini-4-hydrogen` em 3 vias paralelas) e calcula score determinístico (`35% Skills + 45% Requirements [críticos 2x] + 20% Responsibilities`).
 - **Caçador de Vagas Reais + Escudo Anti-Scam:** coleta vagas ativas em APIs oficiais de ATS (Greenhouse, Ashby, Lever, Workable, Gupy, Remotive, Jobicy) + LinkedIn orgânico (≤7 dias), classifica risco de golpe (`0–100`) e filtra elegibilidade Brasil/LATAM.
 - **Preenchimento Inteligente (Human-in-the-Loop):** preenche inputs, `<select>`, React-Select/ARIA comboboxes, upload de PDF via `DataTransfer` e repeaters dinâmicos de Formação/Experiência (`+ Add`), destacando campos em verde sem nunca clicar em *Submit* sem ação do usuário.
+- **Fila Expressa Assistida v4.0 (`Smart Channel Routing + 1-Click Side Panel`):** pré-computa em `<5ms` o match de stack e pitches honestos (*truth-locked*) para múltiplas vagas selecionadas, classifica o canal ótimo (`direct_email`, `assisted_sidepanel` para Ashby/Greenhouse/Gupy/Workday/LinkedIn com verificação humana, ou `auto_eligible`), sincroniza em `0ms` via `bridge.js` (`vp_express_queue`) com o Chrome Side Panel `v4.0.0` (~8s por candidatura na sessão real do usuário) e oferece promoção em 1 clique a partir de paradas `needs_human_captcha` / `failed`.
 - **Candidatura por E-mail (LinkedIn → Gmail):** extrai e-mail do recrutador, verifica Anti-Scam, gera currículo adaptado honesto (*truth-locked*) e envia via Gmail OAuth mediante modal de confirmação explícita.
 - **Gestão de Currículos & Candidaturas:** galeria multi-CV com parser ATS/PDF, reescrita honesta, cartas curtas humanas (95–135 palavras), Kanban/Tabela de candidaturas e monitor de orçamento de tokens (Diário / Semanal / Mensal).
 
@@ -29,6 +30,7 @@
 1. **Análise & Candidatura via Extensão Chrome:** Usuário abre vaga real → Side Panel detecta URL/DOM completo → Deep Audit (`gemini-4-hydrogen` ou cache 7d) exibe score + lacunas → usuário aciona *Salvar vaga* / *Carta* / *Reescrever CV* / *Preencher para mim!* → revisa campos verdes → envia manualmente.
 2. **Descoberta & Triagem no Web App:** Usuário autentica no Google (sem flash de onboarding) → importa CV em PDF → busca vagas no Caçador Multi-ATS ou LinkedIn ≤7d → filtra `Verificada` + elegível Brasil/LATAM → analisa fit ou envia para fila de candidatura/e-mail.
 3. **Candidatura por E-mail:** Usuário cola post do LinkedIn → sistema extrai e-mail + checa Anti-Scam + redige corpo conciso + anexa PDF → usuário confirma no modal → envia pelo Gmail.
+4. **Fila Expressa Assistida (`v4.0.0`):** Usuário seleciona N vagas em *Explorar Vagas* (ou promove bloqueios `needs_human_captcha`) → clica *Preparar Fila Expressa* → motor pré-computa canais + pitches zero-invenção → sincroniza com `chrome.storage.local.vp_express_queue` → no Side Panel `v4.0.0`, usuário autofilla, copia pitch (`0s`) e avança (`✓ Aplicada + Próxima →`) salvando no Tracker.
 
 ## Validações
 - URLs externas validadas léxica e via resolução DNS (`validatePublicJobUrlWithDns`) bloqueando protocolos não-HTTP(S), credenciais embutidas, loopback, RFC1918, CGNAT e metadata cloud (`169.254.169.254`).
@@ -44,7 +46,7 @@
 
 ## Exceções
 - **Página de vaga com login/bloqueio de bot:** retorna HTTP `422` orientando colar a descrição manualmente.
-- **Timeout/503 na API Gemini:** `AbortSignal.timeout(35s)` por chamada + retry com backoff e failover automático para `gemini-3.1-flash-lite`.
+- **Timeout/503 na API Gemini:** `AbortSignal.timeout(35s)` por chamada + retry com backoff, cadeia de failover em 4 modelos (`gemini-4-hydrogen` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`) e parser determinístico local (`parseResumeLocally` em `<15ms`) com mensagens amigáveis em PT-BR e zero dead-end UX.
 - **Produção sem `APP_ACCESS_TOKEN`:** servidor falha fechado (`503`) em todas as rotas `/api/*` exceto `/api/health`.
 - **Rate limit atingido:** retorna HTTP `429` informando o teto por minuto.
 

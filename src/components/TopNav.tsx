@@ -129,26 +129,36 @@ export function TopNav({
   };
 
   return (
-    <header className="no-print sticky top-0 z-30 h-14 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm">
-      <div className="h-full px-3 lg:px-4 flex items-center justify-between gap-2 min-w-0">
-        {/* Zone 1: Brand Wordmark */}
+    <header className="no-print sticky top-0 z-30 min-h-14 py-1.5 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm">
+      <div className="min-h-11 px-3 lg:px-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 min-w-0">
+        {/* Zone 1: Brand Wordmark + Unified v4.0 Badge */}
         <button
           type="button"
           onClick={() => onSelectTab(visibleTabs[0] || 'explore')}
-          className="flex items-center gap-2 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md px-1 py-0.5"
+          className="order-1 flex items-center gap-1.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md px-1 py-0.5"
         >
           <span className="w-7 h-7 rounded-md bg-emerald-500 text-zinc-950 flex items-center justify-center shrink-0">
             <Briefcase className="w-4 h-4 stroke-[2.25]" />
           </span>
-          <span className="font-display text-sm lg:text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 hidden xl:inline">
+          <span className="font-display text-sm lg:text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 hidden sm:inline">
             VagaPilot
+          </span>
+          <span
+            data-testid="app-version-badge"
+            className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
+          >
+            v4.0
           </span>
         </button>
 
-        {/* Zone 2: Main Workspace Navigation (justify-start prevents left-clipping when scrolling on narrow split-panes) */}
+        {/* Zone 2: Main Workspace Navigation (responsive wrap guarantees zero tab clipping at 862px..1440px and in ?dev=1) */}
         <nav
           aria-label="Main workspaces"
-          className="hidden md:flex flex-1 min-w-0 items-center justify-start gap-0.5 lg:gap-1 overflow-x-auto px-0.5"
+          className={`hidden md:flex flex-wrap min-w-0 items-center justify-start gap-1 px-0.5 ${
+            visibleTabs.length > 4
+              ? 'order-3 basis-full border-t border-zinc-200/60 dark:border-zinc-800/60 pt-1.5 2xl:order-2 2xl:basis-auto 2xl:flex-1 2xl:border-t-0 2xl:pt-0'
+              : 'order-3 basis-full border-t border-zinc-200/60 dark:border-zinc-800/60 pt-1.5 xl:order-2 xl:basis-auto xl:flex-1 xl:border-t-0 xl:pt-0'
+          }`}
         >
           {visibleTabs.map((tabId) => {
             const meta = TAB_META[tabId];
@@ -159,6 +169,7 @@ export function TopNav({
               <button
                 key={tabId}
                 type="button"
+                data-testid={`tab-${tabId}`}
                 onClick={() => onSelectTab(tabId)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`flex items-center gap-1 lg:gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-md text-[11px] lg:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
@@ -180,7 +191,11 @@ export function TopNav({
         </nav>
 
         {/* Zone 3: Active Resume Switcher + Theme + Account/Preferences Menu */}
-        <div className="flex items-center gap-1 lg:gap-1.5 shrink-0">
+        <div
+          className={`flex items-center gap-1 lg:gap-1.5 shrink-0 ml-auto ${
+            visibleTabs.length > 4 ? 'order-2 2xl:order-3 2xl:ml-0' : 'order-2 xl:order-3 xl:ml-0'
+          }`}
+        >
           <div className="flex items-center">
             <label htmlFor="active-resume-select" className="sr-only">
               {copy.nav.activeCv}

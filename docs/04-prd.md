@@ -1,4 +1,4 @@
-# PRD — VagaPilot v3.x (Copiloto Pessoal de Candidaturas Tech)
+# PRD — VagaPilot v4.x (Copiloto Pessoal & Fila Expressa Assistida de Candidaturas Tech)
 
 > Este PRD consolida e **REFERENCIA** as especificações do projeto sem duplicar conteúdo.
 
@@ -11,7 +11,7 @@ Permitir que um engenheiro de software descubra vagas reais e confiáveis (Brasi
 ## Requisitos Não Funcionais
 - **Velocidade & Cache:** prévia local de stack em `0ms`; Deep Audit (`gemini-4-hydrogen` paralelo 3 vias) em cache persistente de 7 dias (`< 50ms` em revisitas, `0` tokens) e timeout explícito de `35s`/chamada em execuções frias.
 - **Segurança & Privacidade:** fail-closed (`APP_ACCESS_TOKEN`) em produção, defesa SSRF léxica + DNS (`validatePublicJobUrlWithDns`), LGPD PII redactor, Firestore `default-deny`, zero segredos no repositório e `CodeQL` + `Security Guardian` verdes (`0 CRITICAL / 0 HIGH`).
-- **Qualidade & Cobertura:** `tsc --noEmit` limpo, cobertura LCOV `>= 75%` nos motores `src/core/`, e Clean-Room Black-Box QA `5/5` em mudanças de runtime.
+- **Qualidade & Cobertura:** `tsc --noEmit` limpo, cobertura LCOV `>= 75%` nos motores `src/core/`, e Clean-Room Black-Box QA `6/6` (incluindo `CR-OUTCOME-TRUTH` anti-falso-positivo e detector Zero-Dead-End UX) em mudanças de runtime.
 - **Performance Front-end:** chunk principal SPA enxuto (`< 600 kB` / `~145 kB gzip`) via code-splitting de vendors e PWA funcional.
 - **Acessibilidade & UX:** conformidade com [03-design-system.md](./03-design-system.md) (WCAG 2.2 AA, PT-BR/EN automático, zero overflow mobile).
 

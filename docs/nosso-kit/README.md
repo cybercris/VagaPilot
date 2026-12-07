@@ -12,6 +12,7 @@
 | **01** | [`01-erros-reais-e-licoes.md`](./01-erros-reais-e-licoes.md) | Post-mortem honesto dos erros de arquitetura, QA, UX, LLM, extensão e segurança do VagaPilot | Leitura rápida antes de começar qualquer novo projeto |
 | **02** | [`02-checklist-prompt-inicial.md`](./02-checklist-prompt-inicial.md) | Checklist objetivo de requisitos que precisam entrar **no Prompt 0 / Prompt 1** | Durante a definição de escopo e arquitetura inicial |
 | **03** | [`03-template-prompt-inicial.md`](./03-template-prompt-inicial.md) | Prompt mestre pronto para copiar e colar ao iniciar o próximo produto | No primeiro prompt de um repositório novo |
+| **04** | [`04-devops-system-design-design-system-e-agentes.md`](./04-devops-system-design-design-system-e-agentes.md) | Padrões de **DevOps/CI-CD, System Design resiliente, Design System WCAG/Zero-Dead-End e Fine-Tuning Anti-Teatro de Agentes QA/UX** (`v4.0`) | Arquitetura, revisão de qualidade e criação de Skills reutilizáveis |
 
 ---
 

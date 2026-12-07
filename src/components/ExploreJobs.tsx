@@ -27,20 +27,24 @@ import {
   Square,
   SquareStop,
   Target,
+  Zap,
 } from 'lucide-react';
 import type {
   AutopilotRunState,
   ExploredJobLead,
+  ExpressQueueState,
   JobPosting,
   ResumeProfile,
   UserSettings,
 } from '../core/types';
 import {
+  advanceExpressQueueApi,
   exploreJobsWithAi,
   fetchAutopilotStatus,
   fetchJobFromUrl,
   harvestLiveJobs,
   huntOrganicLinkedInJobs,
+  prepareExpressQueueApi,
   startAutopilotRun,
   stopAutopilotRunApi,
   type GeminiClientOptions,
@@ -140,12 +144,32 @@ export function ExploreJobs({
     }
   }, [activeResume.id, suggestedQuery, initialQuery]);
 
-  // Live Harvester & AI Explore state
+  // Live Harvester & AI Explore state (sessionStorage cache preserves harvested cards across tab switches)
   const [searching, setSearching] = useState(false);
   const [searchingAi, setSearchingAi] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [results, setResults] = useState<HarvestLiveJobsResponse | null>(null);
+  const [results, setResults] = useState<HarvestLiveJobsResponse | null>(() => {
+    try {
+      const cached =
+        typeof window !== 'undefined'
+          ? sessionStorage.getItem('vagapilot_v1_explore_results_cache')
+          : null;
+      return cached ? (JSON.parse(cached) as HarvestLiveJobsResponse) : null;
+    } catch {
+      return null;
+    }
+  });
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    try {
+      if (results) {
+        sessionStorage.setItem('vagapilot_v1_explore_results_cache', JSON.stringify(results));
+      }
+    } catch {
+      // Ignore quota errors
+    }
+  }, [results]);
 
   // Personal Autopilot Queue state
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
@@ -154,6 +178,17 @@ export function ExploreJobs({
   const [autopilotState, setAutopilotState] = useState<AutopilotRunState | null>(null);
   const [autopilotError, setAutopilotError] = useState<string | null>(null);
   const syncedAutopilotJobIds = useRef<Set<string>>(new Set());
+
+  // v4.0 Express Queue (Pre-Compute + Smart Routing + 1-Click Chrome Side Panel Submit)
+  const [expressQueue, setExpressQueue] = useState<ExpressQueueState | null>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('vagapilot_v1_express_queue') : null;
+      return raw ? (JSON.parse(raw) as ExpressQueueState) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [preparingQueue, setPreparingQueue] = useState(false);
 
   // Live URL fetch state
   const [liveUrl, setLiveUrl] = useState('');
@@ -374,6 +409,91 @@ export function ExploreJobs({
     setSelectedIds(next);
   };
 
+  const persistAndBroadcastExpressQueue = (nextQueue: ExpressQueueState | null) => {
+    setExpressQueue(nextQueue);
+    try {
+      if (nextQueue) {
+        localStorage.setItem('vagapilot_v1_express_queue', JSON.stringify(nextQueue));
+        window.postMessage(
+          { type: 'VP_WEB_STATE_UPDATED', expressQueue: nextQueue },
+          window.location.origin
+        );
+      } else {
+        localStorage.removeItem('vagapilot_v1_express_queue');
+      }
+    } catch {
+      // Ignore storage quota hiccup
+    }
+  };
+
+  const handlePrepareExpressQueue = async (overrideJobs?: ExploredJobLead[]) => {
+    const targetJobs = overrideJobs && overrideJobs.length > 0 ? overrideJobs : selectedJobs;
+    if (targetJobs.length === 0) return;
+    setPreparingQueue(true);
+    setAutopilotError(null);
+    try {
+      const prepared = await prepareExpressQueueApi({
+        jobs: targetJobs,
+        resume: activeResume,
+        settings,
+      });
+      persistAndBroadcastExpressQueue(prepared);
+    } catch (err) {
+      setAutopilotError(err instanceof Error ? err.message : 'Falha ao preparar Fila Expressa.');
+    } finally {
+      setPreparingQueue(false);
+    }
+  };
+
+  const handleCompleteExpressItem = async (jobId: string, openNextTab = true) => {
+    if (!expressQueue) return;
+    const item = expressQueue.items.find((it) => it.jobId === jobId);
+    if (item) {
+      const matchLead: ExploredJobLead = results?.jobs.find((j) => j.id === jobId) || {
+        id: item.jobId,
+        title: item.title,
+        company: item.company,
+        location: item.location,
+        salary: item.salary,
+        atsType: item.atsType,
+        language: 'en',
+        url: item.url,
+        recruiterEmail: item.recruiterEmail,
+        summary: item.preComputedPitch,
+        whyItFits: isPt ? item.routeReasonPt : item.routeReasonEn,
+        matchedSkills: item.matchedSkills,
+        matchEstimate: item.matchEstimate,
+      };
+      onSaveLeadToTracker(matchLead, 'Applied');
+      setSavedIds((prev) => ({ ...prev, [item.jobId]: true }));
+      if (onSendTrackingReceipt) {
+        void onSendTrackingReceipt({
+          jobTitle: item.title,
+          company: item.company,
+          url: item.url,
+          atsType: item.atsType,
+          location: item.location,
+          salary: item.salary,
+        });
+      }
+    }
+    const updatedServer = await advanceExpressQueueApi({ jobId, status: 'submitted' });
+    const nextQueue: ExpressQueueState = updatedServer || {
+      ...expressQueue,
+      items: expressQueue.items.map((it) =>
+        it.jobId === jobId ? { ...it, status: 'submitted' } : it
+      ),
+    };
+    persistAndBroadcastExpressQueue(nextQueue);
+
+    if (openNextTab) {
+      const nextPending = nextQueue.items.find((it) => it.status === 'ready' || it.status === 'opened');
+      if (nextPending?.url) {
+        window.open(nextPending.url, '_blank', 'noopener,noreferrer');
+      }
+    }
+  };
+
   const handleStartAutopilot = async () => {
     if (selectedJobs.length === 0) return;
     setAutopilotError(null);
@@ -454,12 +574,12 @@ export function ExploreJobs({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-sidepanel-v3.10.0.zip';
+    a.download = 'vagapilot-sidepanel-v4.0.0.zip';
     a.click();
     URL.revokeObjectURL(url);
-    setDownloadedFile('vagapilot-sidepanel-v3.10.0.zip');
+    setDownloadedFile('vagapilot-sidepanel-v4.0.0.zip');
     window.setTimeout(() => {
-      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v3.10.0.zip' ? null : curr));
+      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v4.0.0.zip' ? null : curr));
     }, 2400);
   };
 
@@ -508,8 +628,8 @@ export function ExploreJobs({
                   ? 'Ocultar guia da Extensão'
                   : 'Hide Chrome Extension Setup'
                 : isPt
-                  ? 'Extensão Chrome (Side Panel v3.10.0)'
-                  : 'Chrome Extension (Side Panel v3.10.0)'}
+                  ? 'Extensão Chrome (Side Panel v4.0.0)'
+                  : 'Chrome Extension (Side Panel v4.0.0)'}
             </span>
           </button>
         </div>
@@ -523,8 +643,8 @@ export function ExploreJobs({
                   <Chrome className="w-4 h-4 text-emerald-500" />
                   <span>
                     {isPt
-                      ? 'Extensão Chrome v3.10.0 (Layout OwlApply + Repeaters Formação/Experiência + Auto-Sync)'
-                      : 'Chrome Side Panel Extension v3.10.0 (OwlApply UI + Education/Experience Repeaters)'}
+                      ? 'Extensão Chrome v4.0.0 (Fila Expressa + Layout OwlApply + Repeaters + Auto-Sync)'
+                      : 'Chrome Side Panel Extension v4.0.0 (Express Queue + OwlApply UI + Repeaters)'}
                   </span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
@@ -538,7 +658,7 @@ export function ExploreJobs({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
-                  {downloadedFile === 'vagapilot-sidepanel-v3.10.0.zip'
+                  {downloadedFile === 'vagapilot-sidepanel-v4.0.0.zip'
                     ? isPt
                       ? 'ZIP baixado!'
                       : 'Downloaded ZIP!'
@@ -666,7 +786,7 @@ export function ExploreJobs({
                     <span className="font-mono text-zinc-700 dark:text-zinc-200">
                       &ldquo;{query.trim() || 'front end'}&rdquo;
                     </span>
-                    . Ao abrir qualquer vaga lá, o Side Panel v3.10.0 faz o Match e preenche automaticamente.
+                    . Ao abrir qualquer vaga lá, o Side Panel v4.0.0 faz o Match e preenche automaticamente.
                   </>
                 ) : (
                   <>
@@ -761,7 +881,7 @@ export function ExploreJobs({
 
           <form onSubmit={handleHarvestLive} className="space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <div className="md:col-span-5">
+              <div className="md:col-span-4">
                 <label htmlFor="explore-query" className="sr-only">
                   {copy.explore.searchPlaceholder}
                 </label>
@@ -778,13 +898,13 @@ export function ExploreJobs({
                 </div>
               </div>
 
-              <div className="md:col-span-2">
+              <div className="md:col-span-3">
                 <select
                   id="explore-market"
                   aria-label="Market"
                   value={market}
                   onChange={(e) => setMarket(e.target.value as 'Both' | 'International' | 'Brazil')}
-                  className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 text-xs text-zinc-900 dark:text-zinc-100 whitespace-nowrap truncate"
+                  className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 text-xs text-zinc-900 dark:text-zinc-100"
                 >
                   <option value="Both">{copy.explore.marketBoth}</option>
                   <option value="International">{copy.explore.marketIntl}</option>
@@ -886,9 +1006,119 @@ export function ExploreJobs({
             </div>
           )}
 
-          {/* Personal Autopilot Control Bar */}
-          {(selectedJobs.length > 0 || autopilotState) && (
+          {/* v4.0 Express Queue + Personal Autopilot Control Bar */}
+          {(selectedJobs.length > 0 || autopilotState || (expressQueue && expressQueue.items.length > 0)) && (
             <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 dark:bg-emerald-950/20 p-4 space-y-3">
+              {/* v4.0 Primary Recommended Channel: Express Queue (Pre-Compute + 1-Click Side Panel) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-emerald-500/20">
+                <div className="flex items-start gap-2">
+                  <Zap className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-50">
+                      {isPt
+                        ? `Fila Expressa Assistida v4.0 — Pré-Calculada p/ Side Panel (~8s/vaga)`
+                        : `Express Queue v4.0 — Pre-Computed for Side Panel (~8s/job)`}
+                    </h3>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isPt
+                        ? 'Roteia automaticamente E-mail Direto vs. Side Panel (Ashby/Greenhouse/Gupy), pré-calcula stack + pitch em background e sincroniza em 0ms com o Chrome para você só revisar e clicar em Submit.'
+                        : 'Classifies Direct Email vs. Side Panel (Ashby/Greenhouse/Gupy), pre-computes stack & pitch in background, and syncs in 0ms to Chrome for 1-click submit.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="prepare-express-queue-btn"
+                    disabled={preparingQueue || selectedJobs.length === 0}
+                    onClick={() => handlePrepareExpressQueue()}
+                    className="h-8 px-3.5 rounded-md bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-zinc-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    {preparingQueue ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                    <span>
+                      {isPt
+                        ? `Preparar Fila Expressa (${selectedJobs.length})`
+                        : `Prepare Express Queue (${selectedJobs.length})`}
+                    </span>
+                  </button>
+                  {expressQueue && expressQueue.items.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => persistAndBroadcastExpressQueue(null)}
+                      className="h-8 px-2.5 rounded-md border border-zinc-300 dark:border-zinc-700 text-[11px] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      {isPt ? 'Limpar Fila' : 'Clear Queue'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {expressQueue && expressQueue.items.length > 0 && (
+                <div data-testid="express-queue-list" className="space-y-1.5 pb-3 border-b border-emerald-500/20">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-teal-700 dark:text-teal-300">
+                      ⚡ {isPt ? 'Fila Expressa Sincronizada com o Side Panel' : 'Express Queue Synced to Side Panel'} (
+                      {expressQueue.items.filter((i) => i.status === 'submitted').length}/{expressQueue.items.length}{' '}
+                      {isPt ? 'concluídas' : 'done'})
+                    </span>
+                    <span className="font-mono text-zinc-500">
+                      ~{expressQueue.estimatedTotalSeconds}s {isPt ? 'esforço humano total' : 'total human review'}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                    {expressQueue.items.map((item) => (
+                      <div
+                        key={item.jobId}
+                        className="rounded-lg border border-teal-500/30 bg-white dark:bg-zinc-950 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                            #{item.position} {item.title}{' '}
+                            <span className="font-normal text-zinc-500">@ {item.company}</span>
+                          </div>
+                          <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                            {isPt ? item.routeReasonPt : item.routeReasonEn}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold border border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300">
+                            {item.routeType === 'direct_email'
+                              ? 'E-MAIL DIRETO'
+                              : item.routeType === 'assisted_sidepanel'
+                                ? `SIDE PANEL (~${item.estimatedSecondsHuman}s)`
+                                : 'AUTO / FILA'}
+                          </span>
+                          {item.status === 'submitted' ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-300">
+                              ✓ APLICADA
+                            </span>
+                          ) : (
+                            <>
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="h-7 px-2.5 rounded border border-zinc-300 dark:border-zinc-700 hover:border-teal-400 text-[11px] font-semibold flex items-center gap-1 text-zinc-800 dark:text-zinc-200"
+                              >
+                                <span>{isPt ? 'Abrir no Chrome' : 'Open Tab'}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleCompleteExpressItem(item.jobId, true)}
+                                className="h-7 px-2.5 rounded bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-bold"
+                              >
+                                {isPt ? '✓ Aplicada + Próxima' : '✓ Applied + Next'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -1028,6 +1258,32 @@ export function ExploreJobs({
                                       ? 'NA FILA'
                                       : r.status.toUpperCase()}
                           </span>
+                          {(r.status === 'needs_human_captcha' || r.status === 'failed') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const lead: ExploredJobLead = results?.jobs.find((j) => j.id === r.jobId) || {
+                                  id: r.jobId,
+                                  title: r.title,
+                                  company: r.company,
+                                  location: 'Remote',
+                                  salary: 'Not specified',
+                                  atsType: (r.atsType || 'Other') as ExploredJobLead['atsType'],
+                                  language: 'en',
+                                  url: r.url,
+                                  summary: r.message,
+                                  whyItFits: r.message,
+                                  matchedSkills: [],
+                                  matchEstimate: 85,
+                                };
+                                void handlePrepareExpressQueue([lead]);
+                              }}
+                              className="px-2 py-0.5 rounded border border-teal-500/50 bg-teal-500/15 hover:bg-teal-500/25 text-[10px] font-bold text-teal-700 dark:text-teal-300 flex items-center gap-1"
+                            >
+                              <Zap className="w-3 h-3" />
+                              <span>{isPt ? 'Fila Expressa' : 'Express Queue'}</span>
+                            </button>
+                          )}
                           {r.screenshotUrl && (
                             <a
                               href={r.screenshotUrl}

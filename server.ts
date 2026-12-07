@@ -40,6 +40,12 @@ import {
   type LiveAgentFinding,
   type LiveInspectPayload,
 } from './src/core/liveAgentsEngine.ts';
+import {
+  loadExpressQueueStore,
+  prepareExpressQueueBatch,
+  saveExpressQueueStore,
+} from './src/core/expressQueueEngine.ts';
+import type { ExpressQueueItemStatus } from './src/core/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -609,7 +615,7 @@ async function createServer() {
     next();
   };
 
-  app.use(['/api/ai', '/api/jobs', '/api/autopilot'], enforceRateLimit);
+  app.use(['/api/ai', '/api/jobs', '/api/autopilot', '/api/express-queue'], enforceRateLimit);
 
   app.use('/api/ai', (req, _res, next) => {
     const ctx = resolveActionFromRoute(req.path, req.body as Record<string, unknown> | undefined);
@@ -801,6 +807,55 @@ async function createServer() {
   app.post('/api/autopilot/stop', (_req, res) => {
     const stopped = stopAutopilotRun();
     res.json({ stopped, status: getAutopilotStatus() });
+  });
+
+  // v4.0 Express Queue (Pre-Compute + Smart Routing + 1-Click Chrome Side Panel Handoff)
+  app.post('/api/express-queue/prepare', (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { jobs, resume, settings } = body ?? {};
+      if (!resume || !Array.isArray(jobs) || jobs.length === 0) {
+        res.status(400).json({ error: 'Selecione ao menos 1 vaga e um currículo ativo para preparar a Fila Expressa.' });
+        return;
+      }
+      const prepared = prepareExpressQueueBatch({
+        jobs,
+        resume,
+        settings,
+      });
+      saveExpressQueueStore(prepared);
+      res.json(prepared);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/express-queue/current', (_req, res) => {
+    res.json(loadExpressQueueStore() || { items: [], activeIndex: 0 });
+  });
+
+  app.post('/api/express-queue/advance', (req, res) => {
+    const current = loadExpressQueueStore();
+    if (!current) {
+      res.status(404).json({ error: 'Nenhuma Fila Expressa ativa.' });
+      return;
+    }
+    const { jobId, status } = (req.body || {}) as { jobId?: string; status?: ExpressQueueItemStatus };
+    const validStatuses: ExpressQueueItemStatus[] = ['ready', 'opened', 'submitted', 'skipped'];
+    const nextStatus: ExpressQueueItemStatus = validStatuses.includes(status as ExpressQueueItemStatus)
+      ? (status as ExpressQueueItemStatus)
+      : 'submitted';
+
+    const items = current.items.map((it) =>
+      it.jobId === jobId ? { ...it, status: nextStatus } : it
+    );
+    const nextReadyIdx = items.findIndex((it) => it.status === 'ready' || it.status === 'opened');
+    const updated = saveExpressQueueStore({
+      ...current,
+      activeIndex: nextReadyIdx >= 0 ? nextReadyIdx : items.length,
+      items,
+    });
+    res.json(updated);
   });
 
   // 1. Match Evidence Analysis (Optimized Phases 1-3: Boilerplate Strip + Lean Schema + Parallel Hydrogen Deep Audit + 7-day Disk Cache)
@@ -2764,8 +2819,13 @@ ${JSON.stringify({
           const ai = getAiClient(customKey);
           const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
             {
-              text: `You are an expert Senior UX & Product Critic auditing a live screenshot and DOM telemetry of VagaPilot (tab: "${payload.tab}", locale: "${payload.locale || 'pt-BR'}").
-Identify up to 4 concrete, non-duplicate UI/UX/i18n/visual-hierarchy issues actually visible on this screen (NEVER invent unseen bugs). Respond strictly in PT-BR JSON.
+              text: `You are an OUTCOME-OBSESSED Principal UX & Product Auditor evaluating a live screenshot and DOM telemetry of VagaPilot (tab: "${payload.tab}", locale: "${payload.locale || 'pt-BR'}").
+Audit strictly against 4 axes (NEVER praise "UI theater" where buttons look nice but block the user's real goal):
+1. Core Outcome Honesty: Does the visible workflow actually let the user finish their real task truthfully (e.g., Express Queue -> Side Panel handoff when portals require human verification)?
+2. Zero-Dead-End Recovery UX: Does every error, warning, or blocked state offer an immediate 1-click recovery CTA?
+3. Perceived Speed & Clarity: Is feedback immediate (<1s preview / pre-computed queue) with zero confusing jargon?
+4. Visual Hierarchy, A11y & PT-BR Parity: Any clipped tabs, overflow, missing landmarks, or leaked English strings?
+Identify up to 4 concrete, non-duplicate issues actually visible on this screen. Respond strictly in PT-BR JSON.
 TELEMETRY: ${JSON.stringify({ tab: payload.tab, domChecks: payload.domChecks, failedRequests: (payload.failedRequests || []).slice(0, 3), recentTimings: (payload.actionTimings || []).slice(0, 4) })}`,
             },
           ];

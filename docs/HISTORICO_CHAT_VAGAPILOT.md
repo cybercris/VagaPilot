@@ -243,14 +243,23 @@
 
 ---
 
-### `v3.10.0` — Auditoria Completa ao Vivo (87 Passos), Correções P0/P1 de Resiliência & UX, e HUD `QA + UX Live` Dentro da Tela (`?qa-live=1` + SSE + MCP) *(Versão Atual)*
+### `v3.10.0` — Auditoria Completa ao Vivo (87 Passos), Correções P0/P1 de Resiliência & UX, e HUD `QA + UX Live` Dentro da Tela (`?qa-live=1` + SSE + MCP) (`a0eea8d` / `ca46611`)
 - **Prompt-chave:**
   - Testar todos os fluxos possíveis no Live Browser junto com agentes de QA e UX (cronometrando cada ação em `ms`), corrigir todos os bugs/gargalos encontrados e implementar a infra para chamar e receber respostas de QA + UX diretamente dentro da tela.
 - **Estado entregue & verificado:**
   - **Correções P0:** `Exportar PDF` em `ResumeStudio.tsx` trocado de `window.print()` bloqueante para download Blob `jsPDF` (`<500ms`); cadeia de failover de **4 modelos** (`gemini-4-hydrogen` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`) + erros traduzidos em PT-BR + parser determinístico local `<15ms` (`parseResumeLocally` em `atsParser.ts`) impedindo travamento de Onboarding em `503`; Escudo Anti-Scam (`evaluateJobTrust`) em `0ms` offline antes de chamar Gemini em `LinkedInEmailApply.tsx`.
-  - **Correções P1:** `TopNav.tsx` compactado sem clipping em `862px`/`1280px` + popover `Conta` com scroll interno e seletor `Regime preferido`; filtros instantâneos `0ms` em `ExploreJobs.tsx` + bloqueio de cargos não-dev/Júnior; `AbortSignal.timeout(8_500)` no LinkedIn Orgânico; `<h1>` semântico e colunas Kanban PT-BR em `JobTracker.tsx`; `Escape` fechando `CopilotDrawer.tsx`; deduplicação em `MockInterview.tsx`.
-  - **HUD `QA + UX Live` dentro da tela (`?qa-live=1`):** `src/components/LiveAgentHud.tsx` + `src/core/liveAgentsEngine.ts` + rotas dev-only SSE (`GET /api/agents/stream`, `POST /api/agents/live-inspect`, `GET/DELETE /api/agents/live-findings`) + tool MCP `vagapilot_get_live_findings` — coleta latência de `fetch`, erros HTTP/console, checks DOM/A11y e screenshot `html2canvas` transmitindo achados `P0/P1/P2` de QA (`0ms`) + UX Vision ao vivo dentro da tela.
-  - **Qualidade:** `npm run agents:all` **5/5 PASS (98/100)**, **42/42 testes unitários**, **85.85% LCOV** e revalidação ao vivo no Live Browser.
+  - **Correções P1:** `TopNav.tsx` compactado + popover `Conta` com scroll interno e seletor `Regime preferido`; filtros instantâneos `0ms` em `ExploreJobs.tsx` + bloqueio de cargos não-dev/Júnior; `AbortSignal.timeout(8_500)` no LinkedIn Orgânico; `<h1>` semântico e colunas Kanban PT-BR em `JobTracker.tsx`; `Escape` fechando `CopilotDrawer.tsx`; deduplicação em `MockInterview.tsx`.
+  - **HUD `QA + UX Live` dentro da tela (`?qa-live=1`):** `src/components/LiveAgentHud.tsx` + `src/core/liveAgentsEngine.ts` + rotas dev-only SSE (`GET /api/agents/stream`, `POST /api/agents/live-inspect`, `GET/DELETE /api/agents/live-findings`) + tool MCP `vagapilot_get_live_findings` + alinhamento 1:1 de versão Web/Extensão.
+
+---
+
+### `v4.0.0` — Fila Expressa Assistida (`Pre-Compute + Smart Routing + Side Panel 1-Click Submit`), Fine-Tuning Anti-Teatro de Agentes QA/UX & Expansão DevOps/System Design no Kit *(Versão Atual)*
+- **Prompt-chave:**
+  - Criar a **`v4.0.0`** com a **Fila Expressa Pré-Calculada** (roteamento inteligente entre E-mail Direto, Side Panel Assistido ~8s e Autopilot, sem tentar burlar controles anti-bot), refinar (fine-tuning) os agentes de QA e UX para nunca mais aprovarem "teatro de UI" quando o desfecho principal falha, e expandir o `docs/nosso-kit/` + propostas `/learn` com DevOps, CI/CD, System Design e Design System.
+- **Estado entregue & verificado:**
+  - **Motor de Fila Expressa `v4.0.0` (`src/core/expressQueueEngine.ts`, `expressQueueEngine.test.ts`, `/api/express-queue/*`, `ExploreJobs.tsx`, Extensão `v4.0.0`):** classifica cada vaga deterministicamente (`direct_email` vs. `assisted_sidepanel` p/ Ashby/Greenhouse/Gupy vs. `auto_eligible`), pré-calcula stack match + pitch honesto sem fabricar skills em `<5ms`, sincroniza em `0ms` via `bridge.js` (`vp_express_queue`) com o Side Panel `v4.0.0` (banner **⚡ Fila Expressa** com `Copiar Pitch (0s)` e `✓ Aplicada + Próxima →`), e adiciona recuperação em 1 clique nos cards `needs_human_captcha` do Piloto Automático.
+  - **Fine-Tuning Anti-Teatro de QA & UX (`scripts/qa-cleanroom-agent.mjs` Probe 6 `CR-OUTCOME-TRUTH`, `src/core/liveAgentsEngine.ts`, `scripts/sim-user-critic.mjs`, `server.ts`):** Clean-Room QA agora valida **6/6 probes** incluindo verdade de desfecho, zero fabricação de skills e sincronia v4.0 da extensão; HUD detecta **Dead-End UX** (alertas sem botão de recuperação); e Vision UX Critic audita pela **Rubrica de 4 Eixos** (40% Honestidade de Desfecho, 25% Zero Dead-End Recovery, 20% Velocidade Percebida, 15% Hierarquia/WCAG/PT-BR).
+  - **Expansão do Nosso Kit:** `docs/nosso-kit/04-devops-system-design-design-system-e-agentes.md` cobrindo DevOps/CI-CD, System Design resiliente, Design System WCAG/Zero-Dead-End e calibração de agentes.
 
 ---
 

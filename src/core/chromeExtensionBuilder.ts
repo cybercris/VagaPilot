@@ -59,7 +59,7 @@ export function buildNativeChromeExtensionFiles(
   const manifest = {
     manifest_version: 3,
     name: 'VagaPilot Copilot Side Panel',
-    version: '3.10.0',
+    version: '4.0.0',
     description:
       'Lightweight, zero-freeze Chrome Side Panel for VagaPilot: disabled on localhost/non-job tabs, PT-BR/EN auto-locale, 4-tier match scoring, and universal React-Select + repeater autofill.',
     permissions: ['sidePanel', 'activeTab', 'tabs', 'scripting', 'storage'],
@@ -113,10 +113,13 @@ export function buildNativeChromeExtensionFiles(
       const rawActiveId = localStorage.getItem('vagapilot_v1_active_resume_id');
       const rawSettings = localStorage.getItem('vagapilot_v1_settings');
       const rawLocale = localStorage.getItem('vagapilot_v1_locale');
+      const rawExpressQueue = localStorage.getItem('vagapilot_v1_express_queue');
       const resumes = rawResumes ? JSON.parse(rawResumes) : [];
       let activeResumeId = '';
       try { activeResumeId = rawActiveId ? JSON.parse(rawActiveId) : ''; } catch { activeResumeId = rawActiveId || ''; }
       const settings = rawSettings ? JSON.parse(rawSettings) : null;
+      let expressQueue = null;
+      try { expressQueue = rawExpressQueue ? JSON.parse(rawExpressQueue) : null; } catch { expressQueue = null; }
       const payload = {};
       if (Array.isArray(resumes)) {
         payload.vp_resumes = resumes;
@@ -127,6 +130,9 @@ export function buildNativeChromeExtensionFiles(
       }
       if (rawLocale === 'pt-BR' || rawLocale === 'en') {
         payload.vp_locale = rawLocale;
+      }
+      if (expressQueue && typeof expressQueue === 'object') {
+        payload.vp_express_queue = expressQueue;
       }
       pushToExtensionStorage(payload);
     } catch {
@@ -151,6 +157,9 @@ export function buildNativeChromeExtensionFiles(
       if (event.data.locale === 'pt-BR' || event.data.locale === 'en') {
         payload.vp_locale = event.data.locale;
       }
+      if (event.data.expressQueue && typeof event.data.expressQueue === 'object') {
+        payload.vp_express_queue = event.data.expressQueue;
+      }
       pushToExtensionStorage(payload);
     }
   });
@@ -160,7 +169,8 @@ export function buildNativeChromeExtensionFiles(
       event.key === 'vagapilot_v1_resumes' ||
       event.key === 'vagapilot_v1_active_resume_id' ||
       event.key === 'vagapilot_v1_settings' ||
-      event.key === 'vagapilot_v1_locale'
+      event.key === 'vagapilot_v1_locale' ||
+      event.key === 'vagapilot_v1_express_queue'
     ) {
       syncLocalStorageToExtension();
     }
