@@ -185,3 +185,71 @@ export async function sendGmailMessage(
     threadId: data.threadId,
   };
 }
+
+export interface ApplicationReceiptDetails {
+  candidateEmail: string;
+  jobTitle: string;
+  company: string;
+  url?: string;
+  location?: string;
+  salary?: string;
+  atsType?: string;
+  resumeLabel?: string;
+  appliedAt?: string;
+  matchScore?: number;
+  fieldsFilled?: number;
+  notes?: string;
+  trackId?: string;
+}
+
+/**
+ * Builds a structured self-tracking Gmail confirmation email so the user has an
+ * auditable receipt in their inbox (ready for future Gmail Interview/Meeting sync).
+ */
+export function buildApplicationReceiptEmail(details: ApplicationReceiptDetails): SendGmailParams {
+  const safeEmail = sanitizeHeaderValue(details.candidateEmail);
+  if (!isValidEmailAddress(safeEmail)) {
+    throw new Error('E-mail do candidato inválido para enviar recibo de tracking.');
+  }
+  const appliedDate = details.appliedAt
+    ? new Date(details.appliedAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    : new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const trackTag = details.trackId || `vp-${Date.now().toString(36)}`;
+
+  const subject = `[VagaPilot Tracking] Você se aplicou: ${details.jobTitle} @ ${details.company}`;
+  const bodyLines = [
+    `Olá! Registro automático de candidatura concluída pelo VagaPilot:`,
+    '',
+    `• Vaga: ${details.jobTitle}`,
+    `• Empresa: ${details.company}`,
+    `• Plataforma (ATS): ${details.atsType || 'Site da empresa'}`,
+    `• Localização: ${details.location || 'Não informada'}`,
+    `• Faixa Salarial: ${details.salary || 'Não informada'}`,
+    `• Link direto da vaga: ${details.url || 'Não informado'}`,
+    `• Data/Hora: ${appliedDate}`,
+    `• Currículo usado: ${details.resumeLabel || 'Currículo ativo'}`,
+    ...(typeof details.matchScore === 'number' ? [`• Compatibilidade (Match): ${details.matchScore}%`] : []),
+    ...(typeof details.fieldsFilled === 'number' && details.fieldsFilled > 0
+      ? [`• Campos preenchidos: ${details.fieldsFilled}`]
+      : []),
+    ...(details.notes ? ['', `Observações:`, details.notes] : []),
+    '',
+    `---`,
+    `ID de Rastreamento (para sincronização futura de entrevistas/reuniões no Gmail): [VP-TRACK-ID: ${trackTag}]`,
+  ];
+
+  return {
+    to: safeEmail,
+    from: safeEmail,
+    subject,
+    body: bodyLines.join('\n'),
+  };
+}
+
+export async function sendApplicationReceiptViaGmail(
+  accessToken: string,
+  details: ApplicationReceiptDetails
+): Promise<GmailSendResult> {
+  const emailParams = buildApplicationReceiptEmail(details);
+  return sendGmailMessage(accessToken, emailParams);
+}

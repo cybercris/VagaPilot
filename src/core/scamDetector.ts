@@ -38,6 +38,8 @@ const VERIFIED_ATS_HOSTS: RegExp[] = [
   /(^|\.)rippling-ats\.com$/i,
   /(^|\.)dover\.com$/i,
   /^jobs\.gem\.com$/i,
+  /(^|\.)hiring\.cafe$/i,
+  /(^|\.)hiringcafe\.com$/i,
   /(^|\.)remotive\.com$/i,
   /(^|\.)jobicy\.com$/i,
   /(^|\.)arbeitnow\.com$/i,
@@ -146,9 +148,9 @@ export function detectGeoEligibility(
     return 'latam_brazil_friendly';
   }
 
-  // Strong US/EU/UK/APAC residency restrictions (auto-reject traps for Brazil residents)
+  // Strong US/EU/UK/APAC/non-Brazil country residency restrictions (auto-reject traps for Brazil residents)
   const restrictedCountryTokenRx =
-    /^(?:remote\s*[-–,/|(]?\s*)?(?:us|usa|u\.s\.a?\.?|united\s+states|canada|uk|u\.k\.?|united\s+kingdom|england|scotland|ireland|germany|france|spain|italy|greece|netherlands|belgium|sweden|norway|denmark|finland|switzerland|austria|poland|czechia|czech\s+republic|portugal|romania|ukraine|estonia|emea|europe|eu|asia|apac|australia|new\s+zealand|india|bangalore|bengaluru|hyderabad|mumbai|delhi|pune|singapore|philippines|japan|korea|israel)(?:\s+timezones?|\s*only|\s*\(us\)|\s*\(uk\)|\s*\(eu\))?$/i;
+    /^(?:remote\s*[-–,/|(]?\s*)?(?:us|usa|u\.s\.a?\.?|united\s+states|north\s+america|canada|uk|u\.k\.?|united\s+kingdom|england|scotland|ireland|germany|france|spain|italy|greece|netherlands|belgium|sweden|norway|denmark|finland|switzerland|austria|poland|czechia|czech\s+republic|portugal|romania|ukraine|estonia|emea|europe|eu|asia|apac|australia|new\s+zealand|india|bangalore|bengaluru|hyderabad|mumbai|delhi|pune|singapore|philippines|japan|korea|israel|costa\s+rica|mexico|m[eé]xico|colombia|argentina|chile|peru|san\s+francisco|new\s+york|seattle|austin|boston|chicago|los\s+angeles|london|berlin|amsterdam|dublin|paris|ca|ny|tx|wa|ma)(?:\s+timezones?|\s*only|\s*\(us\)|\s*\(uk\)|\s*\(eu\))?$/i;
 
   const locSegments = loc
     .replace(/[()]/g, ',')

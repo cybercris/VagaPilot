@@ -324,6 +324,7 @@ export interface HarvestLiveJobsResponse extends ExploreJobsResult {
     blockedScams: number;
     filteredUsOnly: number;
     filteredIrrelevantDomain?: number;
+    filteredAlreadyApplied?: number;
     sourcesQueried: number;
   };
 }
@@ -336,6 +337,7 @@ export async function harvestLiveJobs(params: {
   onlyBrazilEligible?: boolean;
   blockHighRiskScams?: boolean;
   maxDaysOld?: number;
+  excludeAppliedUrls?: string[];
   page?: number;
   pageSize?: number;
   limit?: number;

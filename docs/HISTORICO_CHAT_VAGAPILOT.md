@@ -212,7 +212,7 @@
 
 ---
 
-### `v3.7.0` — Hardening Pós-Auditoria Externa: Auth Fail-Closed em Produção, SSRF com Resolução DNS, `dist/server.mjs` + Docker Non-Root & Code-Splitting *(Versão Atual)*
+### `v3.7.0` — Hardening Pós-Auditoria Externa: Auth Fail-Closed em Produção, SSRF com Resolução DNS, `dist/server.mjs` + Docker Non-Root & Code-Splitting (`b423074`)
 - **Prompt-chave:**
   - Revisar e corrigir todos os achados críticos, médios e de higiene apontados no relatório de auditoria externa (`A1–A3`, `M1–M4`, `M6`, `B2–B4`, `B6–B7` + performance de bundle).
 - **Estado entregue & verificado:**
@@ -221,6 +221,25 @@
   - **SSRF com Resolução DNS Real (`M1` em `src/core/serverSsrf.ts` + `serverSsrf.test.ts`):** `validatePublicJobUrlWithDns` resolve via `dns.lookup(..., { all: true })` bloqueando aliases como `localtest.me -> 127.0.0.1`, metadata `169.254.169.254`, CGNAT e IPv4-mapped IPv6 em todas as URLs e redirects.
   - **Rate Limit, `trust proxy` & Extensão CORS (`M2` + `M6`):** rate limit estendido para `/api/ai`, `/api/jobs` e `/api/autopilot`, `app.set('trust proxy', 1)` em produção, e `ALLOWED_EXTENSION_IDS` para pin de extensão em produção.
   - **Higiene, Honestidade de Gates & Performance (`M4`, `B2–B4`, `B6–B7`):** `LICENSE` (MIT), remoção de `bun.lock` e `dev-dist/` do Git, `package.json` limpo (`vagapilot@3.7.0`, build tools em `devDependencies`), `security-agent.mjs` checando auth/DNS-SSRF/Docker/CORS, `TypeScript Typecheck Gate` renomeado com precisão, e `manualChunks` no `vite.config.ts` reduzindo o chunk principal de `1.79 MB` para **`592 kB` (`144 kB gzip`)**.
+
+---
+
+### `v3.8.0` — Varredura E2E no Browser Real, Parse de PDF 4x Mais Rápido, Failover 503/Quota, Filtro Geo Estrito & Deduplicação no Tracker (`e9662a3`)
+- **Estado entregue & verificado:**
+  - Parse de CV 4x mais rápido (`60s -> 12.8s` com `ThinkingLevel.MINIMAL` + limpeza de ícones PUA `\uE000-\uF8FF`).
+  - Failover resiliente para `gemini-3.1-flash-lite` em `503`/`quota`/`limit:` no `/api/ai/match`.
+  - Correção de sobreposição no `TopNav.tsx`, `CopilotDrawer.tsx` em PT-BR, filtro geográfico multi-país, guardrails de campos PcD/acessibilidade na extensão `v2.8.0` e deduplicação automática por URL em `Minhas Candidaturas` (`Applied`). UX Critic (`sim:user`): **92/100 (0 P0)**.
+
+---
+
+### `v3.9.0` — Piloto Automático Real (Iframes, Ashby CSP-Safe, Comboboxes Assíncronos, Verificação Honesta), Ocultação de Vagas Aplicadas, Recibo Gmail & Suporte `hiring.cafe` *(Versão Atual)*
+- **Prompt-chave:**
+  - Ocultar da busca vagas já aplicadas ativamente e salvá-las em `Minhas Candidaturas` com link direto; corrigir preenchimento incompleto e verificação real de envio no Piloto Automático; testar fluxo ao vivo no **Hiring.cafe** + Side Panel; e enviar recibo estruturado no Gmail para tracking futuro de entrevistas.
+- **Estado entregue & verificado:**
+  - **Piloto Automático Hardened (`src/core/autopilotRunner.ts` + `chromeExtensionSidepanel.ts`):** `findBestAppFrame(page)` para iframes cross-origin (Brex/Greenhouse), injeção via CDP `frame.evaluate` (contornando CSP `nonce` do Ashby em ElevenLabs/NetBox Labs), upload nativo `setInputFiles` com o PDF real do usuário, combate a corrida de navegação em agregadores (Jobicy/Remotive), comboboxes assíncronos (`Location (City)`, `School`, `Degree`, `Discipline`) com polling/fallback, perguntas obrigatórias de inglês Yes/No, política de IA, autorização de trabalho e EEO, skip do widget `"Autofill from resume"` e de laudo médico PcD, além de verificação pós-envio honesta (distinguindo confirmação real vs. código de 8 dígitos por e-mail do Greenhouse vs. reCAPTCHA do Ashby vs. erros de validação — **25/25 campos na VTEX sem erros de validação**).
+  - **Ocultação de Vagas Já Aplicadas & Geo-Filter (`liveJobHarvester.ts`, `scamDetector.ts`, `ExploreJobs.tsx`, `App.tsx`):** vagas com `status === 'submitted'` ou `stage !== 'Bookmarked'` são excluídas automaticamente no backend (`data/autopilot-history.json` + `excludeAppliedUrls`) e no live-filter do frontend (`filteredAlreadyApplied`), e `North America` / `Costa Rica` / `Remote, San Francisco, CA, US` passaram a ser bloqueadas no filtro Brasil/LATAM.
+  - **Recibo Estruturado de Tracking no Gmail (`gmailService.ts`, `gmailService.test.ts`, `ExploreJobs.tsx`, `JobTracker.tsx`):** envio automático opcional ao confirmar candidatura e botão 1-clique **"Recibo no Gmail"** no drawer de `Minhas Candidaturas` (`[VagaPilot Tracking] Você se aplicou: ...` com URL direta, ATS, salário, CV usado e `[VP-TRACK-ID: ...]`).
+  - **Extensão Chrome Side Panel `v2.9.0` (`chromeExtensionBuilder.ts`, `urlUtils.ts`):** suporte nativo ao domínio `hiring.cafe` (além de `hiringcafe.com`), validado no fluxo ao vivo **Hiring.cafe → NetBox Labs (Ashby, Remote LATAM \$85K–\$98K)**.
 
 ---
 

@@ -49,6 +49,7 @@ import {
   normalizeJobUrl,
   validatePublicJobUrl,
 } from './core/urlUtils';
+import { sendApplicationReceiptViaGmail } from './core/gmailService';
 import {
   getFeatureFlags,
   getVisibleWorkspaceTabs,
@@ -788,6 +789,58 @@ export default function App() {
     [devMode, locale, showToast]
   );
 
+  const handleSendGmailTrackingReceipt = useCallback(
+    async (details: {
+      jobTitle: string;
+      company: string;
+      url?: string;
+      location?: string;
+      salary?: string;
+      atsType?: string;
+      appliedAt?: string;
+      matchScore?: number;
+      fieldsFilled?: number;
+      notes?: string;
+      trackId?: string;
+    }, promptConnectIfMissing = false) => {
+      const candidateEmail = activeResume?.basics?.email || user?.email || '';
+      if (!candidateEmail) {
+        if (promptConnectIfMissing) {
+          showToast('Adicione seu e-mail no currículo ativo para receber o recibo no Gmail.');
+        }
+        return;
+      }
+      let token = gmailAccessToken;
+      if (!token && promptConnectIfMissing) {
+        token = await handleConnectGmail();
+      }
+      if (!token) return;
+      try {
+        await sendApplicationReceiptViaGmail(token, {
+          candidateEmail,
+          jobTitle: details.jobTitle,
+          company: details.company,
+          url: details.url,
+          location: details.location,
+          salary: details.salary,
+          atsType: details.atsType,
+          resumeLabel: activeResume?.sourcePdfName || activeResume?.label,
+          appliedAt: details.appliedAt,
+          matchScore: details.matchScore,
+          fieldsFilled: details.fieldsFilled,
+          notes: details.notes,
+          trackId: details.trackId,
+        });
+        showToast(`Recibo de tracking enviado para ${candidateEmail} no Gmail!`);
+      } catch (err) {
+        if (promptConnectIfMissing) {
+          showToast(err instanceof Error ? err.message : 'Falha ao enviar recibo no Gmail.');
+        }
+      }
+    },
+    [activeResume, user, gmailAccessToken, handleConnectGmail, showToast]
+  );
+
   // Save an explored lead directly to Job Tracker (deduplicated by normalized URL or title+company)
   const handleSaveExploredLead = useCallback(
     (lead: ExploredJobLead, targetStage: JobStage = 'Bookmarked') => {
@@ -1170,11 +1223,13 @@ export default function App() {
               resumes={resumes}
               activeResume={activeResume}
               settings={settings}
+              trackedJobs={trackedJobs}
               locale={locale}
               initialQuery={exploreSeedQuery}
               geminiOptions={geminiOptions}
               onOpenJobInCopilot={handleOpenExploredJobInCopilot}
               onSaveLeadToTracker={handleSaveExploredLead}
+              onSendTrackingReceipt={(details) => handleSendGmailTrackingReceipt(details, false)}
               onRouteToEmailApply={(lead) => {
                 setSharedLinkedInUrl(lead.url || '');
                 setSharedLinkedInText(
@@ -1285,6 +1340,23 @@ export default function App() {
               activeResume={activeResume}
               locale={locale}
               onExploreJobs={() => setActiveTab('explore')}
+              onSendTrackingReceipt={(job) =>
+                handleSendGmailTrackingReceipt(
+                  {
+                    jobTitle: job.title,
+                    company: job.company,
+                    url: job.url,
+                    location: job.location,
+                    salary: job.salary,
+                    atsType: job.atsType,
+                    appliedAt: job.appliedAt || job.createdAt,
+                    matchScore: job.matchScore,
+                    notes: job.notes,
+                    trackId: job.id,
+                  },
+                  true
+                )
+              }
               onAddJob={(job) => {
                 setTrackedJobs((prev) => [job, ...prev]);
                 if (user) {

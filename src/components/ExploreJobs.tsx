@@ -59,11 +59,21 @@ interface ExploreJobsProps {
   resumes: ResumeProfile[];
   activeResume: ResumeProfile;
   settings: UserSettings;
+  trackedJobs?: Array<{ url?: string; title: string; company: string; stage: string }>;
   locale?: AppLocale;
   initialQuery?: string;
   geminiOptions: GeminiClientOptions;
   onOpenJobInCopilot: (job: JobPosting) => void;
   onSaveLeadToTracker: (lead: ExploredJobLead, stage?: 'Bookmarked' | 'Applied') => void;
+  onSendTrackingReceipt?: (details: {
+    jobTitle: string;
+    company: string;
+    url?: string;
+    location?: string;
+    salary?: string;
+    atsType?: string;
+    fieldsFilled?: number;
+  }) => Promise<void>;
   onRouteToEmailApply?: (lead: ExploredJobLead) => void;
 }
 
@@ -98,11 +108,13 @@ export function ExploreJobs({
   resumes,
   activeResume,
   settings,
+  trackedJobs = [],
   locale = 'pt-BR',
   initialQuery,
   geminiOptions,
   onOpenJobInCopilot,
   onSaveLeadToTracker,
+  onSendTrackingReceipt,
   onRouteToEmailApply,
 }: ExploreJobsProps) {
   const copy = getUiCopy(locale);
@@ -176,6 +188,17 @@ export function ExploreJobs({
             if (matchLead) {
               onSaveLeadToTracker(matchLead, r.status === 'submitted' ? 'Applied' : 'Bookmarked');
               setSavedIds((prev) => ({ ...prev, [matchLead.id]: true }));
+              if (r.status === 'submitted' && onSendTrackingReceipt) {
+                void onSendTrackingReceipt({
+                  jobTitle: matchLead.title,
+                  company: matchLead.company,
+                  url: matchLead.url,
+                  location: matchLead.location,
+                  salary: matchLead.salary,
+                  atsType: matchLead.atsType,
+                  fieldsFilled: r.fieldsFilled,
+                }).catch(() => undefined);
+              }
             }
           }
         }
@@ -185,6 +208,27 @@ export function ExploreJobs({
     }, 1800);
     return () => window.clearInterval(timer);
   }, [autopilotState?.running, results?.jobs, onSaveLeadToTracker]);
+
+  const appliedJobUrlSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const j of trackedJobs) {
+      if (j.stage === 'Bookmarked') continue;
+      if (j.url) s.add(j.url.split('#')[0].split('?utm_')[0].replace(/\/(apply|application)\/?$/i, '').replace(/\/+$/, '').toLowerCase());
+      s.add(`${j.company.trim().toLowerCase()}::${j.title.trim().toLowerCase()}`);
+    }
+    return s;
+  }, [trackedJobs]);
+
+  const visibleJobs = useMemo(() => {
+    if (!results) return [];
+    return results.jobs.filter((lead) => {
+      const norm = lead.url
+        ? lead.url.split('#')[0].split('?utm_')[0].replace(/\/(apply|application)\/?$/i, '').replace(/\/+$/, '').toLowerCase()
+        : '';
+      const key = `${lead.company.trim().toLowerCase()}::${lead.title.trim().toLowerCase()}`;
+      return !appliedJobUrlSet.has(norm) && !appliedJobUrlSet.has(key);
+    });
+  }, [results, appliedJobUrlSet]);
 
   const hiringCafeUrl = useMemo(() => buildHiringCafeUrl(query), [query]);
 
@@ -212,6 +256,9 @@ export function ExploreJobs({
     if (append) setLoadingMore(true);
     else setSearching(true);
     try {
+      const excludeAppliedUrls = trackedJobs
+        .filter((j) => j.stage !== 'Bookmarked' && j.url)
+        .map((j) => j.url as string);
       const data = await harvestLiveJobs({
         resume: activeResume,
         query: query.trim() || suggestedQuery,
@@ -220,6 +267,7 @@ export function ExploreJobs({
         onlyBrazilEligible,
         blockHighRiskScams,
         maxDaysOld,
+        excludeAppliedUrls,
         page: targetPage,
         pageSize: 20,
       });
@@ -1026,13 +1074,13 @@ export function ExploreJobs({
                 )}
               </div>
 
-              {results.jobs.length === 0 ? (
+              {visibleJobs.length === 0 ? (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 py-4">
-                  Nenhuma vaga aberta passou nesses filtros agora. Tente ampliar os termos ou desmarcar o filtro de restrição geográfica.
+                  Nenhuma vaga aberta passou nesses filtros agora (vagas já aplicadas são ocultadas automaticamente). Tente ampliar os termos ou carregar a próxima página.
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {results.jobs.map((lead) => {
+                  {visibleJobs.map((lead) => {
                     const isSaved = Boolean(savedIds[lead.id]);
                     const isSelected = Boolean(selectedIds[lead.id]);
                     const geoBadge = eligibilityBadge(lead, isPt);

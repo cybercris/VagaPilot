@@ -356,28 +356,105 @@ async function executeAutopilotBatch(
           return false;
         });
 
-        // Scan live DOM; click Apply / Application tab if landing on JD overview
-        let dom = (await page.evaluate(`(${ext.extractLivePageDomSrc})()`)) as {
+        // Helper: find the real ATS application frame (handles cross-origin Greenhouse/Lever/Ashby/Workable iframes like brex.com!)
+        const findBestAppFrame = async () => {
+          const atsFrameRx =
+            /greenhouse\.io\/embed\/job_app|job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.ashbyhq\.com|jobs\.lever\.co|apply\.workable\.com|jobs\.smartrecruiters\.com|breezy\.hr|gupy\.io/i;
+          let bestFrame = page.mainFrame();
+          let bestScore = -1;
+          for (const fr of page.frames()) {
+            try {
+              const fUrl = fr.url();
+              if (!fUrl || fUrl === 'about:blank') continue;
+              const stats = await fr.evaluate(() => {
+                const inputs = document.querySelectorAll(
+                  'input:not([type="hidden"]):not([type="search"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"]'
+                ).length;
+                const hasEmailOrFile = Boolean(
+                  document.querySelector('input[type="email"], input[type="file"], input[name*="email" i], input[id*="email" i], input[id*="first_name" i]')
+                );
+                return { inputs, hasEmailOrFile };
+              });
+              const score =
+                stats.inputs * 2 +
+                (stats.hasEmailOrFile ? 20 : 0) +
+                (atsFrameRx.test(fUrl) ? 15 : 0);
+              if (score > bestScore) {
+                bestScore = score;
+                bestFrame = fr;
+              }
+            } catch {
+              // Skip inaccessible frame
+            }
+          }
+          return bestFrame;
+        };
+
+        let activePage = page;
+        let targetFrame = await findBestAppFrame();
+
+        // Scan live DOM on targetFrame; if landing on an aggregator or JD overview (< 3 fields / no email+name input),
+        // click Apply / follow external ATS link (handling new tabs cleanly with SSRF check!)
+        let dom = (await targetFrame.evaluate(`(${ext.extractLivePageDomSrc})()`)) as {
           title?: string;
           rawText?: string;
           fields?: Array<Record<string, unknown>>;
           detectedRepeaters?: { education: boolean; experience: boolean };
         };
 
-        if ((dom.fields?.length || 0) < 2 && !captchaHit) {
-          for (const applyLabel of ['Apply for this job', 'Apply now', 'Apply Now', 'Application', 'Candidatar-se', 'Apply']) {
+        const hasRealFormFields = (fList: Array<Record<string, unknown>> | undefined) =>
+          (fList || []).some((f) => {
+            const k = `${f.label || ''} ${f.name || ''} ${f.id || ''} ${f.type || ''}`.toLowerCase();
+            return /email|first.?name|full.?name|resume|curr[ií]culo|file/.test(k);
+          });
+
+        if (!hasRealFormFields(dom.fields) && !captchaHit) {
+          for (const applyLabel of [
+            'Apply for this job',
+            'Apply for this position',
+            'Apply now',
+            'Apply Now',
+            'Apply on company site',
+            'Application',
+            'Candidatar-se',
+            'Apply',
+          ]) {
             try {
-              const btn = page.locator(`a:has-text("${applyLabel}"), button:has-text("${applyLabel}")`).first();
-              if (await btn.isVisible({ timeout: 600 })) {
-                await btn.click({ timeout: 2500 });
-                await page.waitForTimeout(2200);
-                break;
+              const loc = targetFrame
+                .locator(`a:has-text("${applyLabel}"), button:has-text("${applyLabel}")`)
+                .first();
+              if (!(await loc.isVisible({ timeout: 500 }))) continue;
+
+              const href = await loc.getAttribute('href').catch(() => null);
+              if (href && /^https?:\/\//i.test(href)) {
+                const extGuard = validatePublicJobUrl(href);
+                if (extGuard.ok) {
+                  await activePage.goto(extGuard.url, { waitUntil: 'domcontentloaded', timeout: 22000 });
+                  await activePage.waitForTimeout(2400);
+                  break;
+                }
               }
+
+              const popupPromise = context.waitForEvent('page', { timeout: 3500 }).catch(() => null);
+              await loc.click({ timeout: 2500 });
+              const popup = await popupPromise;
+              if (popup) {
+                await popup.waitForLoadState('domcontentloaded', { timeout: 18000 }).catch(() => undefined);
+                const popGuard = validatePublicJobUrl(popup.url());
+                if (popGuard.ok) {
+                  activePage = popup;
+                  await activePage.waitForTimeout(2200);
+                }
+              } else {
+                await activePage.waitForTimeout(2200);
+              }
+              break;
             } catch {
               // Try next label
             }
           }
-          dom = (await page.evaluate(`(${ext.extractLivePageDomSrc})()`)) as typeof dom;
+          targetFrame = await findBestAppFrame();
+          dom = (await targetFrame.evaluate(`(${ext.extractLivePageDomSrc})()`)) as typeof dom;
         }
 
         const fields = dom.fields || [];
@@ -387,7 +464,7 @@ async function executeAutopilotBatch(
           rec.captchaDetected = true;
           rec.status = 'needs_human_captcha';
           const shotFile = `${runState.runId}-${i + 1}-captcha.png`;
-          await page.screenshot({ path: path.join(SHOT_DIR, shotFile) });
+          await activePage.screenshot({ path: path.join(SHOT_DIR, shotFile) });
           rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
           rec.message = 'Portal protegido por verificação anti-bot/CAPTCHA. Abra o link no Chrome para concluir manualmente.';
           rec.finishedAt = new Date().toISOString();
@@ -399,7 +476,7 @@ async function executeAutopilotBatch(
         if (fields.length === 0 && !dom.detectedRepeaters?.education && !dom.detectedRepeaters?.experience) {
           rec.status = 'failed';
           const shotFile = `${runState.runId}-${i + 1}-noform.png`;
-          await page.screenshot({ path: path.join(SHOT_DIR, shotFile) });
+          await activePage.screenshot({ path: path.join(SHOT_DIR, shotFile) });
           rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
           rec.message = 'Nenhum formulário aberto detectado (pode exigir login no portal ou redirecionar para site externo).';
           rec.finishedAt = new Date().toISOString();
@@ -417,7 +494,7 @@ async function executeAutopilotBatch(
           salary: job.salary,
           atsType: job.atsType,
           language: job.language,
-          url: page.url(),
+          url: activePage.url(),
           description: (dom.rawText || job.fullDescription || job.summary || '').slice(0, 6000),
         };
         const heur = ext.runHeuristics(fields, opts.resume, opts.settings, pageJob);
@@ -430,7 +507,7 @@ async function executeAutopilotBatch(
                 `${f.label || ''} ${f.name || ''}`
               )
           )
-          .slice(0, 12);
+          .slice(0, 14);
 
         let aiMapped: Array<Record<string, unknown>> = [];
         if (aiCandidates.length > 0) {
@@ -468,102 +545,228 @@ async function executeAutopilotBatch(
 
         const allMappings = [...heur.resolved, ...aiMapped];
 
-        // Stage 3: Inject flat fields + selects + comboboxes + CV PDF + Education/Experience (+Add) repeaters
-        // Uses addScriptTag instead of eval() to eliminate dynamic code-eval sinks
-        await page.addScriptTag({
-          content: `window.__vpInjectFields = (${ext.injectFieldsAndRepeatersSrc});`,
-        });
-        const injectRes = (await page.evaluate(
-          async ({ mappings, bytes, cv }) => {
-            const fn = (window as unknown as {
-              __vpInjectFields?: (
-                m: Array<Record<string, unknown>>,
-                b: number[],
-                c: ResumeProfile
-              ) => Promise<{
-                filledCount: number;
-                repeaterEducationCount: number;
-                repeaterExperienceCount: number;
-              }>;
-            }).__vpInjectFields;
-            if (!fn) return { filledCount: 0, repeaterEducationCount: 0, repeaterExperienceCount: 0 };
-            return await fn(mappings, bytes, cv);
-          },
-          {
-            mappings: allMappings,
-            bytes: pdfBytes,
-            cv: opts.resume,
+        // Stage 3: Attach real uploaded CV PDF natively via Playwright setInputFiles (bypasses DataTransfer limits & uses exact user PDF!)
+        const rawPdfB64 = String(opts.resume.rawPdfBase64 || '').replace(/^data:application\/pdf;base64,/i, '').trim();
+        const realPdfBuf = rawPdfB64 ? Buffer.from(rawPdfB64, 'base64') : Buffer.from(Uint8Array.from(pdfBytes));
+        const pdfFileName =
+          opts.resume.sourcePdfName ||
+          `${(opts.resume.basics?.fullName || 'Candidate').trim().replace(/\s+/g, '_')}_CV.pdf`;
+        let nativeFileUploaded = false;
+        try {
+          const fileMappings = allMappings.filter((m) => m.fieldType === 'file');
+          for (const fm of fileMappings) {
+            const fLoc = targetFrame.locator(`[data-vagapilot-id="${String(fm.fieldId).replace(/"/g, '\\"')}"]`).first();
+            if ((await fLoc.count()) > 0) {
+              await fLoc.setInputFiles({
+                name: pdfFileName.toLowerCase().endsWith('.pdf') ? pdfFileName : `${pdfFileName}.pdf`,
+                mimeType: 'application/pdf',
+                buffer: realPdfBuf,
+              });
+              nativeFileUploaded = true;
+            }
           }
-        )) as {
-          filledCount: number;
-          repeaterEducationCount: number;
-          repeaterExperienceCount: number;
-        };
+        } catch {
+          nativeFileUploaded = false;
+        }
 
-        rec.fieldsFilled = injectRes.filledCount || 0;
+        // Inject flat fields + selects + comboboxes + repeaters via CDP Runtime.evaluate
+        // (COMPLETELY BYPASSES strict CSP 'script-src nonce-...' on Ashby/ElevenLabs/Linear!)
+        const nonFileMappings = nativeFileUploaded
+          ? allMappings.filter((m) => m.fieldType !== 'file')
+          : allMappings;
+        const fallbackPdfBytes = nativeFileUploaded ? [] : pdfBytes;
+        const safeResumeForDom = { ...opts.resume, rawPdfBase64: undefined };
+
+        const runInjectOnFrame = async () =>
+          (await targetFrame.evaluate(
+            `(${ext.injectFieldsAndRepeatersSrc})(${JSON.stringify(nonFileMappings)}, ${JSON.stringify(fallbackPdfBytes)}, ${JSON.stringify(safeResumeForDom)})`
+          )) as {
+            filledCount: number;
+            repeaterEducationCount: number;
+            repeaterExperienceCount: number;
+          };
+
+        let injectRes: { filledCount: number; repeaterEducationCount: number; repeaterExperienceCount: number };
+        try {
+          injectRes = await runInjectOnFrame();
+        } catch (injErr) {
+          if (injErr instanceof Error && /Execution context was destroyed/i.test(injErr.message)) {
+            await activePage.waitForLoadState('domcontentloaded', { timeout: 12000 }).catch(() => undefined);
+            await activePage.waitForTimeout(1500);
+            targetFrame = await findBestAppFrame();
+            injectRes = await runInjectOnFrame();
+          } else {
+            throw injErr;
+          }
+        }
+
+        rec.fieldsFilled = (injectRes.filledCount || 0) + (nativeFileUploaded ? 1 : 0);
         rec.repeaterEduFilled = injectRes.repeaterEducationCount || 0;
         rec.repeaterExpFilled = injectRes.repeaterExperienceCount || 0;
 
-        await page.evaluate(() => {
-          const g = document.querySelector('[style*="10b981"]');
-          if (g) g.scrollIntoView({ behavior: 'instant', block: 'center' });
-        });
-        await page.waitForTimeout(350);
+        // Scroll targetFrame (and parent iframe element if embedded, e.g. Brex) into view cleanly
+        try {
+          if (targetFrame !== activePage.mainFrame()) {
+            const iframeEl = await targetFrame.frameElement();
+            await iframeEl.scrollIntoViewIfNeeded().catch(() => undefined);
+          }
+          await targetFrame.evaluate(() => {
+            const g = document.querySelector('[style*="10b981"]');
+            if (g) g.scrollIntoView({ behavior: 'instant', block: 'center' });
+          });
+        } catch {
+          // Ignore cross-nav scroll errors
+        }
+        await activePage.waitForTimeout(350);
 
         if (runState.mode === 'dry_run') {
           const shotFile = `${runState.runId}-${i + 1}-dryrun.png`;
-          await page.screenshot({ path: path.join(SHOT_DIR, shotFile) });
+          await activePage.screenshot({ path: path.join(SHOT_DIR, shotFile) });
           rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
           rec.status = 'filled_dry_run';
           rec.message = `Simulação concluída: ${rec.fieldsFilled} campo(s) preenchidos em verde (não enviado).`;
         } else {
           // Mode: auto_submit (explicitly armed by user!)
           // Re-verify no blocking CAPTCHA widget before submitting
-          const hasInteractiveCaptcha = await page.evaluate(() => {
-            return Boolean(
-              document.querySelector(
-                '.h-captcha, .cf-turnstile, iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], iframe[title*="recaptcha challenge"]'
-              )
+          const hasInteractiveCaptcha = await targetFrame.evaluate(() => {
+            const els = document.querySelectorAll(
+              '.h-captcha, .cf-turnstile, iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], iframe[title*="recaptcha challenge"]'
             );
+            for (const el of Array.from(els)) {
+              const r = el.getBoundingClientRect();
+              if (r.width > 60 && r.height > 40) return true;
+            }
+            return false;
           });
           if (hasInteractiveCaptcha || captchaHit) {
             const shotFile = `${runState.runId}-${i + 1}-captcha-handoff.png`;
-            await page.screenshot({ path: path.join(SHOT_DIR, shotFile) });
+            await activePage.screenshot({ path: path.join(SHOT_DIR, shotFile) });
             rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
             rec.captchaDetected = true;
             rec.status = 'needs_human_captcha';
-            rec.message = `Formulário preenchido (${rec.fieldsFilled} campos), mas exige CAPTCHA humano — abra o link para finalizar.`;
+            rec.message = `Formulário preenchido (${rec.fieldsFilled} campos), mas exige verificação humana — abra o link para finalizar.`;
           } else {
-            // Locate primary Submit button safely
-            const submitLoc = page
+            // Locate primary Submit button on targetFrame safely
+            const submitLoc = targetFrame
               .locator(
                 'button[type="submit"]:visible, input[type="submit"]:visible, button:has-text("Submit application"):visible, button:has-text("Submit Application"):visible, button:has-text("Send application"):visible, button:has-text("Enviar candidatura"):visible'
               )
               .last();
             if (await submitLoc.isVisible({ timeout: 1500 }).catch(() => false)) {
-              await submitLoc.click({ timeout: 4000 });
-              await page.waitForTimeout(2800);
-              const shotFile = `${runState.runId}-${i + 1}-submitted.png`;
-              await page.screenshot({ path: path.join(SHOT_DIR, shotFile) });
-              rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
+              const preSubmitUrl = targetFrame.url();
+              await submitLoc.scrollIntoViewIfNeeded().catch(() => undefined);
+              await activePage.waitForTimeout(300);
+              await submitLoc.click({ timeout: 5000 });
+              await activePage.waitForTimeout(5500);
 
-              // Record in local dedup & daily cap history
-              const nextHist = loadAutopilotHistory();
-              nextHist.appliedByUrl[normUrl] = {
-                title: job.title,
-                company: job.company,
-                appliedAt: new Date().toISOString(),
-                status: 'submitted',
+              // HONEST POST-SUBMIT VERIFICATION: never falsely mark submitted if validation failed or CAPTCHA popped!
+              const verify = await targetFrame
+                .evaluate((beforeUrl: string) => {
+                  const bodyText = (document.body?.innerText || '').toLowerCase();
+                  const curUrl = window.location.href;
+                  const confirmedRx =
+                    /thank\s+you\s+for\s+applying|application\s+(?:has\s+been\s+)?(?:submitted|received)|we\s+(?:have\s+)?received\s+your\s+application|successfully\s+submitted|your\s+application\s+was\s+successfully|your\s+application\s+is\s+in|candidatura\s+enviada|obrigado\s+por\s+se\s+candidatar|inscri[çc][aã]o\s+realizada/i;
+                  const confirmedUrlRx = /confirmation|thank-?you|applied|submitted|success/i;
+                  const confirmed =
+                    confirmedRx.test(bodyText) ||
+                    (curUrl !== beforeUrl && confirmedUrlRx.test(curUrl));
+
+                  // Check if interactive CAPTCHA appeared after clicking Submit
+                  let postCaptcha = false;
+                  const cFrames = document.querySelectorAll(
+                    'iframe[src*="bframe"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], iframe[title*="recaptcha challenge"]'
+                  );
+                  for (const cf of Array.from(cFrames)) {
+                    const r = cf.getBoundingClientRect();
+                    if (r.width > 80 && r.height > 60) postCaptcha = true;
+                  }
+                  if (/verify\s+you\s+are\s+human|confirm\s+you(?:'|’)?re\s+a\s+human|complete\s+the\s+captcha|verification\s+code\s+was\s+sent\s+to|security\s+code\s+sent\s+to\s+your\s+email|enter\s+the\s+(?:\d+-character\s+)?(?:verification|security)\s+code|check\s+your\s+email\s+for\s+a\s+(?:verification|security)\s+code/i.test(bodyText)) {
+                    postCaptcha = true;
+                  }
+
+                  // Check for visible required-field validation errors
+                  const invalidNodes = Array.from(
+                    document.querySelectorAll(
+                      '[aria-invalid="true"], .field-error, .error-message, [class*="error-msg"], [class*="helper-error"], [class*="error_message"], [role="alert"]'
+                    )
+                  ).filter((n) => {
+                    const r = n.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && (n.textContent || '').trim().length > 0;
+                  });
+                  if (invalidNodes[0]) {
+                    invalidNodes[0].scrollIntoView({ behavior: 'instant', block: 'center' });
+                  }
+                  const errorSnippets = invalidNodes
+                    .map((n) => (n.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60))
+                    .slice(0, 3);
+                  const hasValidationMsg =
+                    errorSnippets.length > 0 ||
+                    /\b(this\s+field\s+is\s+required|is\s+required|please\s+fill\s+out|campo\s+obrigat[óo]rio|preencha\s+este\s+campo)\b/i.test(
+                      bodyText
+                    );
+
+                  return { confirmed, postCaptcha, hasValidationMsg, errorSnippets };
+                }, preSubmitUrl)
+                .catch(() => ({
+                  confirmed: /confirmation|thank-?you|applied/i.test(activePage.url()),
+                  postCaptcha: false,
+                  hasValidationMsg: false,
+                  errorSnippets: [] as string[],
+                }));
+
+              const capturePostShot = async (shotFile: string) => {
+                const shotPath = path.join(SHOT_DIR, shotFile);
+                if (targetFrame !== activePage.mainFrame()) {
+                  try {
+                    const iframeEl = await targetFrame.frameElement();
+                    await iframeEl.scrollIntoViewIfNeeded();
+                    await activePage.waitForTimeout(200);
+                    await iframeEl.screenshot({ path: shotPath });
+                    return;
+                  } catch {
+                    // Fallback to page screenshot
+                  }
+                }
+                await activePage.screenshot({ path: shotPath });
               };
-              nextHist.dailySubmitted[todayKey] = (nextHist.dailySubmitted[todayKey] || 0) + 1;
-              saveAutopilotHistory(nextHist);
-              runState.dailyAppliedCount = nextHist.dailySubmitted[todayKey];
 
-              rec.status = 'submitted';
-              rec.message = `Candidatura enviada automaticamente (${rec.fieldsFilled} campo(s) preenchidos). Veja o print de confirmação.`;
+              if (verify.confirmed && !verify.hasValidationMsg) {
+                const shotFile = `${runState.runId}-${i + 1}-submitted.png`;
+                await capturePostShot(shotFile);
+                rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
+
+                const nextHist = loadAutopilotHistory();
+                nextHist.appliedByUrl[normUrl] = {
+                  title: job.title,
+                  company: job.company,
+                  appliedAt: new Date().toISOString(),
+                  status: 'submitted',
+                };
+                nextHist.dailySubmitted[todayKey] = (nextHist.dailySubmitted[todayKey] || 0) + 1;
+                saveAutopilotHistory(nextHist);
+                runState.dailyAppliedCount = nextHist.dailySubmitted[todayKey];
+
+                rec.status = 'submitted';
+                rec.message = `Candidatura CONFIRMADA e enviada (${rec.fieldsFilled} campos). Print de confirmação salvo!`;
+              } else if (verify.postCaptcha) {
+                const shotFile = `${runState.runId}-${i + 1}-captcha-post.png`;
+                await capturePostShot(shotFile);
+                rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
+                rec.captchaDetected = true;
+                rec.status = 'needs_human_captcha';
+                rec.message = `Formulário preenchido (${rec.fieldsFilled} campos), mas o portal exibiu verificação humana/código de segurança ao enviar — conclua manualmente pelo link.`;
+              } else {
+                const shotFile = `${runState.runId}-${i + 1}-validation.png`;
+                await capturePostShot(shotFile);
+                rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
+                rec.status = 'failed';
+                rec.message = verify.errorSnippets.length
+                  ? `Envio não confirmado — campos pendentes: ${verify.errorSnippets.join(' | ')}`
+                  : `Botão enviar clicado (${rec.fieldsFilled} campos), mas sem confirmação visível do portal — revise o print antes de marcar como aplicada.`;
+              }
             } else {
               const shotFile = `${runState.runId}-${i + 1}-nosubmit.png`;
-              await page.screenshot({ path: path.join(SHOT_DIR, shotFile) });
+              await activePage.screenshot({ path: path.join(SHOT_DIR, shotFile) });
               rec.screenshotUrl = `/qa-reports/autopilot/${shotFile}`;
               rec.status = 'filled_dry_run';
               rec.message = `Preenchidos ${rec.fieldsFilled} campos, mas botão Submit não estava visível — revise manualmente.`;

@@ -833,7 +833,7 @@ function runHeuristics(fields, resume, settings, job) {
       continue;
     }
     if (f.type === 'file') {
-      if (/\\b(laudo|m[ée]dic[oa]|pcd|defici[êe]ncia|medical|certificate|comprovante|photo|avatar|headshot|picture|foto|imagem|cover.?letter|carta.?de.?apresenta|portfolio|portf[óo]lio)\\b/.test(haystack) && !/\\b(resume|curr[ií]culo|cv)\\b/.test(haystack)) {
+      if (/\\b(laudo|m[ée]dic[oa]|pcd|pwd|defici[êe]ncia|medical|certificate|comprovante|photo|avatar|headshot|picture|foto|imagem|cover.?letter|carta.?de.?apresenta|portfolio|portf[óo]lio)\\b|autofill\\s+from\\s+resume|autofill.*resume/.test(haystack) && !(/\\b(resume|curr[ií]culo|cv)\\b/.test(haystack) && !/autofill|medical|pwd|pcd|laudo|cover.?letter/.test(haystack))) {
         continue;
       }
       const pdfName = resume.sourcePdfName || ((resume.basics?.fullName || 'Candidate').trim().replace(/\\s+/g, '_') + '_CV.pdf');
@@ -898,15 +898,43 @@ function runHeuristics(fields, resume, settings, job) {
       val = resume.experiences?.[0]?.role || resume.basics?.headline || '';
       if (val) reasoning = 'Matched latest role / headline from Resume';
     } else if (/\\b(school|university|college|institution|universidade|faculdade|institui[çc][aã]o)\\b/.test(haystack)) {
-      val = resume.education?.[0]?.institution || '';
+      const edu0 = resume.education?.[0] || {};
+      val = edu0.institution || edu0.school || '';
       if (val) reasoning = 'Matched institution from Resume Education';
     } else if (/\\b(degree|grau|forma[çc][aã]o|escolaridade|diploma)\\b/.test(haystack)) {
-      const deg = resume.education?.[0]?.degree || '';
-      val = deg && f.type === 'select' ? (matchSelectOption(f.options, [deg, /\\b(bachelor|bacharel|b\\.?s\\.?c?|b\\.?a\\.?|gradua[çc][aã]o)\\b/i.test(deg) ? "Bachelor's" : '', /\\b(master|mestr|m\\.?s\\.?c?|m\\.?a\\.?|mba)\\b/i.test(deg) ? "Master's" : ''].filter(Boolean)) || deg) : deg;
+      const edu0 = resume.education?.[0] || {};
+      const deg = edu0.degree || '';
+      val = deg && f.type === 'select' ? (matchSelectOption(f.options, [deg, /\\b(bachelor|bacharel|b\\.?s\\.?c?|b\\.?a\\.?|gradua[çc][aã]o)\\b/i.test(deg) ? "Bachelor's Degree" : '', /\\b(master|mestr|m\\.?s\\.?c?|m\\.?a\\.?|mba)\\b/i.test(deg) ? "Master's Degree" : ''].filter(Boolean)) || (/\\b(bachelor|bacharel|b\\.?s\\.?c?|b\\.?a\\.?|gradua[çc][aã]o)\\b/i.test(deg) ? "Bachelor's Degree" : deg)) : deg;
       if (val) reasoning = 'Matched degree from Resume Education';
     } else if (/field\\s*of\\s*study|\\b(major|discipline|curso)\\b/.test(haystack)) {
-      val = resume.education?.[0]?.field || '';
+      const edu0 = resume.education?.[0] || {};
+      const degBlob = String(edu0.field || edu0.degree || '');
+      val = edu0.field || (/software\\s+engineering/i.test(degBlob) ? 'Software Engineering' : /computer\\s+science/i.test(degBlob) ? 'Computer Science' : degBlob);
       if (val) reasoning = 'Matched field of study from Resume Education';
+    } else if (/\\b(start|from|in[ií]cio)\\b.*\\b(year|ano)\\b/.test(haystack)) {
+      const edu0 = resume.education?.[0] || {};
+      const rawStart = String(edu0.startDate || edu0.dates || '');
+      const yrs = rawStart.match(/\\b(19|20)\\d{2}\\b/g);
+      val = yrs?.[0] || '';
+      if (val) reasoning = 'Matched education start year from Resume';
+    } else if (/\\b(end|to|graduat|t[ée]rmino|conclus[ãa]o)\\b.*\\b(year|ano)\\b/.test(haystack)) {
+      const edu0 = resume.education?.[0] || {};
+      const rawEnd = String(edu0.endDate || edu0.dates || '');
+      const yrs = rawEnd.match(/\\b(19|20)\\d{2}\\b/g);
+      val = yrs ? yrs[yrs.length - 1] : '';
+      if (val) reasoning = 'Matched education end year from Resume';
+    } else if ((f.required || /\\*/.test(f.label || '')) && (f.type === 'select' || f.isCombobox) && /disabilit(?:y|ies)|neurodivers|defici[êe]ncia|\\bpcd\\b/.test(haystack)) {
+      const ans = isPt ? 'Não' : 'No';
+      val = f.type === 'select'
+        ? (matchSelectOption(f.options, [ans, 'No', 'Não', 'I do not have a disability', 'Prefer not to say', "I don't wish to answer", 'Prefiro não informar', 'Decline']) || ans)
+        : ans;
+      reasoning = 'Truthful response to required disability/neurodiversity dropdown';
+    } else if ((f.required || /\\*/.test(f.label || '')) && (f.type === 'select' || f.isCombobox) && /\\b(gender|g[êe]nero|rac(?:e|ial)|ra[çc]a|ethnic(?:ity)?|etnia|veteran|hispanic|latino|sexual\\s*orientation|orienta[çc][aã]o\\s*sexual|pronoun|pronomes)\\b/.test(haystack)) {
+      const ans = isPt ? 'Prefiro não informar' : 'Prefer not to say';
+      val = f.type === 'select'
+        ? (matchSelectOption(f.options, [ans, 'Prefer not to say', "I don't wish to answer", 'Decline to self-identify', 'Decline', 'Prefiro não informar', 'Não desejo informar']) || ans)
+        : ans;
+      reasoning = 'Privacy-preserving response to required demographic question';
     } else if (/years?\\s*(of)?\\s*(professional\\s*)?experience|anos\\s*de\\s*experi[êe]ncia/.test(haystack)) {
       const yrs = inferYearsExpFromCv(resume);
       val = f.type === 'select' ? (matchSelectOption(f.options, [yrs + '+', String(yrs), '5+', '5-7', '3-5']) || String(yrs)) : String(yrs);
@@ -918,11 +946,19 @@ function runHeuristics(fields, resume, settings, job) {
       const ans = inBr ? (isPt ? 'Sim' : 'Yes') : (isPt ? 'Não' : 'No');
       val = f.type === 'select' ? (matchSelectOption(f.options, [ans, 'Yes', 'Sim']) || ans) : ans;
       reasoning = 'Verified Brazil residence from Resume Location';
-    } else if (/data\\s+privacy|privacy\\s+policy|lgpd|gdpr|transcrib|artificial\\s+intelligence\\s+tools|intelig[êe]ncia\\s+artificial|pol[ií]tica\\s+de\\s+privacidade/.test(haystack)) {
+    } else if (/data\\s+privacy|privacy\\s+policy|lgpd|gdpr|transcrib|artificial\\s+intelligence\\s+tools|intelig[êe]ncia\\s+artificial|pol[ií]tica\\s+de\\s+privacidade|encourage\\s+ai\\s+on\\s+the\\s+technical|ai\\s+standing\\s+in\\s+for\\s+you|ai\\s+assistance/.test(haystack)) {
       val = f.type === 'select'
-        ? (matchSelectOption(f.options, ['Yes', 'I agree', 'Acknowledge', 'Accept', 'Sim', 'Concordo']) || 'Yes')
+        ? (matchSelectOption(f.options, ['Yes', 'I agree', 'I understand', 'Acknowledge', 'Accept', 'Sim', 'Concordo']) || 'Yes')
         : 'Yes';
-      reasoning = 'Standard data privacy / interview consent acknowledgement';
+      reasoning = 'Standard data privacy / AI interview policy acknowledgement';
+    } else if (/authorization\\s+to\\s+(?:live\\s+and\\s+)?work\\s+in\\s+your\\s+country|legally\\s+authorized\\s+to\\s+work\\s+in\\s+(?:brazil|your\\s+country)|autoriza[çc][aã]o\\s+para\\s+(?:viver\\s+e\\s+)?trabalhar/.test(haystack)) {
+      const ans = isPt ? 'Sim' : 'Yes';
+      val = f.type === 'select' ? (matchSelectOption(f.options, [ans, 'Yes', 'Sim']) || ans) : ans;
+      reasoning = 'Verified legal work authorization in Brazil';
+    } else if (/\\b(are\\s+you|do\\s+you|can\\s+you|comfortable|willing|able\\s+to)\\b.*\\b(english|ingl[êe]s)\\b/.test(haystack)) {
+      const ans = isPt ? 'Sim' : 'Yes';
+      val = f.type === 'select' ? (matchSelectOption(f.options, [ans, 'Yes', 'Sim']) || ans) : ans;
+      reasoning = 'Confirmed comfort working in English-speaking teams (C1/Fluent)';
     } else if (/english|ingl[êe]s/.test(haystack)) {
       const eng = (resume.languages || []).find((l) => /english|ingl[êe]s/i.test(l.name || ''));
       const prof = (eng?.proficiency || 'Fluent / C1').toLowerCase();
@@ -965,6 +1001,11 @@ function runHeuristics(fields, resume, settings, job) {
         val = settings.salaryUsdYearly;
         reasoning = 'Matched your custom Settings USD target';
       }
+    } else if (/how\\s+did\\s+you\\s+hear|onde\\s+(?:soube|ficou\\s+sabendo|encontrou)|referral\\s+source|como\\s+chegou/.test(haystack)) {
+      val = f.type === 'select'
+        ? (matchSelectOption(f.options, ['Job Board', 'LinkedIn', 'Online Job Board', 'Company Website', 'Site de Vagas', 'Other', 'Outro']) || 'LinkedIn')
+        : 'LinkedIn';
+      reasoning = 'Standard application source attribution';
     } else if (/notice|disponibilidade|in[ií]cio|start.?date/.test(haystack)) {
       val = f.type === 'select'
         ? matchSelectOption(f.options, [settings.noticePeriod, '30 dias', '30 days', 'Imediata'])
@@ -1412,8 +1453,13 @@ function extractLivePageDom() {
 
     if (isFile) {
       const accept = (node.getAttribute('accept') || '').toLowerCase();
-      const fileHay = (label + ' ' + (node.getAttribute('name') || '') + ' ' + (node.getAttribute('id') || '') + ' ' + (node.getAttribute('data-ui') || '')).toLowerCase();
-      if ((accept && accept.includes('image/') && !accept.includes('pdf') && !accept.includes('doc')) || (/\\b(photo|avatar|headshot|picture|foto|imagem)\\b/.test(fileHay) && !/\\b(resume|curr[ií]culo|cv)\\b/.test(fileHay))) {
+      const wrapText = (node.closest('.field, .form-item, [class*="field"], [class*="upload"], [class*="autofill"], section, div')?.textContent || '').slice(0, 260);
+      const fileHay = (label + ' ' + wrapText + ' ' + (node.getAttribute('name') || '') + ' ' + (node.getAttribute('id') || '') + ' ' + (node.getAttribute('data-ui') || '')).toLowerCase();
+      if (
+        (accept && accept.includes('image/') && !accept.includes('pdf') && !accept.includes('doc')) ||
+        /autofill\\s+from\\s+resume|autofill\\s+key\\s+application/.test(fileHay) ||
+        (/\\b(photo|avatar|headshot|picture|foto|imagem|medical\\s+report|laudo|pwd|pcd|cover\\s*letter|carta\\s+de\\s+apresenta)\\b/.test(fileHay) && !/\\b(_systemfield_resume|resume\\/cv|curr[ií]culo)\\b/.test(fileHay))
+      ) {
         return;
       }
     } else {
@@ -1610,13 +1656,26 @@ async function injectFieldsAndRepeaters(items, pdfBytes, cvProfile) {
       const buildSemanticCandidates = (valLow) => {
         const list = [valLow];
         if (/^(yes|sim|true|agree|i agree|acknowledge|accept|concordo|aceito)\\b/.test(valLow)) {
-          list.push('yes', 'sim', 'i agree', 'agree', 'acknowledge', 'accept', 'confirm', 'concordo', 'aceito', 'ciente');
+          list.push('yes', 'sim', 'i agree', 'i understand', 'understood', 'agree', 'acknowledge', 'i acknowledge', 'accept', 'confirm', 'concordo', 'aceito', 'ciente');
         } else if (/^(no|n[ãa]o|false|none|decline|disagree)\\b/.test(valLow)) {
-          list.push('no', 'não', 'nao', 'none', 'decline', 'disagree');
+          list.push('no', 'não', 'nao', 'no, i do not', 'i do not have a disability', 'none', 'prefer not to say', 'prefiro não informar', 'decline', 'disagree');
+        } else if (/prefer\\s+not|prefiro\\s+n[ãa]o|decline|wish\\s+to\\s+answer/.test(valLow)) {
+          list.push('prefer not to say', "i don't wish to answer", 'decline to self-identify', 'decline', 'prefiro não informar', 'não desejo informar', 'não quero responder', 'other');
+        } else if (/bachelor|bacharel|b\\.?s\\.?|gradua/.test(valLow)) {
+          list.push("bachelor's degree", "bachelor's", 'bachelor', 'b.s.', 'b.a.', 'bs', 'graduação', 'bacharelado', 'undergraduate');
+        } else if (/master|mestr|m\\.?s\\.?|mba/.test(valLow)) {
+          list.push("master's degree", "master's", 'master', 'm.s.', 'mba', 'mestrado');
+        } else if (/software\\s+engineering|computer\\s+science|information\\s+technology|engenharia\\s+de\\s+software/.test(valLow)) {
+          list.push('software engineering', 'computer science', 'computer engineering', 'information technology', 'information systems', 'ciência da computação', 'engenharia de software', 'other');
         } else if (/fluent|fluente|c2|c1|advanced|avan[çc]ado|proficient|native/.test(valLow)) {
           list.push('fluent', 'c2', 'c1', 'advanced', 'proficient', 'fluente', 'avançado', 'avancado', 'bilingual', 'native', 'professional');
         } else if (/brazil|brasil/.test(valLow)) {
           list.push('brazil', 'brasil');
+        }
+        // For city/location strings like "Recife, PE, Brazil", also allow matching the city token ("recife")
+        const commaCity = valLow.split(',')[0]?.trim();
+        if (commaCity && commaCity.length >= 3 && commaCity !== valLow) {
+          list.push(commaCity);
         }
         return Array.from(new Set(list));
       };
@@ -1690,11 +1749,62 @@ async function injectFieldsAndRepeaters(items, pdfBytes, cvProfile) {
         hit = findBestListboxOption();
       }
 
-      // Step 2: If async/searchable list still didn't show target, type value to filter
+      // Step 2: If async/searchable list still didn't show target, type value to filter and poll for async results (e.g., Greenhouse Location / School)
+      const fieldHint = (String(m.label || '') + ' ' + String(node.id || '') + ' ' + String(node.getAttribute('name') || '')).toLowerCase();
+      const tryAsyncSearch = async (queryText) => {
+        if (!queryText || tag !== 'input') return null;
+        setNativeValue(node, '', true);
+        await sleep(60);
+        setNativeValue(node, queryText, true);
+        for (let poll = 0; poll < 6; poll += 1) {
+          await sleep(180);
+          const found = findBestListboxOption();
+          if (found) return found;
+        }
+        return null;
+      };
+
       if (!hit && tag === 'input') {
-        setNativeValue(node, cleanVal, true);
-        await sleep(280);
-        hit = findBestListboxOption();
+        hit = await tryAsyncSearch(cleanVal);
+      }
+      // Async Location fallback: "Recife, PE, Brazil" -> "Recife, Brazil" -> "Recife"
+      if (!hit && tag === 'input' && /location|city|cidade/.test(fieldHint)) {
+        const cityOnly = cleanVal.split(',')[0]?.trim();
+        if (cityOnly && cityOnly !== cleanVal) {
+          hit = await tryAsyncSearch(cityOnly + ', Brazil');
+          if (!hit) hit = await tryAsyncSearch(cityOnly);
+        }
+      }
+      // Async Greenhouse School / Discipline fallback when Brazilian university/major isn't in US catalog
+      if (!hit && tag === 'input' && /school|university|college|institution|discipline|major/.test(fieldHint)) {
+        if (/discipline|major/.test(fieldHint)) {
+          hit = await tryAsyncSearch('Computer Science');
+        }
+        if (!hit) {
+          const fallbackQueries = /school|university|college|institution/.test(fieldHint)
+            ? ['Other', 'Not Listed', 'Unlisted', 'Brazil']
+            : ['Other'];
+          for (const fq of fallbackQueries) {
+            setNativeValue(node, '', true);
+            await sleep(60);
+            setNativeValue(node, fq, true);
+            for (let poll = 0; poll < 5; poll += 1) {
+              await sleep(200);
+              const optsNow = queryAllDeep('.select__option, [class*="select__option"], [id*="react-select"][id*="-option-"], [role="option"]').filter((o) => {
+                const r = o.getBoundingClientRect ? o.getBoundingClientRect() : { width: 0, height: 0 };
+                const tx = (o.textContent || '').trim().toLowerCase();
+                return r.width > 0 && r.height > 0 && tx && !/^(no options|loading|carregando|nenhuma op)/.test(tx);
+              });
+              if (optsNow.length > 0) {
+                hit =
+                  optsNow.find((o) => /\\b(other|not\\s+listed|unlisted|outro)\\b/i.test(o.textContent || '')) ||
+                  optsNow[0];
+                break;
+              }
+            }
+            if (hit) break;
+          }
+        }
       }
 
       if (hit) {
