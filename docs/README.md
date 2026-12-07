@@ -21,7 +21,8 @@ Esta pasta está organizada em **duas camadas**: a **Camada Canônica** (modelo 
 
 | Arquivo | Finalidade |
 | --- | --- |
-| [`SDD_VAGAPILOT.md`](./SDD_VAGAPILOT.md) | Living Software Design Document completo com diagramas Mermaid e registro de decisões (`ADR-001` a `ADR-018`). |
+| [`SDD_VAGAPILOT.md`](./SDD_VAGAPILOT.md) | Living Software Design Document completo com diagramas Mermaid e registro de decisões (`ADR-001` a `ADR-020`). |
+| [`nosso-kit/README.md`](./nosso-kit/README.md) | **Nosso Kit de Engenharia & Prompts:** post-mortem dos erros reais no VagaPilot (`v1.0` → `v3.9.0`), checklist de Prompt 0/1 (*Live Browser First*) e template pronto para o próximo produto. |
 | [`MULTI_AGENT_BLUEPRINT.md`](./MULTI_AGENT_BLUEPRINT.md) | Arquitetura replicável da frota multi-agente paralela (Clean-Room QA, Security Guardian, Dependency Guardian, CI). |
 | [`DEEP_AUDIT_LATENCY_PLAN.md`](./DEEP_AUDIT_LATENCY_PLAN.md) | Estudo e fases de otimização de latência do Deep Audit no `gemini-4-hydrogen`. |
 | [`VAGAPILOT_OPENSOURCE_STRATEGY.md`](./VAGAPILOT_OPENSOURCE_STRATEGY.md) | Estratégia de produto PO e arquitetura Multi-LLM (Gemini, Claude, OpenAI, Ollama) para uma versão open-source separada. |
