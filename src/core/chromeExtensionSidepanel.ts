@@ -55,6 +55,7 @@ const I18N = {
     jobResponsibilities: 'Responsabilidades da vaga',
     similarJobs: 'Vagas similares',
     critical: 'Crítico',
+    important: 'Importante',
     preferred: 'Desejável',
     excellent: 'Excelente',
     good: 'Bom',
@@ -117,6 +118,7 @@ const I18N = {
     jobResponsibilities: 'Job Responsibilities',
     similarJobs: 'Similar Jobs',
     critical: 'Critical',
+    important: 'Important',
     preferred: 'Preferred',
     excellent: 'Excellent',
     good: 'Good',
@@ -631,28 +633,55 @@ function normalizeItemRating(item, isResp) {
   return 'missing';
 }
 
-// Exact same deterministic 4-tier weighted score formula as src/core/scoring.ts
+// Exact same deterministic 3-tier criticality + graded skills + 4-tier rating formula as src/core/scoring.ts (v4.2.0)
+function criticalityWeight(c) {
+  if (c === 'critical') return 2.0;
+  if (c === 'important') return 1.5;
+  return 1.0;
+}
+
 function computeMatchScore(evidence) {
   const skills = evidence.skills || [];
   const reqs = evidence.requirements || [];
   const resps = evidence.responsibilities || [];
 
-  const matchedSkillsCount = skills.filter((s) => s.matched).length;
-  const skillsScore = skills.length > 0 ? Math.round((matchedSkillsCount / skills.length) * 100) : 0;
+  let skillEarned = 0;
+  let strongSkillsCount = 0;
+  let partialSkillsCount = 0;
+  for (const s of skills) {
+    if (s.level === 'strong') {
+      skillEarned += 1.0;
+      strongSkillsCount += 1;
+    } else if (s.level === 'partial') {
+      skillEarned += 0.5;
+      partialSkillsCount += 1;
+    } else if (s.level === 'missing') {
+      skillEarned += 0;
+    } else if (s.matched) {
+      skillEarned += 1.0;
+      strongSkillsCount += 1;
+    }
+  }
+  const matchedSkillsCount =
+    partialSkillsCount > 0 ? Math.round(strongSkillsCount + partialSkillsCount * 0.5) : strongSkillsCount;
+  const skillsScore = skills.length > 0 ? Math.round((skillEarned / skills.length) * 100) : 0;
 
   let reqWeightTotal = 0;
   let reqWeightEarned = 0;
   let matchedRequirementsCount = 0;
+  let strongRequirementsCount = 0;
   for (const r of reqs) {
-    const w = r.criticality === 'critical' ? 2 : 1;
+    const w = criticalityWeight(r.criticality);
     reqWeightTotal += w;
     const rf = ratingToFactor(r.rating);
     if (rf !== null) {
       reqWeightEarned += w * rf;
       if (r.rating !== 'missing') matchedRequirementsCount += 1;
+      if (r.rating === 'excellent' || r.rating === 'good') strongRequirementsCount += 1;
     } else if (r.status === 'met') {
       reqWeightEarned += w;
       matchedRequirementsCount += 1;
+      strongRequirementsCount += 1;
     } else if (r.status === 'partial') {
       reqWeightEarned += w * 0.5;
       matchedRequirementsCount += 1;
@@ -663,16 +692,19 @@ function computeMatchScore(evidence) {
   let respWeightTotal = 0;
   let respWeightEarned = 0;
   let matchedResponsibilitiesCount = 0;
+  let strongResponsibilitiesCount = 0;
   for (const r of resps) {
-    const w = r.criticality === 'critical' ? 2 : 1;
+    const w = criticalityWeight(r.criticality);
     respWeightTotal += w;
     const rf = ratingToFactor(r.rating);
     if (rf !== null) {
       respWeightEarned += w * rf;
       if (r.rating !== 'missing') matchedResponsibilitiesCount += 1;
+      if (r.rating === 'excellent' || r.rating === 'good') strongResponsibilitiesCount += 1;
     } else if (r.status === 'aligned') {
       respWeightEarned += w;
       matchedResponsibilitiesCount += 1;
+      strongResponsibilitiesCount += 1;
     } else if (r.status === 'partial') {
       respWeightEarned += w * 0.5;
       matchedResponsibilitiesCount += 1;
@@ -681,6 +713,7 @@ function computeMatchScore(evidence) {
     } else if (r.aligned) {
       respWeightEarned += w;
       matchedResponsibilitiesCount += 1;
+      strongResponsibilitiesCount += 1;
     }
   }
   const responsibilitiesScore = respWeightTotal > 0 ? Math.round((respWeightEarned / respWeightTotal) * 100) : 0;
@@ -709,10 +742,14 @@ function computeMatchScore(evidence) {
     requirementsScore,
     responsibilitiesScore,
     matchedSkillsCount,
+    strongSkillsCount,
+    partialSkillsCount,
     totalSkillsCount: skills.length,
     matchedRequirementsCount,
+    strongRequirementsCount,
     totalRequirementsCount: reqs.length,
     matchedResponsibilitiesCount,
+    strongResponsibilitiesCount,
     totalResponsibilitiesCount: resps.length,
     missingCriticalRequirements,
     verdict: t(verdictKey),
@@ -1235,10 +1272,18 @@ function extractLivePageDom() {
     return list;
   };
 
-  // Pick the richest job container so multi-section ATS pages (like Gupy where [data-testid="job-description"]
-  // only wraps the company intro, while <main id="main"> holds Responsibilities + Requirements + Diferenciais)
-  // NEVER get clipped to a single sub-block.
+  // Dedicated board-specific selectors first (RemoteOK active expanded job, Hiring.cafe modal, LinkedIn detail pane)
+  // so multi-job listing pages NEVER pollute the active job description with 50 unrelated rows!
+  const hostLower = (location.hostname || '').toLowerCase();
+  const dedicatedSelectors = hostLower.includes('remoteok.com')
+    ? ['tr.expand .markdown', 'tr.expand .description', '.description .markdown', '.markdown']
+    : hostLower.includes('hiring.cafe') || hostLower.includes('hiringcafe.com')
+      ? ['[role="dialog"]', '.job-details', 'main']
+      : hostLower.includes('linkedin.com')
+        ? ['.jobs-search__job-details--container', '.jobs-description__content', '.scaffold-layout__detail', 'main']
+        : [];
   const containerSelectors = [
+    ...dedicatedSelectors,
     '#grnhse_app',
     '.posting-page',
     'main',
@@ -1249,17 +1294,30 @@ function extractLivePageDom() {
     '[data-ui="job-description"]',
     '[data-testid="job-description"]',
     '.job-description',
+    '.entry-content',
     '#content',
   ];
   let mainContainer = document.body;
   let bestLen = 0;
-  for (const sel of containerSelectors) {
+  for (const sel of dedicatedSelectors) {
     const elNode = document.querySelector(sel);
     if (!elNode) continue;
     const len = (elNode.innerText || elNode.textContent || '').trim().length;
-    if (len > bestLen && len >= 300) {
-      bestLen = len;
+    if (len >= 350) {
       mainContainer = elNode;
+      bestLen = len;
+      break;
+    }
+  }
+  if (bestLen === 0) {
+    for (const sel of containerSelectors) {
+      const elNode = document.querySelector(sel);
+      if (!elNode) continue;
+      const len = (elNode.innerText || elNode.textContent || '').trim().length;
+      if (len > bestLen && len >= 300) {
+        bestLen = len;
+        mainContainer = elNode;
+      }
     }
   }
 
@@ -2913,8 +2971,11 @@ function render() {
       if (state.openSections.skills) {
         html += '<div class="pills">';
         (state.matchEvidence.skills || []).forEach((sk, idx) => {
-          html += '<button type="button" class="pill ' + (sk.matched ? 'pill-hit' : 'pill-miss') + '" data-skill-idx="' + idx + '">'
-            + (sk.matched ? '✓ ' : '✕ ') + escapeHtml(sk.name) + '</button>';
+          const lvl = sk.level || (sk.matched ? 'strong' : 'missing');
+          const cls = lvl === 'strong' ? 'pill-hit' : lvl === 'partial' ? 'pill-partial' : 'pill-miss';
+          const icon = lvl === 'strong' ? '✓ ' : lvl === 'partial' ? '◐ ' : '✕ ';
+          html += '<button type="button" class="pill ' + cls + '" data-skill-idx="' + idx + '">'
+            + icon + escapeHtml(sk.name) + '</button>';
         });
         html += '</div>';
         if (state.selectedSkill) {
@@ -2924,22 +2985,25 @@ function render() {
       }
       html += '</div>';
 
-      // Accordion 2: Job Requirements (4-tier Excelente / Bom / Regular / Não mencionado + X/Y)
+      // Accordion 2: Job Requirements (3-tier Crítico / Importante / Desejável + 4-tier rating + honest X/Y)
       const reqs = state.matchEvidence.requirements || [];
       html += '<div class="card">'
         + '<button type="button" class="accordion-head" data-acc="requirements">'
         + '<span class="accordion-title-wrap"><span>📋 ' + escapeHtml(t('jobRequirements')) + '</span>'
-        + '<span class="count-pill' + (s.requirementsScore < 65 ? ' warn' : '') + '">' + s.matchedRequirementsCount + '/' + s.totalRequirementsCount + '</span></span>'
+        + '<span class="count-pill' + (s.requirementsScore < 65 ? ' warn' : '') + '">' + s.strongRequirementsCount + '/' + s.totalRequirementsCount + '</span></span>'
         + '<span class="chev">' + (state.openSections.requirements ? '▲' : '▼') + '</span></button>';
       if (state.openSections.requirements) {
         for (const r of reqs) {
           const rating = normalizeItemRating(r, false);
+          const critHtml = r.criticality === 'critical'
+            ? '<span class="tag-critical">' + escapeHtml(t('critical')) + '</span>'
+            : r.criticality === 'important'
+              ? '<span class="tag-important">' + escapeHtml(t('important')) + '</span>'
+              : '<span class="tag-preferred">' + escapeHtml(t('preferred')) + '</span>';
           html += '<div class="req-item">'
             + '<div class="req-text">' + escapeHtml(r.text) + '</div>'
             + '<div class="req-meta">'
-            + (r.criticality === 'critical'
-              ? '<span class="tag-critical">' + escapeHtml(t('critical')) + '</span>'
-              : '<span class="tag-preferred">' + escapeHtml(t('preferred')) + '</span>')
+            + critHtml
             + ratingBadgeHtml(rating)
             + '</div>'
             + (r.reason ? '<div class="muted">' + escapeHtml(r.reason) + '</div>' : '')
@@ -2948,23 +3012,26 @@ function render() {
       }
       html += '</div>';
 
-      // Accordion 3: Job Responsibilities (4-tier + X/Y)
+      // Accordion 3: Job Responsibilities (3-tier criticality + 4-tier rating + honest X/Y)
       const resps = state.matchEvidence.responsibilities || [];
       if (resps.length > 0) {
         html += '<div class="card">'
           + '<button type="button" class="accordion-head" data-acc="responsibilities">'
           + '<span class="accordion-title-wrap"><span>📌 ' + escapeHtml(t('jobResponsibilities')) + '</span>'
-          + '<span class="count-pill' + (s.responsibilitiesScore < 65 ? ' warn' : '') + '">' + s.matchedResponsibilitiesCount + '/' + s.totalResponsibilitiesCount + '</span></span>'
+          + '<span class="count-pill' + (s.responsibilitiesScore < 65 ? ' warn' : '') + '">' + s.strongResponsibilitiesCount + '/' + s.totalResponsibilitiesCount + '</span></span>'
           + '<span class="chev">' + (state.openSections.responsibilities ? '▲' : '▼') + '</span></button>';
         if (state.openSections.responsibilities) {
           for (const rp of resps) {
             const rating = normalizeItemRating(rp, true);
+            const critHtml = rp.criticality === 'critical'
+              ? '<span class="tag-critical">' + escapeHtml(t('critical')) + '</span>'
+              : rp.criticality === 'important'
+                ? '<span class="tag-important">' + escapeHtml(t('important')) + '</span>'
+                : '<span class="tag-preferred">' + escapeHtml(t('preferred')) + '</span>';
             html += '<div class="req-item">'
               + '<div class="req-text">' + escapeHtml(rp.text) + '</div>'
               + '<div class="req-meta">'
-              + (rp.criticality === 'preferred'
-                ? '<span class="tag-preferred">' + escapeHtml(t('preferred')) + '</span>'
-                : '<span class="tag-critical">' + escapeHtml(t('critical')) + '</span>')
+              + critHtml
               + ratingBadgeHtml(rating)
               + '</div>'
               + (rp.reason ? '<div class="muted">' + escapeHtml(rp.reason) + '</div>' : '')

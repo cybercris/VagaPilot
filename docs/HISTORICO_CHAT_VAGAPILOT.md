@@ -263,13 +263,22 @@
 
 ---
 
-### `v4.1.0` — Vagas Recomendadas do Dia (`Radar Matinal` Híbrido Tinder + Lista) & Automação Agendada Antigravity (`07:00 America/Fortaleza`) *(Versão Atual)*
+### `v4.1.0` — Vagas Recomendadas do Dia (`Radar Matinal` Híbrido Tinder + Lista) & Automação Agendada Antigravity (`07:00 America/Fortaleza`) (`12ef921`)
 - **Prompt-chave:**
   - Criar uma **Automation do Antigravity** agendada todo dia de manhã (`07:00 America/Fortaleza`) integrada à aplicação para varrer vagas recentes (`48h`, `0` tokens IA) e alimentar uma nova seção **Vagas do Dia** em formato híbrido (**Modo Foco estilo Tinder** com atalhos `←` / `→` / `S` / `Z` + **Modo Lista Rápida**), conectada diretamente à Fila Expressa Assistida.
 - **Estado entregue & verificado:**
   - **Motor & Crawler Matinal (`src/core/dailyRadarEngine.ts`, `dailyRadarEngine.test.ts`, `scripts/daily-radar-crawler.ts`, `npm run harvest:daily`):** varredura standalone `0` tokens Gemini (roda mesmo com `localhost:3000` fechado), janela de frescor `48h` com fallback recente ordenado por aderência, persistência em `data/daily-recommendations.json`, supressão permanente de `dismissedKeys`/`appliedKeys`, zero invenção de skills no pitch e `94.96%` de cobertura LCOV.
   - **BFF & UI Híbrida (`server.ts` `/api/recommendations/*`, `src/components/DailyRadar.tsx`, `TopNav.tsx` badge `Vagas do Dia`, `App.tsx`):** alternância em 1 clique entre **Foco (Tinder)** e **Lista Rápida**, atalhos de teclado (`←` Ignorar · `→` Curtir + Fila Expressa · `S` Salvar · `Z` Desfazer), sincronização automática do CV ativo/candidaturas para a varredura das 07:00 e handoff instantâneo das vagas curtidas para a Fila Expressa `v4.1.0` + Chrome Side Panel `v4.1.0`.
   - **Automação Antigravity (`Radar Matinal de Vagas (VagaPilot)`):** sidecar agendado (`CRON_TZ=America/Fortaleza 0 7 * * *`) pronto para ativação no painel de Automations.
+
+---
+
+### `v4.2.0` — Motor de Match Analysis Calibrado (Benchmark OwlApply: 3 Níveis de Criticidade, Skills Graduais, Extrator Verbatim 0-Token & Fallback 503) *(Versão Atual)*
+- **Prompt-chave:**
+  - Comparar o motor de Match Analysis do VagaPilot contra o OwlApply na vaga real da **BHG Financial (RemoteOK)** e em outras vagas reais (**QuintoAndar Greenhouse**, **Canonical Jobicy**), alinhando extração DOM/URL e calibrando o scoring para capturar 100% das informações sem inflacionar notas.
+- **Estado entregue & verificado:**
+  - **Extrator Verbatim 0-Token (`src/core/jobPageExtractor.ts`, `jobPageExtractor.test.ts`, `/api/ai/fetch-job-url`):** substituiu o resumo com perda do `urlContext` por extração HTML→Texto verbatim SSRF-safe (preferindo `.markdown` de `8.965` chars sobre JSON-LD truncado do RemoteOK, `<900ms`, `0` tokens Gemini); elevou a captura da BHG Financial de `10`→**`18/18` Requisitos** e `7`→**`24/24` Responsabilidades** (paridade exata 1-para-1 com OwlApply) e no QuintoAndar de `6`→**`14` Requisitos** (detectando requisito crítico eliminatório PcD).
+  - **Scoring Calibrado (`src/core/scoring.ts`, `scoring.test.ts`, `server.ts` `hydrogen-v8::`, `CopilotDrawer.tsx`, `chromeExtensionSidepanel.ts` `v4.2.0`):** criticidade em 3 níveis (`Crítico 2.0x` · `Importante 1.5x` · `Desejável 1.0x`), skills graduais (`strong 1.0` · `partial 0.5` · `missing 0.0` com pílula âmbar `◐`), catálogo expandido (`Azure`, `GCP`, `SQL Server`, `Entity Framework Core`, `ASP.NET Core`, `Background Jobs`, `SFTP`, `Linux`), regra anti-inferência/anti-duplicação Req×Resp, seletores DOM dedicados no Side Panel (`remoteok.com`, `hiring.cafe`, `linkedin.com`) e fallback determinístico local `<10ms` em picos `429/503`.
 
 ---
 

@@ -59,7 +59,7 @@ export function buildNativeChromeExtensionFiles(
   const manifest = {
     manifest_version: 3,
     name: 'VagaPilot Copilot Side Panel',
-    version: '4.1.0',
+    version: '4.2.0',
     description:
       'Lightweight, zero-freeze Chrome Side Panel for VagaPilot: disabled on localhost/non-job tabs, PT-BR/EN auto-locale, 4-tier match scoring, and universal React-Select + repeater autofill.',
     permissions: ['sidePanel', 'activeTab', 'tabs', 'scripting', 'storage'],
@@ -961,6 +961,11 @@ button, select, input, textarea {
   border-color: rgba(34, 197, 94, 0.38);
   color: #86efac;
 }
+.pill-partial {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: #fcd34d;
+}
 .pill-miss {
   background: rgba(148, 163, 184, 0.1);
   border-color: #2e3d49;
@@ -999,6 +1004,15 @@ button, select, input, textarea {
   color: #fda4af;
   background: rgba(244, 63, 94, 0.14);
   border: 1px solid rgba(244, 63, 94, 0.35);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.tag-important {
+  font-size: 10px;
+  font-weight: 700;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
   padding: 1px 6px;
   border-radius: 999px;
 }

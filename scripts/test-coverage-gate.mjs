@@ -32,6 +32,7 @@ const TEST_FILES = [
   'src/core/liveAgentsEngine.test.ts',
   'src/core/expressQueueEngine.test.ts',
   'src/core/dailyRadarEngine.test.ts',
+  'src/core/jobPageExtractor.test.ts',
   'firestore.rules.test.ts',
 ];
 

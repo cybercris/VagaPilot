@@ -658,30 +658,39 @@ export function CopilotDrawer({
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {currentEvidence.skills.map((skill) => (
-                      <button
-                        key={skill.name}
-                        type="button"
-                        onClick={() => setSelectedSkillEvidence(skill)}
-                        title={
-                          skill.matched
-                            ? `Matched: ${skill.evidence || 'Evidenced in CV'}`
-                            : 'Missing from active resume'
-                        }
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
-                          skill.matched
-                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                            : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
-                        }`}
-                      >
-                        {skill.matched ? (
-                          <Check className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <X className="w-3 h-3 shrink-0" />
-                        )}
-                        <span>{skill.name}</span>
-                      </button>
-                    ))}
+                    {currentEvidence.skills.map((skill) => {
+                      const lvl = skill.level || (skill.matched ? 'strong' : 'missing');
+                      const pillCls =
+                        lvl === 'strong'
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                          : lvl === 'partial'
+                            ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+                            : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20';
+                      return (
+                        <button
+                          key={skill.name}
+                          type="button"
+                          onClick={() => setSelectedSkillEvidence(skill)}
+                          title={
+                            lvl === 'strong'
+                              ? `Forte: ${skill.evidence || 'Evidenciado no CV'}`
+                              : lvl === 'partial'
+                                ? `Parcial: ${skill.evidence || 'Menção parcial no CV'}`
+                                : 'Ausente no currículo ativo'
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${pillCls}`}
+                        >
+                          {lvl === 'strong' ? (
+                            <Check className="w-3 h-3 shrink-0" />
+                          ) : lvl === 'partial' ? (
+                            <span className="text-[10px] leading-none">◐</span>
+                          ) : (
+                            <X className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>{skill.name}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                   {selectedSkillEvidence && (
                     <div className="p-2.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-[11px] text-zinc-600 dark:text-zinc-300">
@@ -702,7 +711,7 @@ export function CopilotDrawer({
                       Requirements Checklist
                     </h4>
                     <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                      {scoreBreakdown.matchedRequirementsCount}/{scoreBreakdown.totalRequirementsCount}
+                      {scoreBreakdown.strongRequirementsCount}/{scoreBreakdown.totalRequirementsCount}
                     </span>
                   </div>
                   <ul className="space-y-2">
@@ -740,10 +749,16 @@ export function CopilotDrawer({
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                   req.criticality === 'critical'
                                     ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
-                                    : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border-zinc-500/25'
+                                    : req.criticality === 'important'
+                                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                                      : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border-zinc-500/25'
                                 }`}
                               >
-                                {req.criticality === 'critical' ? 'Crítico' : 'Desejável'}
+                                {req.criticality === 'critical'
+                                  ? 'Crítico'
+                                  : req.criticality === 'important'
+                                    ? 'Importante'
+                                    : 'Desejável'}
                               </span>
                               <span className={`text-[10px] font-semibold ${ratingTone}`}>
                                 {ratingLabel}
@@ -767,7 +782,7 @@ export function CopilotDrawer({
                         Responsibilities Alignment
                       </h4>
                       <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {scoreBreakdown.matchedResponsibilitiesCount}/{scoreBreakdown.totalResponsibilitiesCount}
+                        {scoreBreakdown.strongResponsibilitiesCount}/{scoreBreakdown.totalResponsibilitiesCount}
                       </span>
                     </div>
                     <ul className="space-y-2">
@@ -810,10 +825,16 @@ export function CopilotDrawer({
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                       resp.criticality === 'critical'
                                         ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
-                                        : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border-zinc-500/25'
+                                        : resp.criticality === 'important'
+                                          ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                                          : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border-zinc-500/25'
                                     }`}
                                   >
-                                    {resp.criticality === 'critical' ? 'Crítico' : 'Desejável'}
+                                    {resp.criticality === 'critical'
+                                      ? 'Crítico'
+                                      : resp.criticality === 'important'
+                                        ? 'Importante'
+                                        : 'Desejável'}
                                   </span>
                                 )}
                                 <span className={`text-[10px] font-semibold shrink-0 ${ratingTone}`}>

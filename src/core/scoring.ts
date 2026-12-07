@@ -1,4 +1,14 @@
-import type { EvidenceRating, FitVerdict, MatchEvidence, MatchScoreBreakdown } from './types';
+import type {
+  EvidenceRating,
+  FitVerdict,
+  MatchEvidence,
+  MatchScoreBreakdown,
+  RequirementCriticality,
+  RequirementEvidence,
+  ResponsibilityEvidence,
+  ResumeProfile,
+  SkillEvidence,
+} from './types';
 
 function ratingToFactor(rating: EvidenceRating | undefined): number | null {
   if (rating === 'excellent') return 1.0;
@@ -8,16 +18,21 @@ function ratingToFactor(rating: EvidenceRating | undefined): number | null {
   return null;
 }
 
+function criticalityWeight(criticality: RequirementCriticality | undefined): number {
+  if (criticality === 'critical') return 2.0;
+  if (criticality === 'important') return 1.5;
+  return 1.0;
+}
+
 /**
- * Deterministic match score calculator.
+ * Deterministic match score calculator (OwlApply-calibrated v4.2.0).
  * LLMs only supply structured evidence; TypeScript computes all percentages and verdicts.
  *
  * Weights:
- * - Skills: 35%
- * - Requirements: 45% (critical = 2x weight, preferred = 1x weight;
- *   4-tier ratings: excellent = 1.0, good = 0.8, fair = 0.5, missing = 0.0;
- *   legacy fallback: met = 1.0, partial = 0.5, missing = 0.0)
- * - Responsibilities: 20% (same 4-tier rating weights, critical = 2x if specified)
+ * - Skills: 35% (graded: strong = 1.0, partial = 0.5, missing = 0.0; legacy binary matched = 1.0)
+ * - Requirements: 45% (3-tier criticality: critical = 2.0x, important = 1.5x, preferred = 1.0x;
+ *   4-tier ratings: excellent = 1.0, good = 0.8, fair = 0.5, missing = 0.0)
+ * - Responsibilities: 20% (same 3-tier criticality & 4-tier rating weights)
  */
 export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown {
   const skills = Array.isArray(evidence.skills) ? evidence.skills : [];
@@ -26,26 +41,47 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
     ? evidence.responsibilities
     : [];
 
-  const matchedSkillsCount = skills.filter((s) => Boolean(s.matched)).length;
+  let skillEarned = 0;
+  let strongSkillsCount = 0;
+  let partialSkillsCount = 0;
+  for (const sk of skills) {
+    if (sk.level === 'strong') {
+      skillEarned += 1.0;
+      strongSkillsCount += 1;
+    } else if (sk.level === 'partial') {
+      skillEarned += 0.5;
+      partialSkillsCount += 1;
+    } else if (sk.level === 'missing') {
+      skillEarned += 0;
+    } else if (sk.matched) {
+      skillEarned += 1.0;
+      strongSkillsCount += 1;
+    }
+  }
   const totalSkillsCount = skills.length;
+  const matchedSkillsCount =
+    partialSkillsCount > 0
+      ? Math.round(strongSkillsCount + partialSkillsCount * 0.5)
+      : strongSkillsCount;
   const skillsScore =
-    totalSkillsCount > 0
-      ? Math.round((matchedSkillsCount / totalSkillsCount) * 100)
-      : 0;
+    totalSkillsCount > 0 ? Math.round((skillEarned / totalSkillsCount) * 100) : 0;
 
   let reqWeightedEarned = 0;
   let reqWeightedMax = 0;
   let matchedRequirementsCount = 0;
+  let strongRequirementsCount = 0;
   for (const req of requirements) {
-    const weight = req.criticality === 'critical' ? 2 : 1;
+    const weight = criticalityWeight(req.criticality);
     reqWeightedMax += weight;
     const ratingFactor = ratingToFactor(req.rating);
     if (ratingFactor !== null) {
       reqWeightedEarned += weight * ratingFactor;
       if (req.rating !== 'missing') matchedRequirementsCount += 1;
+      if (req.rating === 'excellent' || req.rating === 'good') strongRequirementsCount += 1;
     } else if (req.status === 'met') {
       reqWeightedEarned += weight;
       matchedRequirementsCount += 1;
+      strongRequirementsCount += 1;
     } else if (req.status === 'partial') {
       reqWeightedEarned += weight * 0.5;
       matchedRequirementsCount += 1;
@@ -59,16 +95,19 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
   let respWeightedEarned = 0;
   let respWeightedMax = 0;
   let matchedResponsibilitiesCount = 0;
+  let strongResponsibilitiesCount = 0;
   for (const r of responsibilities) {
-    const weight = r.criticality === 'critical' ? 2 : 1;
+    const weight = criticalityWeight(r.criticality);
     respWeightedMax += weight;
     const ratingFactor = ratingToFactor(r.rating);
     if (ratingFactor !== null) {
       respWeightedEarned += weight * ratingFactor;
       if (r.rating !== 'missing') matchedResponsibilitiesCount += 1;
+      if (r.rating === 'excellent' || r.rating === 'good') strongResponsibilitiesCount += 1;
     } else if (r.status === 'aligned') {
       respWeightedEarned += weight;
       matchedResponsibilitiesCount += 1;
+      strongResponsibilitiesCount += 1;
     } else if (r.status === 'partial') {
       respWeightedEarned += weight * 0.5;
       matchedResponsibilitiesCount += 1;
@@ -77,6 +116,7 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
     } else if (r.aligned) {
       respWeightedEarned += weight;
       matchedResponsibilitiesCount += 1;
+      strongResponsibilitiesCount += 1;
     }
   }
   const responsibilitiesScore =
@@ -115,10 +155,14 @@ export function computeMatchScore(evidence: MatchEvidence): MatchScoreBreakdown 
     requirementsScore,
     responsibilitiesScore,
     matchedSkillsCount,
+    strongSkillsCount,
+    partialSkillsCount,
     totalSkillsCount,
     matchedRequirementsCount,
+    strongRequirementsCount,
     totalRequirementsCount: requirements.length,
     matchedResponsibilitiesCount,
+    strongResponsibilitiesCount,
     totalResponsibilitiesCount: responsibilities.length,
     missingCriticalRequirements,
     verdict,
@@ -182,15 +226,24 @@ export const SKILL_SYNONYM_CATALOG: SkillCatalogEntry[] = [
     cvAliases: ['tanstack', 'tanstack query', 'tanstack table', 'tanstack router', 'react query'],
   },
   { label: 'AWS', jdAliases: ['aws', 'amazon web services'], cvAliases: ['aws', 'amazon web services'] },
+  { label: 'Azure', jdAliases: ['azure', 'microsoft azure', 'azure blob storage', 'key vault', 'entra id', 'azure ad'], cvAliases: ['azure', 'microsoft azure', 'azure devops', 'azure functions'] },
+  { label: 'GCP', jdAliases: ['gcp', 'google cloud', 'google cloud platform'], cvAliases: ['gcp', 'google cloud', 'google cloud platform'] },
   { label: 'AWS Lambda', jdAliases: ['aws lambda', 'lambda'], cvAliases: ['aws lambda', 'lambda'] },
   { label: 'API Gateway', jdAliases: ['api gateway'], cvAliases: ['api gateway', 'apim'] },
   { label: 'Amazon S3', jdAliases: ['amazon s3', 'aws s3', 's3'], cvAliases: ['s3', 'amazon s3', 'aws s3'] },
   { label: 'DynamoDB', jdAliases: ['dynamodb'], cvAliases: ['dynamodb'] },
   { label: 'PostgreSQL', jdAliases: ['postgresql', 'postgres', 'rds/aurora', 'aurora'], cvAliases: ['postgresql', 'postgres'] },
+  { label: 'SQL Server', jdAliases: ['sql server', 'microsoft sql server', 'mssql', 't-sql'], cvAliases: ['sql server', 'microsoft sql server', 'mssql', 't-sql'] },
   { label: 'MySQL', jdAliases: ['mysql'], cvAliases: ['mysql'] },
   { label: 'MongoDB', jdAliases: ['mongodb'], cvAliases: ['mongodb'] },
   { label: 'NoSQL', jdAliases: ['nosql'], cvAliases: ['nosql', 'mongodb', 'dynamodb', 'firebase', 'redis'] },
   { label: 'Redis', jdAliases: ['redis'], cvAliases: ['redis'] },
+  { label: 'Entity Framework Core', jdAliases: ['entity framework core', 'entity framework', 'ef core'], cvAliases: ['entity framework core', 'entity framework', 'ef core'] },
+  { label: 'ASP.NET Core', jdAliases: ['asp.net core', 'asp.net', 'aspnet'], cvAliases: ['asp.net core', 'asp.net', 'aspnet'] },
+  { label: 'Prisma / TypeORM', jdAliases: ['prisma', 'typeorm', 'sequelize', 'drizzle'], cvAliases: ['prisma', 'typeorm', 'sequelize', 'drizzle'] },
+  { label: 'Background Jobs / Queues', jdAliases: ['background jobs', 'background workers', 'job schedulers', 'quartz', 'cron', 'bullmq', 'celery'], cvAliases: ['background jobs', 'background workers', 'cron', 'bullmq', 'queues', 'sqs', 'rabbitmq', 'kafka'] },
+  { label: 'SFTP / Vendor Integrations', jdAliases: ['sftp', 'payment processors', 'vendor integrations'], cvAliases: ['sftp', 'payment', 'payments', 'webhooks', 'stripe', 'integrations'] },
+  { label: 'Linux / Ubuntu', jdAliases: ['linux', 'ubuntu', 'bash', 'shell scripting'], cvAliases: ['linux', 'ubuntu', 'bash', 'shell'] },
   { label: 'Docker', jdAliases: ['docker'], cvAliases: ['docker'] },
   { label: 'Kubernetes', jdAliases: ['kubernetes', 'k8s'], cvAliases: ['kubernetes', 'k8s'] },
   { label: 'CI/CD', jdAliases: ['ci/cd', 'ci cd', 'github actions', 'azure devops'], cvAliases: ['ci/cd', 'ci cd', 'github actions', 'azure devops'] },
@@ -242,7 +295,7 @@ export const SKILL_SYNONYM_CATALOG: SkillCatalogEntry[] = [
   { label: 'Go', jdAliases: ['golang', 'go language', 'go backend', 'go microservices'], cvAliases: ['golang', 'go language'] },
   { label: 'Rust', jdAliases: ['rust'], cvAliases: ['rust'] },
   { label: 'Java', jdAliases: ['java', 'spring boot'], cvAliases: ['java', 'spring boot'] },
-  { label: '.NET / C#', jdAliases: ['.net', 'c#', 'asp.net', 'dotnet'], cvAliases: ['.net', 'c#', 'asp.net', 'dotnet'] },
+  { label: '.NET / C#', jdAliases: ['.net', 'c#', 'dotnet'], cvAliases: ['.net', 'c#', 'dotnet'] },
   { label: 'Kafka', jdAliases: ['kafka'], cvAliases: ['kafka'] },
   { label: 'RabbitMQ', jdAliases: ['rabbitmq'], cvAliases: ['rabbitmq'] },
   { label: 'Terraform', jdAliases: ['terraform'], cvAliases: ['terraform'] },
@@ -393,6 +446,214 @@ export function computeInstantLocalPreScan(
     matchedSkills,
     missingSkills,
     estimatedSkillsPercent,
+  };
+}
+
+/**
+ * Deterministic <10ms local fallback match analyzer used when Gemini hits temporary
+ * Free-Tier 429/503 quota bursts so the user NEVER hits a dead-end error screen.
+ * Distinguishes production experience (`experiences[].bullets`) vs skills-list-only (`skills[]`)
+ * vs absent, and preserves verbatim JD bullets under Requirements & Responsibilities.
+ */
+export function buildDeterministicFallbackMatch(
+  resume: ResumeProfile,
+  job: { title?: string; company?: string; description: string },
+  uiLocale: 'pt-BR' | 'en' = 'pt-BR'
+): MatchEvidence {
+  const isPt = uiLocale === 'pt-BR';
+  const jdRaw = String(job.description || '');
+  const jdNorm = normalizeSkillText(jdRaw);
+  const expText = normalizeSkillText(
+    [
+      resume.basics?.headline || '',
+      resume.summary || '',
+      ...(resume.experiences || []).flatMap((e) => [e.company, e.role, ...(e.bullets || [])]),
+    ].join(' ')
+  );
+  const skillsTagText = normalizeSkillText((resume.skills || []).join(' '));
+  const fullCvText = `${expText} ${skillsTagText}`;
+
+  const skills: SkillEvidence[] = [];
+  const seenSkills = new Set<string>();
+  for (const entry of SKILL_SYNONYM_CATALOG) {
+    if (!textMatchesAnyAlias(jdNorm, entry.jdAliases)) continue;
+    const key = entry.label.toLowerCase();
+    if (seenSkills.has(key)) continue;
+    seenSkills.add(key);
+
+    const inProdExp = textMatchesAnyAlias(expText, entry.cvAliases);
+    const inSkillTags = textMatchesAnyAlias(skillsTagText, entry.cvAliases);
+    if (inProdExp) {
+      skills.push({
+        name: entry.label,
+        matched: true,
+        level: 'strong',
+        evidence: isPt ? 'Evidenciado na experiência profissional.' : 'Evidenced in work experience.',
+      });
+    } else if (inSkillTags) {
+      skills.push({
+        name: entry.label,
+        matched: true,
+        level: 'partial',
+        evidence: isPt
+          ? 'Listado nas skills (sem detalhe em projetos).'
+          : 'Listed in skills section only.',
+      });
+    } else {
+      skills.push({
+        name: entry.label,
+        matched: false,
+        level: 'missing',
+        evidence: null,
+      });
+    }
+    if (skills.length >= 18) break;
+  }
+
+  // Extract verbatim bullet lines from JD and partition into Requirements vs Responsibilities
+  const lines = jdRaw.replace(/\r/g, '').split('\n');
+  let section: 'resp' | 'req' | 'pref' | 'other' = 'other';
+  const requirements: RequirementEvidence[] = [];
+  const responsibilities: ResponsibilityEvidence[] = [];
+
+  const evaluateBullet = (text: string): { rating: EvidenceRating; reason: string } => {
+    const bulletNorm = normalizeSkillText(text);
+    const matchedInExp: string[] = [];
+    const matchedInTags: string[] = [];
+    const missingInBullet: string[] = [];
+
+    for (const entry of SKILL_SYNONYM_CATALOG) {
+      if (!textMatchesAnyAlias(bulletNorm, entry.jdAliases)) continue;
+      if (textMatchesAnyAlias(expText, entry.cvAliases)) matchedInExp.push(entry.label);
+      else if (textMatchesAnyAlias(skillsTagText, entry.cvAliases)) matchedInTags.push(entry.label);
+      else missingInBullet.push(entry.label);
+    }
+
+    if (matchedInExp.length > 0 && missingInBullet.length === 0) {
+      return {
+        rating: 'excellent',
+        reason: isPt
+          ? `Forte experiência prática: ${matchedInExp.slice(0, 3).join(', ')}.`
+          : `Strong production evidence: ${matchedInExp.slice(0, 3).join(', ')}.`,
+      };
+    }
+    if (matchedInExp.length > 0 && missingInBullet.length > 0) {
+      return {
+        rating: 'fair',
+        reason: isPt
+          ? `Atende ${matchedInExp.slice(0, 2).join(', ')}; falta ${missingInBullet.slice(0, 2).join(', ')}.`
+          : `Has ${matchedInExp.slice(0, 2).join(', ')}; missing ${missingInBullet.slice(0, 2).join(', ')}.`,
+      };
+    }
+    if (matchedInTags.length > 0) {
+      return {
+        rating: 'fair',
+        reason: isPt
+          ? `Mencionado nas skills (${matchedInTags.slice(0, 2).join(', ')}).`
+          : `Listed in skills (${matchedInTags.slice(0, 2).join(', ')}).`,
+      };
+    }
+    if (missingInBullet.length > 0) {
+      return {
+        rating: 'missing',
+        reason: isPt
+          ? `Não mencionado no CV (${missingInBullet.slice(0, 2).join(', ')}).`
+          : `Not mentioned on CV (${missingInBullet.slice(0, 2).join(', ')}).`,
+      };
+    }
+    // General behavioral / collaboration / engineering bullet
+    const hasSeniorSignals = /\b(senior|lead|architect|mentor|team|code review|ci\/cd|testing|agile|product|stakeholder)\b/i.test(
+      fullCvText
+    );
+    return hasSeniorSignals
+      ? {
+          rating: 'good',
+          reason: isPt
+            ? 'Alinhado ao histórico sênior no currículo.'
+            : 'Aligned with senior engineering background.',
+        }
+      : {
+          rating: 'fair',
+          reason: isPt
+            ? 'Evidência indireta no currículo.'
+            : 'Indirect evidence in resume.',
+        };
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (trimmed.length <= 95) {
+      if (/^(?:#+\s*)?(responsibilities|what you(?:'ll| will) do|your impact|duties|responsabilidades|atividades)/i.test(trimmed)) {
+        section = 'resp';
+        continue;
+      }
+      if (/^(?:#+\s*)?(preferred|nice to have|bonus|diferenciais|desej[áa]vel|plus)/i.test(trimmed)) {
+        section = 'pref';
+        continue;
+      }
+      if (/^(?:#+\s*)?(requirements|qualifications|what we(?:'re| are) looking for|who you are|must have|requisitos|qualifica[çc][õo]es)/i.test(trimmed)) {
+        section = 'req';
+        continue;
+      }
+    }
+
+    const isBullet = /^[-*•▪◦]\s+/.test(trimmed);
+    const cleanText = trimmed.replace(/^[-*•▪◦]\s+/, '').trim();
+    if (!isBullet || cleanText.length < 18 || cleanText.length > 260) continue;
+
+    const evalRes = evaluateBullet(cleanText);
+    const status =
+      evalRes.rating === 'excellent' || evalRes.rating === 'good'
+        ? 'met'
+        : evalRes.rating === 'fair'
+          ? 'partial'
+          : 'missing';
+
+    if (section === 'resp' && responsibilities.length < 24) {
+      responsibilities.push({
+        text: cleanText,
+        criticality: responsibilities.length < 5 ? 'critical' : 'important',
+        rating: evalRes.rating,
+        aligned: evalRes.rating === 'excellent' || evalRes.rating === 'good',
+        status:
+          evalRes.rating === 'excellent' || evalRes.rating === 'good'
+            ? 'aligned'
+            : evalRes.rating === 'fair'
+              ? 'partial'
+              : 'missing',
+        reason: evalRes.reason,
+      });
+    } else if ((section === 'req' || section === 'pref') && requirements.length < 22) {
+      requirements.push({
+        text: cleanText,
+        criticality:
+          section === 'pref'
+            ? 'preferred'
+            : requirements.length < 6
+              ? 'critical'
+              : 'important',
+        rating: evalRes.rating,
+        status,
+        reason: evalRes.reason,
+      });
+    }
+  }
+
+  const missingNames = skills.filter((s) => s.level === 'missing').map((s) => s.name);
+  const summaryAdvice = isPt
+    ? missingNames.length > 0
+      ? `Análise determinística local (0 tok IA): principais lacunas reais detectadas na vaga: ${missingNames.slice(0, 4).join(', ')}. Clique em Re-auditar com IA quando a cota Gemini normalizar.`
+      : 'Análise determinística local (0 tok IA): boa aderência técnica detectada na stack principal. Clique em Re-auditar com IA para análise aprofundada.'
+    : missingNames.length > 0
+      ? `Local deterministic analysis (0 AI tokens): key missing skills detected: ${missingNames.slice(0, 4).join(', ')}.`
+      : 'Local deterministic analysis (0 AI tokens): strong stack alignment detected.';
+
+  return {
+    skills,
+    requirements,
+    responsibilities,
+    summaryAdvice,
   };
 }
 
