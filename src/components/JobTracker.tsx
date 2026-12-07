@@ -39,6 +39,7 @@ interface JobTrackerProps {
   activeResume: ResumeProfile;
   locale?: AppLocale;
   onExploreJobs?: () => void;
+  onSendTrackingReceipt?: (job: TrackedJob) => Promise<void>;
   onAddJob: (job: TrackedJob) => void;
   onUpdateJob: (job: TrackedJob) => void;
   onDeleteJobs: (ids: string[]) => void;
@@ -56,6 +57,7 @@ export function JobTracker({
   activeResume,
   locale = 'pt-BR',
   onExploreJobs,
+  onSendTrackingReceipt,
   onAddJob,
   onUpdateJob,
   onDeleteJobs,
@@ -63,6 +65,7 @@ export function JobTracker({
 }: JobTrackerProps) {
   const copy = getUiCopy(locale);
   const isPt = locale === 'pt-BR';
+  const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('createdAt');
@@ -960,24 +963,49 @@ export function JobTracker({
               </div>
             </div>
 
-            <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteJobs([selectedJob.id]);
-                  setActiveJobId(null);
-                }}
-                className="px-3 py-1.5 rounded-md border border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-1"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete Job</span>
-              </button>
+            <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteJobs([selectedJob.id]);
+                    setActiveJobId(null);
+                  }}
+                  className="px-3 py-1.5 rounded-md border border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isPt ? 'Excluir' : 'Delete Job'}</span>
+                </button>
+                {onSendTrackingReceipt && (
+                  <button
+                    type="button"
+                    disabled={sendingReceiptId === selectedJob.id}
+                    onClick={async () => {
+                      setSendingReceiptId(selectedJob.id);
+                      try {
+                        await onSendTrackingReceipt(selectedJob);
+                      } finally {
+                        setSendingReceiptId(null);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5"
+                    title={isPt ? 'Envia um resumo estruturado desta candidatura para seu próprio Gmail' : 'Send a structured tracking receipt to your own Gmail'}
+                  >
+                    {sendingReceiptId === selectedJob.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Mail className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isPt ? 'Recibo no Gmail' : 'Email Receipt'}</span>
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setActiveJobId(null)}
                 className="px-4 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-semibold"
               >
-                Done
+                {isPt ? 'Fechar' : 'Done'}
               </button>
             </div>
           </div>

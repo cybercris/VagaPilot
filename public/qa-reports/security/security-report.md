@@ -1,6 +1,6 @@
 # VagaPilot Security Audit Report
 
-- **Generated At:** 2026-12-07T11:55:02.881Z
+- **Generated At:** 2026-12-07T12:34:51.498Z
 - **Security Score:** **100/100** (PASS — 0 CRITICAL / 0 HIGH)
 - **Findings:** CRITICAL=0 · HIGH=0 · MEDIUM=0 · LOW=0
 - **npm audit:** critical=0, high=0, moderate=4, low=0
@@ -12,7 +12,7 @@
 | Express Server & Runtime Hardening | PASS | Checked loopback bind, prod API auth (APP_ACCESS_TOKEN), CSRF/DNS-rebinding, DNS SSRF, headers, LLM01, ext CORS & non-root Docker |
 | SAST Code Pattern Scan | PASS | 43 source files scanned (0 dangerous sink(s)) |
 | Chrome Extension MV3 Security | PASS | 0 extension security finding(s) |
-| Security Invariant Unit Tests | PASS | 19 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam) |
+| Security Invariant Unit Tests | PASS | 20 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam) |
 | Dependency Supply Chain (npm audit) | PASS | critical=0, high=0, moderate=4, low=0 |
 
 ## Findings

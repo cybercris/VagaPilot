@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { computeInstantLocalPreScan } from './scoring';
 import { evaluateJobTrust } from './scamDetector';
 import type { AtsPlatform, ExploredJobLead, JobLanguage, ResumeProfile } from './types';
@@ -10,6 +12,7 @@ export interface HarvestJobsOptions {
   onlyBrazilEligible?: boolean;
   blockHighRiskScams?: boolean;
   maxDaysOld?: number; // e.g. 7, 14, 30, 90 (0 or undefined = any)
+  excludeAppliedUrls?: string[]; // actively applied URLs from Job Tracker to hide from search
   page?: number; // 1-indexed
   pageSize?: number; // defaults to 20
   limit?: number; // legacy alias for pageSize
@@ -29,6 +32,7 @@ export interface HarvestJobsResult {
     blockedScams: number;
     filteredUsOnly: number;
     filteredIrrelevantDomain: number;
+    filteredAlreadyApplied?: number;
     sourcesQueried: number;
   };
 }
@@ -871,10 +875,38 @@ export async function harvestLiveVerifiedJobs(
   ].join(' ');
   const resumeSkills = options.resume.skills || [];
 
+  const normalizeAppliedKey = (u: string) =>
+    String(u || '')
+      .trim()
+      .toLowerCase()
+      .split('#')[0]
+      .split('?utm_')[0]
+      .replace(/\/(apply|application)\/?$/i, '')
+      .replace(/\/+$/, '');
+
+  // Build exclusion set from BOTH client tracked applied URLs AND server autopilot-history.json
+  const appliedUrlSet = new Set<string>(
+    (options.excludeAppliedUrls || []).map(normalizeAppliedKey).filter(Boolean)
+  );
+  try {
+    const histPath = path.resolve(process.cwd(), 'data', 'autopilot-history.json');
+    if (fs.existsSync(histPath)) {
+      const parsed = JSON.parse(fs.readFileSync(histPath, 'utf8')) as {
+        appliedByUrl?: Record<string, { status?: string }>;
+      };
+      for (const [k, v] of Object.entries(parsed.appliedByUrl || {})) {
+        if (!v || v.status === 'submitted') appliedUrlSet.add(normalizeAppliedKey(k));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
   const seenUrls = new Set<string>();
   let blockedScams = 0;
   let filteredUsOnly = 0;
   let filteredIrrelevantDomain = 0;
+  let filteredAlreadyApplied = 0;
   const scoredLeads: Array<{ lead: ExploredJobLead; rankScore: number }> = [];
 
   for (let i = 0; i < rawPool.length; i += 1) {
@@ -882,6 +914,11 @@ export async function harvestLiveVerifiedJobs(
     const normUrl = item.url.split('#')[0].split('?utm_')[0].replace(/\/+$/, '');
     if (seenUrls.has(normUrl)) continue;
     seenUrls.add(normUrl);
+
+    if (appliedUrlSet.has(normalizeAppliedKey(item.url))) {
+      filteredAlreadyApplied += 1;
+      continue;
+    }
 
     if (
       workMode === 'Remote' &&
@@ -1060,12 +1097,13 @@ export async function harvestLiveVerifiedJobs(
     totalMatched,
     hasMore,
     candidateProfileSummary: archetype.summaryLabel,
-    searchNote: `Perfil detectado: ${archetype.summaryLabel}. Varredura ao vivo em ${sourcesQueried} ecossistemas (${rawPool.length} vagas analisadas · ${totalMatched} aderentes ao seu perfil · exibindo ${pageJobs.length} na página ${page} · ${filteredIrrelevantDomain} fora de área filtradas · ${filteredUsOnly} US/EU-Only ocultadas · ${blockedScams} suspeitas bloqueadas).`,
+    searchNote: `Perfil detectado: ${archetype.summaryLabel}. Varredura ao vivo em ${sourcesQueried} ecossistemas (${rawPool.length} vagas analisadas · ${totalMatched} aderentes ao seu perfil · exibindo ${pageJobs.length} na página ${page} · ${filteredIrrelevantDomain} fora de área filtradas · ${filteredUsOnly} US/EU-Only ocultadas${filteredAlreadyApplied > 0 ? ` · ${filteredAlreadyApplied} já aplicadas ocultadas` : ''} · ${blockedScams} suspeitas bloqueadas).`,
     stats: {
       scannedTotal: rawPool.length,
       blockedScams,
       filteredUsOnly,
       filteredIrrelevantDomain,
+      filteredAlreadyApplied,
       sourcesQueried,
     },
   };

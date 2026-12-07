@@ -55,6 +55,7 @@ export interface ResumeProfile {
   template: ResumeTemplate;
   updatedAt: string;
   sourcePdfName?: string;
+  rawPdfBase64?: string;
   basics: ResumeBasics;
   summary: string;
   experiences: WorkExperience[];

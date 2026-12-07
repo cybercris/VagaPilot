@@ -117,6 +117,7 @@ const JOB_ATS_HOST_PATTERNS = [
   /(^|\.)rippling-ats\.com$/i,
   /(^|\.)dover\.com$/i,
   /^jobs\.gem\.com$/i,
+  /(^|\.)hiring\.cafe$/i,
   /(^|\.)hiringcafe\.com$/i,
   /(^|\.)programathor\.com\.br$/i,
   /(^|\.)geekhunter\.com\.br$/i,

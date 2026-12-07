@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   base64UrlEncodeUtf8,
+  buildApplicationReceiptEmail,
   buildMimeEmailWithPdf,
   encodeRfc2047Utf8,
   isValidEmailAddress,
@@ -66,4 +67,24 @@ test('sanitizeAttachmentFilename prevents path traversal and quotes in Content-D
   assert.equal(safe.includes('"'), false);
   assert.equal(safe.includes(';'), false);
   assert.ok(safe.endsWith('.pdf'));
+});
+
+test('buildApplicationReceiptEmail creates structured PT-BR Gmail tracking receipt with URL and VP-TRACK-ID', () => {
+  const mail = buildApplicationReceiptEmail({
+    candidateEmail: 'crssoares.js@gmail.com',
+    jobTitle: 'Senior Frontend Engineer',
+    company: 'Brex',
+    url: 'https://www.brex.com/careers/8935856002?gh_jid=8935856002',
+    location: 'São Paulo, Brazil',
+    atsType: 'Greenhouse',
+    resumeLabel: 'Cristiano_Soares_CV.pdf',
+    matchScore: 98,
+    fieldsFilled: 14,
+    trackId: 'track-brex-1',
+  });
+  assert.equal(mail.to, 'crssoares.js@gmail.com');
+  assert.ok(mail.subject.includes('[VagaPilot Tracking]'));
+  assert.ok(mail.subject.includes('Brex'));
+  assert.ok(mail.body.includes('https://www.brex.com/careers/8935856002?gh_jid=8935856002'));
+  assert.ok(mail.body.includes('[VP-TRACK-ID: track-brex-1]'));
 });

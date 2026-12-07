@@ -46,6 +46,7 @@ test('isJobApplicationUrl enables Side Panel on job sites and blocks WhatsApp/no
     'https://cyr-managment.breezy.hr/p/74c646ff0ff7-junior-shopify-developer',
     'https://nuvempay.gupy.io/jobs/8841209',
     'https://boards.greenhouse.io/vercel/jobs/12345',
+    'https://hiring.cafe/',
     'https://hiringcafe.com/classic?searchState=%7B%22searchQuery%22%3A%22front+end%22%7D',
     'https://www.assuresoft.com/careers/open-positions/jobs/e_board/4730866006?gh_jid=4730866006',
     'https://www.linkedin.com/jobs/view/3910293123',
@@ -84,13 +85,13 @@ test('buildHiringCafeUrl encodes searchState query cleanly', () => {
   );
 });
 
-test('buildChromeExtensionFiles generates valid v2.8.0 lightweight Manifest V3 Side Panel bundle with OwlApply UI, quick actions, and repeater autofill', () => {
+test('buildChromeExtensionFiles generates valid v2.9.0 lightweight Manifest V3 Side Panel bundle with OwlApply UI, quick actions, and repeater autofill', () => {
   const files = buildChromeExtensionFiles('https://vagapilot.example.com/');
   assert.equal(files.length, 7);
 
   const manifest = JSON.parse(files.find((f) => f.filename === 'manifest.json')!.content);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '2.8.0');
+  assert.equal(manifest.version, '2.9.0');
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
   assert.ok(manifest.permissions.includes('scripting'));
   assert.ok(manifest.permissions.includes('storage'));
