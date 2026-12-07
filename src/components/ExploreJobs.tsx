@@ -454,12 +454,12 @@ export function ExploreJobs({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-sidepanel-v2.5.0.zip';
+    a.download = 'vagapilot-sidepanel-v3.10.0.zip';
     a.click();
     URL.revokeObjectURL(url);
-    setDownloadedFile('vagapilot-sidepanel-v2.5.0.zip');
+    setDownloadedFile('vagapilot-sidepanel-v3.10.0.zip');
     window.setTimeout(() => {
-      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v2.5.0.zip' ? null : curr));
+      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v3.10.0.zip' ? null : curr));
     }, 2400);
   };
 
@@ -508,8 +508,8 @@ export function ExploreJobs({
                   ? 'Ocultar guia da Extensão'
                   : 'Hide Chrome Extension Setup'
                 : isPt
-                  ? 'Extensão Chrome (Side Panel v2.9)'
-                  : 'Chrome Extension (Side Panel v2.9)'}
+                  ? 'Extensão Chrome (Side Panel v3.10.0)'
+                  : 'Chrome Extension (Side Panel v3.10.0)'}
             </span>
           </button>
         </div>
@@ -523,8 +523,8 @@ export function ExploreJobs({
                   <Chrome className="w-4 h-4 text-emerald-500" />
                   <span>
                     {isPt
-                      ? 'Extensão Chrome v2.5 (Layout OwlApply + Repeaters Formação/Experiência + Auto-Sync)'
-                      : 'Chrome Side Panel Extension v2.5 (OwlApply UI + Education/Experience Repeaters)'}
+                      ? 'Extensão Chrome v3.10.0 (Layout OwlApply + Repeaters Formação/Experiência + Auto-Sync)'
+                      : 'Chrome Side Panel Extension v3.10.0 (OwlApply UI + Education/Experience Repeaters)'}
                   </span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
@@ -538,7 +538,7 @@ export function ExploreJobs({
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>
-                  {downloadedFile === 'vagapilot-sidepanel-v2.5.0.zip'
+                  {downloadedFile === 'vagapilot-sidepanel-v3.10.0.zip'
                     ? isPt
                       ? 'ZIP baixado!'
                       : 'Downloaded ZIP!'
@@ -666,7 +666,7 @@ export function ExploreJobs({
                     <span className="font-mono text-zinc-700 dark:text-zinc-200">
                       &ldquo;{query.trim() || 'front end'}&rdquo;
                     </span>
-                    . Ao abrir qualquer vaga lá, o Side Panel v2.9 faz o Match e preenche automaticamente.
+                    . Ao abrir qualquer vaga lá, o Side Panel v3.10.0 faz o Match e preenche automaticamente.
                   </>
                 ) : (
                   <>
