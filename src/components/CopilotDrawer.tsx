@@ -107,6 +107,16 @@ export function CopilotDrawer({
   const isPt = locale === 'pt-BR';
   const [tab, setTab] = useState<CopilotTab>('match');
 
+  // Close drawer cleanly when user presses Escape (WCAG 2.2 AA keyboard UX)
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   // Match tab state
   const [analyzingMatch, setAnalyzingMatch] = useState(false);
   const [scanElapsedSec, setScanElapsedSec] = useState(0);

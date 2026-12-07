@@ -83,6 +83,7 @@ import {
   upsertCloudTrackedJob,
 } from './core/firebase';
 import { TopNav, type WorkspaceTab } from './components/TopNav';
+import { LiveAgentHud } from './components/LiveAgentHud';
 import { CopilotWorkspace, type CopilotWorkspaceMode } from './components/CopilotWorkspace';
 import { CopilotDrawer } from './components/CopilotDrawer';
 import { ExploreJobs } from './components/ExploreJobs';
@@ -1467,6 +1468,12 @@ export default function App() {
       </nav>
 
       <OfflineIndicator />
+
+      {(devMode ||
+        (typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('qa-live') === '1')) && (
+        <LiveAgentHud activeTab={activeTab} locale={locale} />
+      )}
 
       {/* Toast Notification */}
       {toast && (

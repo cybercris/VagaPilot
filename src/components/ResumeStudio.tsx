@@ -24,6 +24,7 @@ import type {
   ResumeTemplate,
 } from '../core/types';
 import { extractTextFromPdfFile, generateAtsPlainText } from '../core/atsParser';
+import { generateResumePdf } from '../core/resumePdfGenerator';
 import {
   auditResumeAts,
   optimizeResumeBulletOrSummary,
@@ -405,11 +406,28 @@ export function ResumeStudio({
           </button>
           <button
             type="button"
-            onClick={() => onPrintResume(activeResume)}
+            onClick={() => {
+              const pdf = generateResumePdf(activeResume);
+              const url = URL.createObjectURL(pdf.blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = pdf.filename;
+              a.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+            }}
             className="h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>{copy.resume.printPdf}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onPrintResume(activeResume)}
+            title={isPt ? 'Abrir diálogo nativo de impressão' : 'Open browser print dialog'}
+            aria-label={isPt ? 'Imprimir currículo' : 'Print resume'}
+            className="h-8 px-2 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-600 dark:text-zinc-300 flex items-center justify-center transition-colors"
+          >
+            <Printer className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

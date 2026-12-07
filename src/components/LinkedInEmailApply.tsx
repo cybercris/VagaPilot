@@ -263,6 +263,32 @@ export function LinkedInEmailApply({
     setBatchParsing(true);
     try {
       for (const chunk of chunks) {
+        // 0ms Offline Anti-Scam Shield BEFORE calling Gemini (protects user instantaneously even during 503!)
+        const rawEmailHit = chunk.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0] || '';
+        const preTrust = evaluateJobTrust({
+          recruiterEmail: rawEmailHit || undefined,
+          description: chunk,
+        });
+        if (preTrust.verdict === 'high_risk') {
+          setEmailQueue((prev) => [
+            ...prev,
+            {
+              id: `eq-scam-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              jobTitle: chunk.split('\n')[0]?.slice(0, 60) || 'Vaga Suspeita',
+              company: rawEmailHit ? rawEmailHit.split('@')[1] || 'Suspeito' : 'Suspeito',
+              to: rawEmailHit || 'scam-blocked@invalid',
+              subject: '[BLOQUEADO PELO ESCUDO ANTI-SCAM]',
+              body: '',
+              language: isPt ? 'pt-BR' : 'en',
+              trustScore: preTrust.trustScore,
+              trustVerdict: 'high_risk',
+              redFlags: preTrust.redFlags,
+              status: 'blocked_scam',
+              statusMsg: preTrust.redFlags[0] || 'Alto risco de golpe detectado offline (0ms).',
+            },
+          ]);
+          continue;
+        }
         try {
           const parsed = await analyzeLinkedInPostForEmail(
             {
@@ -387,6 +413,23 @@ export function LinkedInEmailApply({
     setSendError(null);
     setSentInfo(null);
     setTailorError(null);
+
+    // 0ms Offline Anti-Scam Shield BEFORE calling Gemini (flags Telegram/upfront-fee/scam posts instantly!)
+    if (postText.trim().length >= 15) {
+      const rawEmailHit = postText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0] || '';
+      const preTrust = evaluateJobTrust({
+        recruiterEmail: rawEmailHit || undefined,
+        description: postText,
+      });
+      if (preTrust.verdict === 'high_risk') {
+        setToEmail(rawEmailHit);
+        setAnalyzeError(
+          `🚨 Escudo Anti-Scam (0ms · Risco ${preTrust.trustScore}/100): envio bloqueado antes de chamar a IA. Sinais detectados: ${preTrust.redFlags.join(' • ')}`
+        );
+        setAnalyzing(false);
+        return;
+      }
+    }
 
     try {
       const result = await analyzeLinkedInPostForEmail(

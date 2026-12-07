@@ -1,7 +1,7 @@
 {
   "name": "vagapilot",
   "private": true,
-  "version": "3.9.0",
+  "version": "3.10.0",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
@@ -15,7 +15,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/core/scoring.test.ts src/core/piiSanitizer.test.ts src/core/autofillEngine.test.ts src/core/urlUtils.test.ts src/core/serverSsrf.test.ts src/core/gmailService.test.ts src/core/scamDetector.test.ts src/core/liveJobHarvester.test.ts src/core/tokenTracker.test.ts firestore.rules.test.ts",
+    "test": "tsx --test src/core/scoring.test.ts src/core/piiSanitizer.test.ts src/core/autofillEngine.test.ts src/core/urlUtils.test.ts src/core/serverSsrf.test.ts src/core/gmailService.test.ts src/core/scamDetector.test.ts src/core/liveJobHarvester.test.ts src/core/tokenTracker.test.ts src/core/liveAgentsEngine.test.ts firestore.rules.test.ts",
     "test:coverage": "node scripts/test-coverage-gate.mjs",
     "qa": "node scripts/qa-agent.mjs",
     "qa:10sites": "node scripts/qa-autofill-10-sites.mjs",

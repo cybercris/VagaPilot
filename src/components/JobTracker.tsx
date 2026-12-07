@@ -47,6 +47,13 @@ interface JobTrackerProps {
 }
 
 const STAGES: JobStage[] = ['Bookmarked', 'Applied', 'Interview', 'Offer', 'Closed'];
+const STAGE_LABELS_PT: Record<JobStage, string> = {
+  Bookmarked: 'Salvas',
+  Applied: 'Aplicadas',
+  Interview: 'Entrevista',
+  Offer: 'Proposta',
+  Closed: 'Encerradas',
+};
 const CLOSED_SUBSTATUSES: ClosedSubStatus[] = ['Rejected', 'No response', 'Withdrawn'];
 
 type SortKey = 'matchScore' | 'createdAt' | 'company' | 'stage';
@@ -293,7 +300,13 @@ export function JobTracker({
     <div className="flex-1 min-w-0 flex flex-col relative">
       {/* Top Conversion Funnel Strip */}
       <div className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+              {isPt ? 'Minhas Candidaturas' : 'My Applications'}
+            </h1>
+          </div>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8">
             <div>
               <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
@@ -381,6 +394,7 @@ export function JobTracker({
               <span>{isPt ? 'Adicionar Vaga' : 'Add Job'}</span>
             </button>
           </div>
+          </div>
         </div>
       </div>
 
@@ -453,7 +467,7 @@ export function JobTracker({
                 >
                   <div className="flex items-center justify-between px-1 pb-2.5 mb-2 border-b border-zinc-200 dark:border-zinc-800">
                     <h3 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-                      {stage}
+                      {isPt ? STAGE_LABELS_PT[stage] : stage}
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                       {colJobs.length}

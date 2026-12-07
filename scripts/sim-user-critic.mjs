@@ -267,11 +267,14 @@ ${JSON.stringify(
     }
   }
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-3.1-flash-lite',
-    contents: [{ role: 'user', parts }],
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+  const criticModels = ['gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  let response = null;
+  let lastCriticErr = null;
+  for (const modelName of criticModels) {
+    const isG25 = /^gemini-2\.5/i.test(modelName);
+    const cfg = {
+      ...(isG25 ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+      abortSignal: AbortSignal.timeout(30_000),
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -297,8 +300,19 @@ ${JSON.stringify(
           strongestFeatures: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
       },
-    },
-  });
+    };
+    try {
+      response = await ai.models.generateContent({
+        model: modelName,
+        contents: [{ role: 'user', parts }],
+        config: cfg,
+      });
+      break;
+    } catch (err) {
+      lastCriticErr = err;
+    }
+  }
+  if (!response) throw lastCriticErr || new Error('All UX Vision Critic models failed.');
 
   const critique = JSON.parse((response.text || '{}').trim());
   fs.writeFileSync(path.join(OUT_DIR, 'critic-report.json'), JSON.stringify(critique, null, 2));

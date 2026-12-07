@@ -10,7 +10,7 @@ import type { GenerateContentParameters, GenerateContentResponse } from '@google
 import { sanitizePiiPayload } from './src/core/piiSanitizer.ts';
 import { validatePublicJobUrlWithDns } from './src/core/serverSsrf.ts';
 import { extractJdCatalogSkills } from './src/core/scoring.ts';
-import { normalizeExtractedResumeText } from './src/core/atsParser.ts';
+import { normalizeExtractedResumeText, parseResumeLocally } from './src/core/atsParser.ts';
 import {
   estimateRealisticMarketSalary,
   normalizeValidProfileUrl,
@@ -30,6 +30,16 @@ import {
   startAutopilotBatch,
   stopAutopilotRun,
 } from './src/core/autopilotRunner.ts';
+import {
+  computeFindingId,
+  loadLiveFindingsStore,
+  mergeDeduplicatedFindings,
+  runDeterministicLiveQaChecks,
+  saveLiveFindingsStore,
+  summarizeLiveFindings,
+  type LiveAgentFinding,
+  type LiveInspectPayload,
+} from './src/core/liveAgentsEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +48,8 @@ const APP_ROOT = path.basename(__dirname) === 'dist' ? path.resolve(__dirname, '
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 const FAST_MATCH_MODEL = 'gemini-3.1-flash-lite';
+const TERTIARY_FALLBACK_MODEL = 'gemini-2.5-flash';
+const QUATERNARY_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
 
 interface CachedMatchEntry {
   evidence: Record<string, unknown>;
@@ -288,21 +300,35 @@ async function generateWithRetry(
         throw err;
       }
       if (attempt === maxAttempts) {
-        // Automatic cross-model failover (2 attempts) on transient 503/UNAVAILABLE/timeout spikes
-        const fallbackModel =
-          mergedParams.model === FAST_MATCH_MODEL ? MODEL_NAME : FAST_MATCH_MODEL;
-        const fallbackThinking =
-          fallbackModel === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
-        for (let fb = 1; fb <= 2; fb += 1) {
+        // Automatic 3-tier cross-model failover on transient 429/503/UNAVAILABLE/quota spikes
+        const fallbackChain = Array.from(
+          new Set(
+            [
+              mergedParams.model === FAST_MATCH_MODEL ? MODEL_NAME : FAST_MATCH_MODEL,
+              TERTIARY_FALLBACK_MODEL,
+              QUATERNARY_FALLBACK_MODEL,
+            ].filter((m) => m !== mergedParams.model)
+          )
+        );
+        for (const fallbackModel of fallbackChain) {
+          const isGemini25 = /^gemini-2\.5/i.test(fallbackModel);
+          const nextConfig: Record<string, unknown> = {
+            ...(params.config ?? {}),
+            abortSignal: AbortSignal.timeout(timeoutMs),
+          };
+          if (isGemini25) {
+            delete nextConfig.thinkingConfig;
+          } else {
+            nextConfig.thinkingConfig = {
+              thinkingLevel:
+                fallbackModel === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+            };
+          }
           try {
             const fallbackResp = await ai.models.generateContent({
               ...mergedParams,
               model: fallbackModel,
-              config: {
-                ...(params.config ?? {}),
-                thinkingConfig: { thinkingLevel: fallbackThinking },
-                abortSignal: AbortSignal.timeout(timeoutMs),
-              },
+              config: nextConfig,
             });
             recordGeminiUsage({
               model: fallbackModel,
@@ -310,7 +336,7 @@ async function generateWithRetry(
             });
             return fallbackResp;
           } catch {
-            if (fb < 2) await new Promise((resolve) => setTimeout(resolve, 800));
+            await new Promise((resolve) => setTimeout(resolve, 500));
           }
         }
         throw err;
@@ -323,23 +349,33 @@ async function generateWithRetry(
 
 function extractReadableError(err: unknown): string {
   const raw = err instanceof Error ? err.message : 'Unexpected server error while calling Gemini API.';
+  let msg = raw;
   try {
     const parsed = JSON.parse(raw) as { error?: { message?: string } };
     if (parsed?.error?.message) {
-      return parsed.error.message;
+      msg = parsed.error.message;
     }
   } catch {
     // Raw message is already plain text
   }
-  return raw;
+  if (/quota|RESOURCE_EXHAUSTED|limit:\s*\d+|429/i.test(msg)) {
+    return 'Cota temporária da API Gemini atingida (Free Tier). Aguarde 1 minuto ou vincule faturamento/sua chave BYOK em Conta & Preferências.';
+  }
+  if (/high demand|UNAVAILABLE|503|overloaded/i.test(msg)) {
+    return 'A API do Gemini está com pico temporário de demanda (503). Tente novamente em alguns segundos.';
+  }
+  if (/TimeoutError|timed out|aborted/i.test(msg)) {
+    return 'A chamada de IA demorou mais que o limite de segurança e foi cancelada. Tente novamente.';
+  }
+  return msg;
 }
 
 function handleError(res: express.Response, err: unknown) {
   const message = extractReadableError(err);
+  const raw = err instanceof Error ? err.message : String(err);
   const status =
-    message.includes('GEMINI_API_KEY') ||
-    message.includes('high demand') ||
-    message.includes('UNAVAILABLE')
+    raw.includes('GEMINI_API_KEY') ||
+    /high demand|UNAVAILABLE|503|overloaded|quota|RESOURCE_EXHAUSTED|429/i.test(raw)
       ? 503
       : 500;
   res.status(status).json({ error: message });
@@ -1416,6 +1452,19 @@ ${normalizedResumeText}`,
       }
       res.json(parsed);
     } catch (err) {
+      // Deterministic <15ms fallback so Onboarding & PDF Import NEVER block during Gemini 503/429 outages!
+      const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText : '';
+      const sourcePdfName = typeof req.body?.sourcePdfName === 'string' ? req.body.sourcePdfName : undefined;
+      if (rawText.trim().length >= 30) {
+        const localProfile = parseResumeLocally(rawText, sourcePdfName);
+        res.json({
+          ...localProfile,
+          fallbackUsed: true,
+          fallbackNotice:
+            'IA temporariamente indisponível — seu currículo foi estruturado localmente em <15ms. Você pode refinar em Meus Currículos quando quiser.',
+        });
+        return;
+      }
       handleError(res, err);
     }
   });
@@ -2636,6 +2685,183 @@ ${JSON.stringify({
           });
         }
       );
+    });
+
+    // 18. In-Screen Live QA + UX Agent Stream (SSE) & Findings API (strictly dev/local only)
+    const liveSseClients = new Set<express.Response>();
+    const broadcastLiveEvent = (event: string, data: unknown) => {
+      const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      for (const client of liveSseClients) {
+        try {
+          client.write(frame);
+        } catch {
+          liveSseClients.delete(client);
+        }
+      }
+    };
+
+    app.get('/api/agents/stream', (req, res) => {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      liveSseClients.add(res);
+      const store = loadLiveFindingsStore();
+      res.write(`event: snapshot\ndata: ${JSON.stringify({ ...store, summary: summarizeLiveFindings(store.findings) })}\n\n`);
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          clearInterval(keepAlive);
+          liveSseClients.delete(res);
+        }
+      }, 25_000);
+      req.on('close', () => {
+        clearInterval(keepAlive);
+        liveSseClients.delete(res);
+      });
+    });
+
+    app.get('/api/agents/live-findings', (_req, res) => {
+      const store = loadLiveFindingsStore();
+      res.json({ ...store, summary: summarizeLiveFindings(store.findings) });
+    });
+
+    app.delete('/api/agents/live-findings', (_req, res) => {
+      const cleared = saveLiveFindingsStore([]);
+      broadcastLiveEvent('snapshot', { ...cleared, summary: summarizeLiveFindings([]) });
+      res.json({ ok: true, ...cleared });
+    });
+
+    app.post('/api/agents/live-inspect', (req, res) => {
+      const payload = (req.body || {}) as LiveInspectPayload;
+      const inspectionId = `live-${Date.now()}`;
+      const qaFindings = runDeterministicLiveQaChecks(payload);
+      const existing = loadLiveFindingsStore().findings;
+      const mergedAfterQa = mergeDeduplicatedFindings(existing, qaFindings);
+      saveLiveFindingsStore(mergedAfterQa);
+
+      broadcastLiveEvent('qa_findings', {
+        inspectionId,
+        added: qaFindings.length,
+        findings: mergedAfterQa,
+        summary: summarizeLiveFindings(mergedAfterQa),
+      });
+
+      res.status(202).json({
+        inspectionId,
+        status: payload.includeVisionUx ? 'streaming' : 'completed',
+        qaFindingsCount: qaFindings.length,
+        summary: summarizeLiveFindings(mergedAfterQa),
+      });
+
+      if (!payload.includeVisionUx) return;
+
+      // Async parallel UX Vision Critic — streams back to HUD over SSE without blocking UI!
+      const customKey = req.header('x-gemini-api-key');
+      void (async () => {
+        try {
+          const ai = getAiClient(customKey);
+          const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
+            {
+              text: `You are an expert Senior UX & Product Critic auditing a live screenshot and DOM telemetry of VagaPilot (tab: "${payload.tab}", locale: "${payload.locale || 'pt-BR'}").
+Identify up to 4 concrete, non-duplicate UI/UX/i18n/visual-hierarchy issues actually visible on this screen (NEVER invent unseen bugs). Respond strictly in PT-BR JSON.
+TELEMETRY: ${JSON.stringify({ tab: payload.tab, domChecks: payload.domChecks, failedRequests: (payload.failedRequests || []).slice(0, 3), recentTimings: (payload.actionTimings || []).slice(0, 4) })}`,
+            },
+          ];
+          if (payload.screenshotBase64 && payload.screenshotBase64.length > 200) {
+            parts.push({
+              inlineData: {
+                mimeType: 'image/png',
+                data: payload.screenshotBase64.slice(0, 4_500_000),
+              },
+            });
+          }
+
+          const resp = await generateWithRetry(
+            ai,
+            {
+              model: FAST_MATCH_MODEL,
+              contents: [{ role: 'user', parts }],
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  required: ['uxScore', 'summary', 'issues'],
+                  properties: {
+                    uxScore: { type: Type.INTEGER },
+                    summary: { type: Type.STRING },
+                    issues: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        required: ['severity', 'title', 'evidence', 'suggestedFix'],
+                        properties: {
+                          severity: { type: Type.STRING },
+                          title: { type: Type.STRING },
+                          evidence: { type: Type.STRING },
+                          suggestedFix: { type: Type.STRING },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            2,
+            25_000
+          );
+
+          const parsed = parseJsonSafe<{
+            uxScore?: number;
+            summary?: string;
+            issues?: Array<{ severity?: string; title?: string; evidence?: string; suggestedFix?: string }>;
+          }>(resp.text, 'UX Vision response invalid');
+
+          const now = new Date().toISOString();
+          const vp = payload.domChecks
+            ? `${payload.domChecks.viewportWidth}x${payload.domChecks.viewportHeight}`
+            : 'unknown';
+          const uxFindings: LiveAgentFinding[] = (parsed.issues || [])
+            .filter((i) => i.title)
+            .slice(0, 4)
+            .map((i) => {
+              const sev = i.severity === 'P0' || i.severity === 'P1' ? i.severity : 'P2';
+              const title = String(i.title).slice(0, 120);
+              return {
+                id: computeFindingId('ux', String(payload.tab || 'unknown'), title),
+                agent: 'ux',
+                severity: sev,
+                tab: String(payload.tab || 'unknown'),
+                viewport: vp,
+                title,
+                evidence: String(i.evidence || '').slice(0, 300),
+                suggestedFix: String(i.suggestedFix || '').slice(0, 300),
+                occurrences: 1,
+                firstSeenAt: now,
+                lastSeenAt: now,
+              };
+            });
+
+          const latest = loadLiveFindingsStore().findings;
+          const mergedAll = mergeDeduplicatedFindings(latest, uxFindings);
+          saveLiveFindingsStore(mergedAll);
+          broadcastLiveEvent('ux_findings', {
+            inspectionId,
+            uxScore: parsed.uxScore ?? 85,
+            summary: parsed.summary || 'Auditoria visual concluída.',
+            findings: mergedAll,
+            summaryCounts: summarizeLiveFindings(mergedAll),
+          });
+        } catch (err) {
+          const latest = loadLiveFindingsStore().findings;
+          broadcastLiveEvent('ux_findings', {
+            inspectionId,
+            error: extractReadableError(err),
+            findings: latest,
+          });
+        }
+      })();
     });
   }
 

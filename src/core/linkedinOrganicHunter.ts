@@ -294,6 +294,7 @@ RULES:
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         tools: [{ googleSearch: {} }],
+        abortSignal: AbortSignal.timeout(8_500),
       },
     });
 
