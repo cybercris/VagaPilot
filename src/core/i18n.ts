@@ -69,6 +69,7 @@ export function saveLocalePreference(locale: AppLocale): void {
 
 export interface UiCopy {
   nav: {
+    dailyRadar: string;
     explore: string;
     emailApply: string;
     resume: string;
@@ -206,6 +207,7 @@ export interface UiCopy {
 
 const PT_BR_COPY: UiCopy = {
   nav: {
+    dailyRadar: 'Vagas do Dia',
     explore: 'Explorar Vagas',
     emailApply: 'Candidatura por E-mail',
     resume: 'Meus Currículos',
@@ -343,6 +345,7 @@ const PT_BR_COPY: UiCopy = {
 
 const EN_COPY: UiCopy = {
   nav: {
+    dailyRadar: 'Daily Radar',
     explore: 'Explore Jobs',
     emailApply: 'Email Apply',
     resume: 'My Resumes',

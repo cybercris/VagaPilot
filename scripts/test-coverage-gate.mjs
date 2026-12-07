@@ -31,6 +31,7 @@ const TEST_FILES = [
   'src/core/tokenTracker.test.ts',
   'src/core/liveAgentsEngine.test.ts',
   'src/core/expressQueueEngine.test.ts',
+  'src/core/dailyRadarEngine.test.ts',
   'firestore.rules.test.ts',
 ];
 

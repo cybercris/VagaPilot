@@ -12,7 +12,7 @@
 
 ## Módulos principais
 - `server.ts` — BFF Express, middlewares de segurança, proxy Gemini, cache de match, rate limit e telemetria.
-- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `autofillEngine.ts`, `expressQueueEngine.ts`, `liveAgentsEngine.ts`, `atsParser.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
+- `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `autofillEngine.ts`, `expressQueueEngine.ts`, `dailyRadarEngine.ts`, `liveAgentsEngine.ts`, `atsParser.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
 - `src/components/` — Workspaces React (`CopilotDrawer`, `ExploreJobs`, `LinkedInEmailApply`, `ResumeStudio`, `JobTracker`, `TokenUsageWidget`, `OnboardingGate`).
 - `scripts/` — Frota multi-agente (`agents-orchestrator.mjs`, `security-agent.mjs`, `dep-guardian-agent.mjs`, `qa-cleanroom-agent.mjs`, `test-coverage-gate.mjs`).
 - `mcp/` — Servidor MCP local (`vagapilot-mcp-server.ts`).
@@ -20,7 +20,7 @@
 ## Persistência e Dados
 - **Cloud Firestore (`firestore.rules`):** `users/{uid}`, `resumes/{id}`, `trackedJobs/{id}`, `interviewReports/{id}` — `default-deny`, `email_verified`, isolamento por `ownerUid`, `hasOnly`/`hasAll` e `serverUpdatedAt == request.time`.
 - **Estado Local do Navegador / Extensão:** `localStorage` (`vagapilot_v1_*`, incluindo `vagapilot_v1_express_queue`) e `chrome.storage.local` (`vp_scan_cache_v5`, `vp_express_queue`, `vp_resumes`, `vp_settings`, `vp_locale`).
-- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v7::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json` e `data/express-queue.json`.
+- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v7::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json`, `data/express-queue.json` e `data/daily-recommendations.json`.
 
 ## APIs (resumo)
 - `GET  /api/health` — status do servidor e modelos ativos (única rota pública sem token em produção).
@@ -28,7 +28,8 @@
 - `POST /api/ai/autofill | cover-letter | tailor-resume-honest | parse-resume | fetch-job-url | linkedin-email-draft | chat`
 - `POST /api/jobs/harvest` & `POST /api/jobs/linkedin-organic` — coleta multi-ATS paginada + radar LinkedIn ≤7d.
 - `POST /api/autopilot/run | stop` & `GET /api/autopilot/status` — automação Playwright controlada com verificação pós-envio honesta.
-- `POST /api/express-queue/prepare | advance` & `GET /api/express-queue/current` — Fila Expressa Assistida v4.0 (roteamento inteligente de canal + pré-cálculo `<5ms` zero-invenção).
+- `POST /api/express-queue/prepare | advance` & `GET /api/express-queue/current` — Fila Expressa Assistida v4.x (roteamento inteligente de canal + pré-cálculo `<5ms` zero-invenção).
+- `GET  /api/recommendations/daily` & `POST /api/recommendations/refresh | action | sync-profile` — Radar Matinal (`Vagas do Dia`) integrado à Automation diária do Antigravity (`07:00 America/Fortaleza`, `0` tokens Gemini).
 - `GET  /api/agents/stream` & `POST /api/agents/live-inspect` — HUD de QA + UX em tempo real (`?qa-live=1`).
 - `GET  /api/tokens/usage` & `POST /api/tokens/budget` — telemetria e cotas de tokens.
 - `GET  /api/metrics` — métricas operacionais zero-PII.

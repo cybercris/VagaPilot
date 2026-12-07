@@ -253,13 +253,23 @@
 
 ---
 
-### `v4.0.0` — Fila Expressa Assistida (`Pre-Compute + Smart Routing + Side Panel 1-Click Submit`), Fine-Tuning Anti-Teatro de Agentes QA/UX & Expansão DevOps/System Design no Kit *(Versão Atual)*
+### `v4.0.0` — Fila Expressa Assistida (`Pre-Compute + Smart Routing + Side Panel 1-Click Submit`), Fine-Tuning Anti-Teatro de Agentes QA/UX & Expansão DevOps/System Design no Kit (`fb346ad`)
 - **Prompt-chave:**
   - Criar a **`v4.0.0`** com a **Fila Expressa Pré-Calculada** (roteamento inteligente entre E-mail Direto, Side Panel Assistido ~8s e Autopilot, sem tentar burlar controles anti-bot), refinar (fine-tuning) os agentes de QA e UX para nunca mais aprovarem "teatro de UI" quando o desfecho principal falha, e expandir o `docs/nosso-kit/` + propostas `/learn` com DevOps, CI/CD, System Design e Design System.
 - **Estado entregue & verificado:**
   - **Motor de Fila Expressa `v4.0.0` (`src/core/expressQueueEngine.ts`, `expressQueueEngine.test.ts`, `/api/express-queue/*`, `ExploreJobs.tsx`, Extensão `v4.0.0`):** classifica cada vaga deterministicamente (`direct_email` vs. `assisted_sidepanel` p/ Ashby/Greenhouse/Gupy vs. `auto_eligible`), pré-calcula stack match + pitch honesto sem fabricar skills em `<5ms`, sincroniza em `0ms` via `bridge.js` (`vp_express_queue`) com o Side Panel `v4.0.0` (banner **⚡ Fila Expressa** com `Copiar Pitch (0s)` e `✓ Aplicada + Próxima →`), e adiciona recuperação em 1 clique nos cards `needs_human_captcha` do Piloto Automático.
   - **Fine-Tuning Anti-Teatro de QA & UX (`scripts/qa-cleanroom-agent.mjs` Probe 6 `CR-OUTCOME-TRUTH`, `src/core/liveAgentsEngine.ts`, `scripts/sim-user-critic.mjs`, `server.ts`):** Clean-Room QA agora valida **6/6 probes** incluindo verdade de desfecho, zero fabricação de skills e sincronia v4.0 da extensão; HUD detecta **Dead-End UX** (alertas sem botão de recuperação); e Vision UX Critic audita pela **Rubrica de 4 Eixos** (40% Honestidade de Desfecho, 25% Zero Dead-End Recovery, 20% Velocidade Percebida, 15% Hierarquia/WCAG/PT-BR).
   - **Expansão do Nosso Kit:** `docs/nosso-kit/04-devops-system-design-design-system-e-agentes.md` cobrindo DevOps/CI-CD, System Design resiliente, Design System WCAG/Zero-Dead-End e calibração de agentes.
+
+---
+
+### `v4.1.0` — Vagas Recomendadas do Dia (`Radar Matinal` Híbrido Tinder + Lista) & Automação Agendada Antigravity (`07:00 America/Fortaleza`) *(Versão Atual)*
+- **Prompt-chave:**
+  - Criar uma **Automation do Antigravity** agendada todo dia de manhã (`07:00 America/Fortaleza`) integrada à aplicação para varrer vagas recentes (`48h`, `0` tokens IA) e alimentar uma nova seção **Vagas do Dia** em formato híbrido (**Modo Foco estilo Tinder** com atalhos `←` / `→` / `S` / `Z` + **Modo Lista Rápida**), conectada diretamente à Fila Expressa Assistida.
+- **Estado entregue & verificado:**
+  - **Motor & Crawler Matinal (`src/core/dailyRadarEngine.ts`, `dailyRadarEngine.test.ts`, `scripts/daily-radar-crawler.ts`, `npm run harvest:daily`):** varredura standalone `0` tokens Gemini (roda mesmo com `localhost:3000` fechado), janela de frescor `48h` com fallback recente ordenado por aderência, persistência em `data/daily-recommendations.json`, supressão permanente de `dismissedKeys`/`appliedKeys`, zero invenção de skills no pitch e `94.96%` de cobertura LCOV.
+  - **BFF & UI Híbrida (`server.ts` `/api/recommendations/*`, `src/components/DailyRadar.tsx`, `TopNav.tsx` badge `Vagas do Dia`, `App.tsx`):** alternância em 1 clique entre **Foco (Tinder)** e **Lista Rápida**, atalhos de teclado (`←` Ignorar · `→` Curtir + Fila Expressa · `S` Salvar · `Z` Desfazer), sincronização automática do CV ativo/candidaturas para a varredura das 07:00 e handoff instantâneo das vagas curtidas para a Fila Expressa `v4.1.0` + Chrome Side Panel `v4.1.0`.
+  - **Automação Antigravity (`Radar Matinal de Vagas (VagaPilot)`):** sidecar agendado (`CRON_TZ=America/Fortaleza 0 7 * * *`) pronto para ativação no painel de Automations.
 
 ---
 

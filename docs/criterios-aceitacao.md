@@ -106,5 +106,9 @@ Cenário: Roteamento inteligente anti-bot e pitch pré-computado zero-invenção
 Cenário: Zero-Dead-End Recovery em paradas por verificação humana
   Dado uma vaga que pausou em "needs_human_captcha" ou erro externo
   Quando exibida na tela de resultados ou alertas
-  Então o card apresenta sempre uma ação de recuperação imediata em 1 clique ("⚡ Fila Expressa" ou "Abrir Vaga") sem beco sem saída
+Cenário: Radar Matinal (Vagas do Dia) deduplicado e persistente entre execuções
+  Dado uma varredura matinal (npm run harvest:daily ou POST /api/recommendations/refresh) com janela de 48h
+  Quando o usuário ignora uma vaga no Modo Foco (←) ou Modo Lista
+  Então a chave canônica da vaga é salva em dismissedKeys e nunca mais reaparece nas manhãs seguintes
+  E quando o usuário curte uma vaga (→), ela é promovida automaticamente para a Fila Expressa Assistida sincronizada com o Side Panel
 ```

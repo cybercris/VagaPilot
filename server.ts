@@ -45,7 +45,19 @@ import {
   prepareExpressQueueBatch,
   saveExpressQueueStore,
 } from './src/core/expressQueueEngine.ts';
-import type { ExpressQueueItemStatus } from './src/core/types.ts';
+import {
+  applyDailyRadarAction,
+  canonicalJobKey,
+  deriveCleanRadarQuery,
+  loadDailyRadarStore,
+  mergeDailyRadarBatch,
+  saveDailyRadarStore,
+} from './src/core/dailyRadarEngine.ts';
+import type {
+  DailyRadarAction,
+  ExpressQueueItemStatus,
+  ResumeProfile,
+} from './src/core/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -615,7 +627,10 @@ async function createServer() {
     next();
   };
 
-  app.use(['/api/ai', '/api/jobs', '/api/autopilot', '/api/express-queue'], enforceRateLimit);
+  app.use(
+    ['/api/ai', '/api/jobs', '/api/autopilot', '/api/express-queue', '/api/recommendations'],
+    enforceRateLimit
+  );
 
   app.use('/api/ai', (req, _res, next) => {
     const ctx = resolveActionFromRoute(req.path, req.body as Record<string, unknown> | undefined);
@@ -856,6 +871,138 @@ async function createServer() {
       items,
     });
     res.json(updated);
+  });
+
+  // v4.1 Daily Morning Job Radar (Integrated with Antigravity 07:00 Scheduled Automation)
+  app.get('/api/recommendations/daily', (_req, res) => {
+    const store = loadDailyRadarStore();
+    res.json(store);
+  });
+
+  app.post('/api/recommendations/sync-profile', (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { resume, query, appliedUrls } = (body || {}) as {
+        resume?: ResumeProfile;
+        query?: string;
+        appliedUrls?: string[];
+      };
+      const current = loadDailyRadarStore();
+      const appliedSet = new Set<string>(current.appliedKeys || []);
+      for (const url of appliedUrls || []) {
+        if (url) appliedSet.add(canonicalJobKey({ url }));
+      }
+      const updated = {
+        ...current,
+        query: typeof query === 'string' && query.trim() ? query.trim() : current.query,
+        appliedKeys: Array.from(appliedSet).slice(-500),
+        activeProfileSnapshot: resume
+          ? {
+              query:
+                typeof query === 'string' && query.trim()
+                  ? query.trim()
+                  : resume.basics?.headline || current.query,
+              resume,
+              updatedAt: new Date().toISOString(),
+            }
+          : current.activeProfileSnapshot,
+      };
+      saveDailyRadarStore(updated);
+      res.json({ ok: true, pendingCount: updated.stats.pendingCount });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/recommendations/refresh', async (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { resume, query, windowHours, appliedUrls } = (body || {}) as {
+        resume?: ResumeProfile;
+        query?: string;
+        windowHours?: number;
+        appliedUrls?: string[];
+      };
+      const existing = loadDailyRadarStore();
+      const activeResume = resume || existing.activeProfileSnapshot?.resume;
+      if (!activeResume) {
+        res.status(400).json({
+          error: 'Carregue um currículo ativo para rodar o Radar Matinal de Vagas.',
+        });
+        return;
+      }
+      const resolvedWindow = Math.max(12, Math.min(168, Number(windowHours || existing.windowHours || 48)));
+      const resolvedQuery =
+        (typeof query === 'string' && query.trim()) ||
+        (existing.activeProfileSnapshot?.query && existing.activeProfileSnapshot.query.length <= 42
+          ? existing.activeProfileSnapshot.query
+          : deriveCleanRadarQuery(activeResume));
+      const maxDaysOld = Math.max(1, Math.ceil(resolvedWindow / 24));
+      const allAppliedUrls = Array.from(new Set([...(appliedUrls || [])]));
+
+      const [freshBatch, weekBatch] = await Promise.all([
+        harvestLiveVerifiedJobs({
+          resume: activeResume,
+          query: resolvedQuery,
+          market: 'Both',
+          workMode: 'Remote',
+          onlyBrazilEligible: true,
+          blockHighRiskScams: true,
+          maxDaysOld,
+          excludeAppliedUrls: allAppliedUrls,
+          page: 1,
+          pageSize: 25,
+        }),
+        harvestLiveVerifiedJobs({
+          resume: activeResume,
+          query: resolvedQuery,
+          market: 'Both',
+          workMode: 'Remote',
+          onlyBrazilEligible: true,
+          blockHighRiskScams: true,
+          maxDaysOld: Math.max(maxDaysOld, 14),
+          excludeAppliedUrls: allAppliedUrls,
+          page: 1,
+          pageSize: 25,
+        }),
+      ]);
+
+      const updated = mergeDailyRadarBatch({
+        existingStore: existing,
+        leads: [...freshBatch.jobs, ...weekBatch.jobs],
+        resume: activeResume,
+        query: resolvedQuery,
+        windowHours: resolvedWindow,
+        source: 'manual',
+        appliedUrls: allAppliedUrls,
+        totalScanned: Math.max(freshBatch.stats?.scannedTotal || 0, weekBatch.stats?.scannedTotal || 0),
+        maxFreshItems: 25,
+      });
+      saveDailyRadarStore(updated);
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/recommendations/action', (req, res) => {
+    try {
+      const { jobId, action } = (req.body || {}) as {
+        jobId?: string;
+        action?: DailyRadarAction;
+      };
+      const validActions: DailyRadarAction[] = ['like', 'save', 'dismiss', 'undo'];
+      if (!jobId || !action || !validActions.includes(action)) {
+        res.status(400).json({ error: 'Informe jobId e uma ação válida (like, save, dismiss, undo).' });
+        return;
+      }
+      const current = loadDailyRadarStore();
+      const updated = applyDailyRadarAction(current, { jobId, action });
+      saveDailyRadarStore(updated);
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
   });
 
   // 1. Match Evidence Analysis (Optimized Phases 1-3: Boilerplate Strip + Lean Schema + Parallel Hydrogen Deep Audit + 7-day Disk Cache)

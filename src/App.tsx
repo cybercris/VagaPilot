@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Globe,
   Mail,
+  Sunrise,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -42,7 +43,12 @@ import {
   createStarterTrackedJobs,
   SIMULATOR_JOBS,
 } from './core/sampleData';
-import { fetchJobFromUrl, type GeminiClientOptions } from './core/geminiService';
+import {
+  fetchDailyRecommendationsApi,
+  fetchJobFromUrl,
+  syncDailyRadarProfileApi,
+  type GeminiClientOptions,
+} from './core/geminiService';
 import {
   buildChromeExtensionFiles,
   createZipBytes,
@@ -87,6 +93,7 @@ import { LiveAgentHud } from './components/LiveAgentHud';
 import { CopilotWorkspace, type CopilotWorkspaceMode } from './components/CopilotWorkspace';
 import { CopilotDrawer } from './components/CopilotDrawer';
 import { ExploreJobs } from './components/ExploreJobs';
+import { DailyRadar } from './components/DailyRadar';
 import { LinkedInEmailApply } from './components/LinkedInEmailApply';
 import { QaDriveReport } from './components/QaDriveReport';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -235,6 +242,7 @@ export default function App() {
   const [exploreSeedQuery, setExploreSeedQuery] = useState<string | undefined>(undefined);
   const [sharedLinkedInUrl, setSharedLinkedInUrl] = useState<string | undefined>(undefined);
   const [sharedLinkedInText, setSharedLinkedInText] = useState<string | undefined>(undefined);
+  const [dailyRadarPendingCount, setDailyRadarPendingCount] = useState<number>(0);
 
   // Module 1 state (ATS Simulator vs Live Paste)
   const [workspaceMode, setWorkspaceMode] = useState<CopilotWorkspaceMode>('simulator');
@@ -595,10 +603,28 @@ export default function App() {
     saveLocalePreference(next);
   };
 
+  // Load Daily Morning Radar pending count on mount & sync active CV + applied URLs for 07:00 unattended crawl
+  useEffect(() => {
+    void fetchDailyRecommendationsApi()
+      .then((store) => setDailyRadarPendingCount(store.stats?.pendingCount || 0))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!resumes.length || !activeResume?.id || activeResume.id === 'empty-placeholder') return;
+    const appliedUrls = trackedJobs
+      .filter((j) => j.url && (j.stage === 'Applied' || j.stage === 'Interview' || j.stage === 'Offer'))
+      .map((j) => j.url as string);
+    void syncDailyRadarProfileApi({
+      resume: activeResume,
+      appliedUrls,
+    });
+  }, [activeResume, resumes.length, trackedJobs]);
+
   const handleToggleDevMode = (enabled: boolean) => {
     setDevModeEnabled(enabled);
     setDevMode(enabled);
-    if (!enabled && !['explore', 'email-apply', 'resume', 'tracker'].includes(activeTab)) {
+    if (!enabled && !['daily-radar', 'explore', 'email-apply', 'resume', 'tracker'].includes(activeTab)) {
       setActiveTab('explore');
       setDrawerOpen(false);
     }
@@ -620,13 +646,13 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-chrome-extension-v4.0.0.zip';
+    a.download = 'vagapilot-chrome-extension-v4.1.0.zip';
     a.click();
     URL.revokeObjectURL(url);
     showToast(
       locale === 'pt-BR'
-        ? 'Extensão Chrome v2.4 baixada! Descompacte e carregue em chrome://extensions.'
-        : 'Chrome Extension v2.4 downloaded! Unzip and load in chrome://extensions.'
+        ? 'Extensão Chrome v4.1.0 baixada! Descompacte e carregue em chrome://extensions.'
+        : 'Chrome Extension v4.1.0 downloaded! Unzip and load in chrome://extensions.'
     );
   };
 
@@ -1184,6 +1210,7 @@ export default function App() {
         drawerOpen={drawerOpen}
         onToggleDrawer={() => setDrawerOpen((v) => !v)}
         trackedCount={trackedJobs.length}
+        dailyRadarPendingCount={dailyRadarPendingCount}
         user={user}
         localSessionActive={localSessionActive}
         authBusy={authBusy}
@@ -1216,6 +1243,26 @@ export default function App() {
               onSimulatorSubmit={handleSimulatorSubmit}
               simulatorSubmitted={simulatorSubmitted[simulatorKey]}
               geminiOptions={geminiOptions}
+            />
+          )}
+
+          {activeTab === 'daily-radar' && (
+            <DailyRadar
+              activeResume={activeResume}
+              settings={settings}
+              trackedJobs={trackedJobs}
+              locale={locale}
+              onSaveLeadToTracker={handleSaveExploredLead}
+              onPendingCountChange={setDailyRadarPendingCount}
+              onOpenExploreExpressQueue={() => setActiveTab('explore')}
+              onRouteToEmailApply={(lead) => {
+                setSharedLinkedInUrl(lead.url || '');
+                setSharedLinkedInText(
+                  `${lead.title} @ ${lead.company} (${lead.location})\nRecruiter Email: ${lead.recruiterEmail || ''}\n\n${lead.fullDescription || lead.summary}`
+                );
+                setActiveTab('email-apply');
+                showToast(`Vaga roteada para E-mail Direto (${lead.recruiterEmail || lead.company}).`);
+              }}
             />
           )}
 
@@ -1427,17 +1474,18 @@ export default function App() {
         {settings.copilotSide === 'right' && copilotDrawerNode}
       </div>
 
-      {/* Mobile / Android Bottom Navigation Bar (4 clean v1.0 core tabs) */}
+      {/* Mobile / Android Bottom Navigation Bar (5 clean core tabs) */}
       <nav
         aria-label="Mobile navigation"
-        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm grid grid-cols-4"
+        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-sm grid grid-cols-5"
       >
         {(
           [
+            { id: 'daily-radar', label: locale === 'pt-BR' ? 'Do Dia' : 'Daily', icon: Sunrise },
             { id: 'explore', label: locale === 'pt-BR' ? 'Vagas' : 'Explore', icon: Globe },
             { id: 'email-apply', label: locale === 'pt-BR' ? 'E-mail' : 'Email', icon: Mail },
             { id: 'resume', label: locale === 'pt-BR' ? 'Currículos' : 'CVs', icon: FileText },
-            { id: 'tracker', label: locale === 'pt-BR' ? 'Candidaturas' : 'Tracker', icon: FolderKanban },
+            { id: 'tracker', label: locale === 'pt-BR' ? 'Tracker' : 'Tracker', icon: FolderKanban },
           ] as Array<{
             id: WorkspaceTab;
             label: string;
