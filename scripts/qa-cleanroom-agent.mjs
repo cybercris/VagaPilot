@@ -427,6 +427,7 @@ async function runCleanRoomQa() {
       const eqMs = Date.now() - t0;
       const eqData = eqRes.ok ? await eqRes.json() : null;
       const extDir = path.resolve(ROOT, 'vagapilot-extension');
+      const pkgRaw = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
       const manifestRaw = fs.existsSync(path.join(extDir, 'manifest.json'))
         ? JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'))
         : {};
@@ -441,15 +442,19 @@ async function runCleanRoomQa() {
       const emailRouted = eqData?.items?.[1]?.routeType === 'direct_email';
       const zeroSkillFabrication = eqData?.items?.[0] && !/\bgo\b/i.test(eqData.items[0].preComputedPitch);
       const extSynced =
-        manifestRaw.version === '4.0.0' &&
+        manifestRaw.version === pkgRaw.version &&
         bridgeRaw.includes('vp_express_queue') &&
         spRaw.includes('express-next-btn');
 
+      // Verify v4.1 Daily Morning Radar API responds cleanly
+      const drRes = await fetch(`${BASE_URL}/api/recommendations/daily`);
+      const drOk = drRes.ok;
+
       recordProbe(
         'CR-OUTCOME-TRUTH',
-        'Outcome Truthfulness: Smart Anti-Bot Routing, Zero Skill Fabrication & v4.0 Side Panel Queue Sync',
-        Boolean(eqRes.ok && eqMs < 2000 && ashbyRouted && emailRouted && zeroSkillFabrication && extSynced),
-        `status=${eqRes.status}, prepMs=${eqMs}ms, ashbyRoute=${eqData?.items?.[0]?.routeType}, emailRoute=${eqData?.items?.[1]?.routeType}, zeroFabrication=${zeroSkillFabrication}, extV4Synced=${extSynced}`
+        'Outcome Truthfulness: Smart Anti-Bot Routing, Zero Skill Fabrication, v4.x Side Panel Sync & Daily Radar API',
+        Boolean(eqRes.ok && eqMs < 2000 && ashbyRouted && emailRouted && zeroSkillFabrication && extSynced && drOk),
+        `status=${eqRes.status}, prepMs=${eqMs}ms, ashbyRoute=${eqData?.items?.[0]?.routeType}, emailRoute=${eqData?.items?.[1]?.routeType}, zeroFabrication=${zeroSkillFabrication}, extSynced=${extSynced} (${manifestRaw.version}), dailyRadarApi=${drRes.status}`
       );
 
       await ctx.close();

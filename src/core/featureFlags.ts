@@ -62,6 +62,7 @@ export function getFeatureFlags(devMode: boolean): FeatureFlags {
 }
 
 export const V1_CORE_TABS: WorkspaceTab[] = [
+  'daily-radar',
   'explore',
   'email-apply',
   'resume',

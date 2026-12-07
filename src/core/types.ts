@@ -471,4 +471,71 @@ export interface ExpressQueueState {
   items: ExpressQueueItem[];
 }
 
+export type DailyRadarStatus = 'pending' | 'liked' | 'saved' | 'dismissed';
+
+export type DailyRadarAction = 'like' | 'save' | 'dismiss' | 'undo';
+
+export interface DailyRecommendationItem {
+  id: string;
+  canonicalKey: string;
+  title: string;
+  company: string;
+  location: string;
+  salary: string;
+  atsType: AtsPlatform;
+  language: JobLanguage;
+  url: string;
+  summary: string;
+  whyItFits: string;
+  recruiterEmail?: string;
+  publishedAt?: string;
+  postedHoursAgo: number | null;
+  freshnessLabelPt: string;
+  freshnessLabelEn: string;
+  sourceName?: string;
+  trustScore: number;
+  trustVerdict: TrustVerdict;
+  eligibility?: GeoEligibility;
+  matchEstimate: number;
+  matchedSkills: string[];
+  missingSkills: string[];
+  routeType: ApplicationRouteType;
+  routeReasonPt: string;
+  routeReasonEn: string;
+  estimatedSecondsHuman: number;
+  preComputedPitch: string;
+  status: DailyRadarStatus;
+  discoveredAt: string;
+  triagedAt?: string;
+}
+
+export interface DailyRadarStats {
+  totalScanned: number;
+  freshMatches: number;
+  skippedDismissed: number;
+  skippedAlreadyApplied: number;
+  pendingCount: number;
+  likedCount: number;
+  savedCount: number;
+  dismissedCount: number;
+}
+
+export interface DailyRadarStore {
+  version: string;
+  lastRunAt: string | null;
+  lastRunSource: 'automation' | 'manual' | null;
+  windowHours: number;
+  query: string;
+  candidateLabel: string;
+  stats: DailyRadarStats;
+  items: DailyRecommendationItem[];
+  dismissedKeys: string[];
+  appliedKeys: string[];
+  activeProfileSnapshot?: {
+    query: string;
+    resume: ResumeProfile;
+    updatedAt: string;
+  };
+}
+
 

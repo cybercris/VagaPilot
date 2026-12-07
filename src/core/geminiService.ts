@@ -6,6 +6,8 @@ import type {
   BulletOptimizationResult,
   ChatMessage,
   CoverLetterTone,
+  DailyRadarAction,
+  DailyRadarStore,
   ExploredJobLead,
   ExploreJobsResult,
   ExpressQueueItemStatus,
@@ -454,6 +456,58 @@ export async function advanceExpressQueueApi(params: {
   });
   if (!res.ok) return null;
   return (await res.json()) as ExpressQueueState;
+}
+
+export async function fetchDailyRecommendationsApi(): Promise<DailyRadarStore> {
+  const res = await fetch('/api/recommendations/daily');
+  if (!res.ok) throw new Error(`Falha ao carregar Radar Matinal (${res.status})`);
+  return (await res.json()) as DailyRadarStore;
+}
+
+export async function syncDailyRadarProfileApi(params: {
+  resume: ResumeProfile;
+  query?: string;
+  appliedUrls?: string[];
+}): Promise<void> {
+  try {
+    await fetch('/api/recommendations/sync-profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    // Silent background sync
+  }
+}
+
+export async function refreshDailyRecommendationsApi(params: {
+  resume: ResumeProfile;
+  query?: string;
+  windowHours?: number;
+  appliedUrls?: string[];
+}): Promise<DailyRadarStore> {
+  const res = await fetch('/api/recommendations/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao atualizar Radar Matinal.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao atualizar Radar Matinal (${res.status})`);
+  return data as DailyRadarStore;
+}
+
+export async function actOnDailyRecommendationApi(params: {
+  jobId: string;
+  action: DailyRadarAction;
+}): Promise<DailyRadarStore> {
+  const res = await fetch('/api/recommendations/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao registrar ação na vaga.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao registrar ação (${res.status})`);
+  return data as DailyRadarStore;
 }
 
 

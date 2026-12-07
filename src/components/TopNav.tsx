@@ -22,6 +22,7 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Sunrise,
   Trash2,
   UserCircle2,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { TokenUsageWidget } from './TokenUsageWidget';
 
 export type WorkspaceTab =
+  | 'daily-radar'
   | 'copilot'
   | 'explore'
   | 'email-apply'
@@ -60,6 +62,7 @@ interface TopNavProps {
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   trackedCount: number;
+  dailyRadarPendingCount?: number;
   user: User | null;
   localSessionActive: boolean;
   authBusy: boolean;
@@ -87,6 +90,7 @@ export function TopNav({
   drawerOpen,
   onToggleDrawer,
   trackedCount,
+  dailyRadarPendingCount = 0,
   user,
   localSessionActive,
   authBusy,
@@ -118,6 +122,7 @@ export function TopNav({
     WorkspaceTab,
     { label: string; icon: React.ComponentType<{ className?: string }> }
   > = {
+    'daily-radar': { label: copy.nav.dailyRadar, icon: Sunrise },
     explore: { label: copy.nav.explore, icon: Globe },
     'email-apply': { label: copy.nav.emailApply, icon: Mail },
     resume: { label: copy.nav.resume, icon: FileText },
@@ -147,7 +152,7 @@ export function TopNav({
             data-testid="app-version-badge"
             className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300"
           >
-            v4.0
+            v4.1
           </span>
         </button>
 
@@ -155,7 +160,7 @@ export function TopNav({
         <nav
           aria-label="Main workspaces"
           className={`hidden md:flex flex-wrap min-w-0 items-center justify-start gap-1 px-0.5 ${
-            visibleTabs.length > 4
+            visibleTabs.length > 5
               ? 'order-3 basis-full border-t border-zinc-200/60 dark:border-zinc-800/60 pt-1.5 2xl:order-2 2xl:basis-auto 2xl:flex-1 2xl:border-t-0 2xl:pt-0'
               : 'order-3 basis-full border-t border-zinc-200/60 dark:border-zinc-800/60 pt-1.5 xl:order-2 xl:basis-auto xl:flex-1 xl:border-t-0 xl:pt-0'
           }`}
@@ -180,6 +185,14 @@ export function TopNav({
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{meta.label}</span>
+                {tabId === 'daily-radar' && dailyRadarPendingCount > 0 && (
+                  <span
+                    data-testid="daily-radar-badge"
+                    className="ml-0.5 px-1.5 py-0.2 rounded-full bg-emerald-500 text-zinc-950 font-mono text-[10px] font-bold tabular-nums"
+                  >
+                    {dailyRadarPendingCount}
+                  </span>
+                )}
                 {tabId === 'tracker' && trackedCount > 0 && (
                   <span className="ml-0.5 font-mono text-[11px] tabular-nums opacity-75">
                     ({trackedCount})
@@ -193,7 +206,7 @@ export function TopNav({
         {/* Zone 3: Active Resume Switcher + Theme + Account/Preferences Menu */}
         <div
           className={`flex items-center gap-1 lg:gap-1.5 shrink-0 ml-auto ${
-            visibleTabs.length > 4 ? 'order-2 2xl:order-3 2xl:ml-0' : 'order-2 xl:order-3 xl:ml-0'
+            visibleTabs.length > 5 ? 'order-2 2xl:order-3 2xl:ml-0' : 'order-2 xl:order-3 xl:ml-0'
           }`}
         >
           <div className="flex items-center">
