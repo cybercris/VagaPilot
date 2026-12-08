@@ -32,6 +32,9 @@ const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/drive.file',
+  // v4.4.0 Interview Radar: read-only inbox scan + calendar event creation after explicit approval
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
 ] as const;
 
 const configuredFirestoreDbId =

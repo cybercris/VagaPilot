@@ -111,4 +111,13 @@ Cenário: Radar Matinal (Vagas do Dia) deduplicado e persistente entre execuçõ
   Quando o usuário ignora uma vaga no Modo Foco (←) ou Modo Lista
   Então a chave canônica da vaga é salva em dismissedKeys e nunca mais reaparece nas manhãs seguintes
   E quando o usuário curte uma vaga (→), ela é promovida automaticamente para a Fila Expressa Assistida sincronizada com o Side Panel
+
+Cenário: Radar de Entrevistas exige aprovação humana antes de mover etapa ou agendar (v4.4.0)
+  Dado um e-mail real de recrutador com convite de entrevista, data/hora e link do Google Meet
+  Quando a varredura do Gmail (manual ou automação das 23:00) é executada
+  Então um card pendente aparece em "Minhas Candidaturas" com empresa, assunto, data/hora editável e link da reunião
+  E nenhuma candidatura muda de etapa e nenhum evento é criado até o usuário clicar em "Aprovar"
+  E rejeições, alertas de vagas, confirmações simples e recibos "[VagaPilot Tracking]" nunca geram cards
+  E ao clicar em "Ignorar" o e-mail é suprimido permanentemente nas próximas varreduras
+  E ao aprovar com Agenda o evento é criado sem convidados ou, sem permissão OAuth, abre o Google Agenda pré-preenchido
 ```

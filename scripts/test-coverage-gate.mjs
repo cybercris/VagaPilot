@@ -33,6 +33,7 @@ const TEST_FILES = [
   'src/core/expressQueueEngine.test.ts',
   'src/core/dailyRadarEngine.test.ts',
   'src/core/jobPageExtractor.test.ts',
+  'src/core/interviewSyncEngine.test.ts',
   'firestore.rules.test.ts',
 ];
 

@@ -282,7 +282,7 @@
 
 ---
 
-### `v4.3.0` — Dados 100% Reais (Zero Mock + Purga Firestore), Prévia Inline de PDF no Gmail, Auto-Idioma PT/EN + Dual Attach, Cache de ATS Audit & Detalhes Completos no Tracker *(Versão Atual)*
+### `v4.3.0` — Dados 100% Reais (Zero Mock + Purga Firestore), Prévia Inline de PDF no Gmail, Auto-Idioma PT/EN + Dual Attach, Cache de ATS Audit & Detalhes Completos no Tracker (`1d820a6`)
 - **Prompt-chave:**
   - Remover todos os dados mockados (`track-seed-*` / Linearity Labs Greenhouse falso em "Entrevista" e Lucas Ferreira) inclusive limpando vazamentos no Firestore; adicionar prévia real do PDF antes de enviar pelo Gmail com auto-seleção de idioma PT-BR/EN, opção de enviar PDF original ou PT+EN juntos e nomes de arquivo concisos; persistir ATS Audit por fingerprint do CV; corrigir nome de arquivo na tradução para PT-BR (`ENG` → `PTBR`); e expor link direto + data de aplicação + localização nos detalhes de `Minhas Candidaturas`.
 - **Estado entregue & verificado:**
@@ -290,6 +290,18 @@
   - **Gmail Preview, Idioma Coerente & PDF Modern (`LinkedInEmailApply.tsx`, `resumePdfGenerator.ts`, `gmailService.ts`):** prévia inline `<iframe src={blobUrl}>` no card e no modal de confirmação do Gmail, auto-seleção do CV no idioma da vaga, preservação dos bytes do PDF original (`rawPdfBase64`) por padrão, envio duplo opcional `PT-BR + EN` em `multipart/mixed`, nomes concisos (`Cristiano_Soares_PTBR.pdf` / `Cristiano_Soares_ENG.pdf`) e tipografia `Modern` emerald no `jsPDF`.
   - **ATS Audit Persistente & Tradução Limpa (`ResumeStudio.tsx`):** cache em `localStorage` por fingerprint de conteúdo do CV (`0ms` / `0` tokens ao revisitar sem editar) e renomeação correta `ENG → PTBR` + limpeza de `rawPdfBase64` ao traduzir.
   - **Tracker Completo (`JobTracker.tsx`):** campos de **Link Direto da Vaga** (com botão 1-clique *Abrir vaga original*), **Data de Aplicação (`appliedAt`)** e **Localização** nos detalhes da candidatura.
+
+---
+
+### `v4.4.0` — Radar de Entrevistas (Gmail → Minhas Candidaturas → Google Agenda) + Automação Antigravity `23:00` *(Versão Atual)*
+- **Prompt-chave:**
+  - Integrar "Minhas Candidaturas" à conta Google real (Gmail + Agenda) para detectar convites de entrevista enviados por recrutadores, com **aprovação humana em 1 clique** (nunca mover etapa ou agendar sozinho) e automação diária do Antigravity às `23:00`.
+- **Estado entregue & verificado:**
+  - **Motor determinístico (`src/core/interviewSyncEngine.ts` + `interviewSyncEngine.test.ts`, `0` tokens):** filtro estrito de falsos positivos (rejeições PT/EN, alertas de vagas, confirmações simples, recibos `[VagaPilot Tracking]`), extração de data/hora (ISO, `DD/MM às HHhMM`, "10 de dezembro às 14h", "Dec 12 at 2:30 PM", "amanhã às 9h30"), links Meet/Zoom/Teams/Calendly, casamento com empresas/recrutadores rastreados e supressão permanente de e-mails ignorados (`94.92%` LCOV).
+  - **BFF + CLI (`server.ts` `/api/interviews/*`, `scripts/ingest-interview-emails.ts`, `npm run interviews:ingest`):** persistência em `data/interview-suggestions.json` (Git-ignored), funciona mesmo com `localhost:3000` fechado.
+  - **Google Workspace no cliente (`src/core/googleWorkspaceService.ts`, `firebase.ts`):** escopos `gmail.readonly` + `calendar.events`, token só em memória, timeout de 15s, evento sem convidados (`sendUpdates=none`) e fallback com link pré-preenchido do Google Agenda.
+  - **UI (`src/components/InterviewRadarPanel.tsx` em `JobTracker.tsx`, `App.tsx`):** card "Radar de Entrevistas" com "Verificar Gmail agora", data/hora editável, **Aprovar: Entrevista + Google Agenda** / **Só mover para Entrevista** / **Ignorar**, recuperação 1-clique "Conectar Google" em erros.
+  - **Planejado para `v4.5.0`:** Triagem de **Posts Salvos do LinkedIn** via Side Panel (janela selecionável: 3 semanas e-mail / 3 meses DM, envio em lote com revisão) + seção "Posts do LinkedIn" em Vagas do Dia por busca pública.
 
 ---
 

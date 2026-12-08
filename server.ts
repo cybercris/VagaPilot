@@ -57,10 +57,18 @@ import {
   mergeDailyRadarBatch,
   saveDailyRadarStore,
 } from './src/core/dailyRadarEngine.ts';
+import {
+  decideInterviewSuggestion,
+  loadInterviewSuggestionsStore,
+  mergeInterviewSuggestions,
+  saveInterviewSuggestionsStore,
+} from './src/core/interviewSyncEngine.ts';
 import type {
   DailyRadarAction,
   ExpressQueueItemStatus,
+  RawInterviewEmailInput,
   ResumeProfile,
+  TrackedJobSnapshot,
 } from './src/core/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -668,7 +676,7 @@ async function createServer() {
   };
 
   app.use(
-    ['/api/ai', '/api/jobs', '/api/autopilot', '/api/express-queue', '/api/recommendations'],
+    ['/api/ai', '/api/jobs', '/api/autopilot', '/api/express-queue', '/api/recommendations', '/api/interviews'],
     enforceRateLimit
   );
 
@@ -1040,6 +1048,105 @@ async function createServer() {
       const updated = applyDailyRadarAction(current, { jobId, action });
       saveDailyRadarStore(updated);
       res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // v4.4.0 Interview Radar (Gmail -> Minhas Candidaturas -> Google Agenda), human-in-the-loop only
+  const sanitizeTrackedSnapshot = (raw: unknown): TrackedJobSnapshot[] => {
+    if (!Array.isArray(raw)) return [];
+    const validStages = ['Bookmarked', 'Applied', 'Interview', 'Offer', 'Closed'];
+    return raw
+      .filter((j): j is Record<string, unknown> => Boolean(j) && typeof j === 'object')
+      .map((j) => ({
+        id: String(j.id || '').slice(0, 120),
+        company: String(j.company || '').slice(0, 200),
+        title: String(j.title || '').slice(0, 240),
+        url: typeof j.url === 'string' && /^https?:\/\//i.test(j.url) ? j.url.slice(0, 2048) : undefined,
+        recruiterEmail:
+          typeof j.recruiterEmail === 'string' ? j.recruiterEmail.slice(0, 320) : undefined,
+        stage: (validStages.includes(String(j.stage)) ? j.stage : 'Applied') as TrackedJobSnapshot['stage'],
+      }))
+      .filter((j) => j.id && j.company)
+      .slice(0, 200);
+  };
+
+  app.get('/api/interviews/suggestions', (_req, res) => {
+    res.json(loadInterviewSuggestionsStore());
+  });
+
+  app.post('/api/interviews/sync-tracker', (req, res) => {
+    try {
+      const snapshot = sanitizeTrackedSnapshot((req.body || {}).trackedJobs);
+      const current = loadInterviewSuggestionsStore();
+      saveInterviewSuggestionsStore({ ...current, trackedCompaniesSnapshot: snapshot });
+      res.json({ ok: true, trackedCount: snapshot.length });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/interviews/ingest', (req, res) => {
+    try {
+      const { messages, source, trackedJobs } = (req.body || {}) as {
+        messages?: unknown;
+        source?: string;
+        trackedJobs?: unknown;
+      };
+      if (!Array.isArray(messages)) {
+        res.status(400).json({ error: 'Envie uma lista de e-mails (messages) para analisar.' });
+        return;
+      }
+      const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
+      const cleanMessages: RawInterviewEmailInput[] = messages
+        .filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object')
+        .map((m) => ({
+          gmailMessageId: str(m.gmailMessageId, 120),
+          threadId: str(m.threadId, 120) || undefined,
+          receivedAt: str(m.receivedAt, 64) || new Date().toISOString(),
+          fromEmail: str(m.fromEmail, 320),
+          fromName: str(m.fromName, 160) || undefined,
+          subject: str(m.subject, 400),
+          snippet: str(m.snippet, 600) || undefined,
+          bodyText: str(m.bodyText, 8000) || undefined,
+        }))
+        .filter((m) => m.gmailMessageId)
+        .slice(0, 60);
+      const snapshot = sanitizeTrackedSnapshot(trackedJobs);
+      const next = mergeInterviewSuggestions({
+        existingStore: loadInterviewSuggestionsStore(),
+        messages: cleanMessages,
+        source: source === 'automation' ? 'automation' : 'manual',
+        trackedJobs: snapshot.length > 0 ? snapshot : undefined,
+        scannedCount: cleanMessages.length,
+      });
+      res.json(saveInterviewSuggestionsStore(next));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/interviews/decide', (req, res) => {
+    try {
+      const { id, decision, calendarEventLink, proposedStartIso, proposedEndIso } = (req.body || {}) as Record<string, unknown>;
+      if (typeof id !== 'string' || (decision !== 'approved' && decision !== 'dismissed')) {
+        res.status(400).json({ error: 'Informe id e uma decisão válida (approved ou dismissed).' });
+        return;
+      }
+      const safeLink =
+        typeof calendarEventLink === 'string' && /^https:\/\/(www\.)?(calendar\.google\.com|google\.com)\//i.test(calendarEventLink)
+          ? calendarEventLink.slice(0, 2048)
+          : undefined;
+      const isoOk = (v: unknown) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v.slice(0, 40) : undefined);
+      const next = decideInterviewSuggestion(loadInterviewSuggestionsStore(), {
+        id,
+        decision,
+        calendarEventLink: safeLink,
+        proposedStartIso: isoOk(proposedStartIso),
+        proposedEndIso: isoOk(proposedEndIso),
+      });
+      res.json(saveInterviewSuggestionsStore(next));
     } catch (err) {
       handleError(res, err);
     }

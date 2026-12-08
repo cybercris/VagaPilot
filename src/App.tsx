@@ -47,6 +47,7 @@ import {
   fetchDailyRecommendationsApi,
   fetchJobFromUrl,
   syncDailyRadarProfileApi,
+  syncInterviewTrackerSnapshotApi,
   type GeminiClientOptions,
 } from './core/geminiService';
 import {
@@ -100,6 +101,7 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { ResumeStudio, type ResumeStudioTab } from './components/ResumeStudio';
 import { ResumePreview } from './components/ResumePreview';
 import { JobTracker } from './components/JobTracker';
+import { buildTrackedSnapshot } from './components/InterviewRadarPanel';
 import { MockInterview } from './components/MockInterview';
 import { SettingsLgpd } from './components/SettingsLgpd';
 
@@ -640,6 +642,14 @@ export default function App() {
     });
   }, [activeResume, resumes.length, trackedJobs]);
 
+  // v4.4.0: keep the 23:00 Interview Radar automation aware of real tracked companies/recruiters
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncInterviewTrackerSnapshotApi(buildTrackedSnapshot(trackedJobs));
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [trackedJobs]);
+
   const handleToggleDevMode = (enabled: boolean) => {
     setDevModeEnabled(enabled);
     setDevMode(enabled);
@@ -665,13 +675,13 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-chrome-extension-v4.3.0.zip';
+    a.download = 'vagapilot-chrome-extension-v4.4.0.zip';
     a.click();
     URL.revokeObjectURL(url);
     showToast(
       locale === 'pt-BR'
-        ? 'Extensão Chrome v4.3.0 baixada! Descompacte e carregue em chrome://extensions.'
-        : 'Chrome Extension v4.3.0 downloaded! Unzip and load in chrome://extensions.'
+        ? 'Extensão Chrome v4.4.0 baixada! Descompacte e carregue em chrome://extensions.'
+        : 'Chrome Extension v4.4.0 downloaded! Unzip and load in chrome://extensions.'
     );
   };
 
@@ -1449,6 +1459,8 @@ export default function App() {
                 showToast(`Deleted ${ids.length} job(s).`);
               }}
               geminiOptions={geminiOptions}
+              gmailAccessToken={gmailAccessToken}
+              onConnectGoogle={handleConnectGmail}
             />
           )}
 

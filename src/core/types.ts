@@ -546,4 +546,64 @@ export interface DailyRadarStore {
   };
 }
 
+export type InterviewSuggestionStatus = 'pending' | 'approved' | 'dismissed';
+
+export interface TrackedJobSnapshot {
+  id: string;
+  company: string;
+  title: string;
+  url?: string;
+  recruiterEmail?: string;
+  stage: JobStage;
+}
+
+export interface RawInterviewEmailInput {
+  gmailMessageId: string;
+  threadId?: string;
+  receivedAt: string;
+  fromEmail: string;
+  fromName?: string;
+  subject: string;
+  snippet?: string;
+  bodyText?: string;
+  calendarConflictWarning?: string;
+}
+
+export interface InterviewSuggestion {
+  id: string;
+  gmailMessageId: string;
+  threadId?: string;
+  receivedAt: string;
+  fromEmail: string;
+  fromName?: string;
+  subject: string;
+  snippet: string;
+  company: string;
+  roleTitle?: string;
+  matchedTrackedJobId?: string;
+  proposedStartIso?: string;
+  proposedEndIso?: string;
+  timezone: string;
+  meetingUrl?: string;
+  interviewTypeLabel?: string;
+  confidence: 'high' | 'medium';
+  matchedSignals: string[];
+  calendarConflictWarning?: string;
+  status: InterviewSuggestionStatus;
+  createdAt: string;
+  decidedAt?: string;
+  calendarEventLink?: string;
+}
+
+export interface InterviewSuggestionsStore {
+  version: string;
+  lastScanAt: string | null;
+  lastScanSource: 'automation' | 'manual' | null;
+  scannedMessagesCount: number;
+  suggestions: InterviewSuggestion[];
+  dismissedMessageIds: string[];
+  trackedCompaniesSnapshot: TrackedJobSnapshot[];
+}
+
+
 
