@@ -16,6 +16,7 @@
 | `v4.2.0` | OwlApply-calibrated **Match Engine**: verbatim 0-token HTML extractor (`jobPageExtractor.ts`), 3-tier criticality (2.0x/1.5x/1.0x), graded skills strong/partial/missing, `<10ms` deterministic 503 fallback |
 | `v4.3.0` | **Zero mock data** (+ Firestore purge of `track-seed-*`), inline PDF preview before Gmail send, auto PT/EN CV, dual attach, concise filenames, ATS Audit cache by CV fingerprint, tracker shows job URL + `appliedAt` |
 | `v4.4.0` | **Interview Radar** (Gmail → Minhas Candidaturas → Google Agenda), human-in-the-loop 1-click approval — details below |
+| `v4.5.0` | Backlog phases 2–5: radar ranking, LinkedIn posts triage (search scan / saved / 07:00), DM interview detection, opt-in Claude Deep Audit, automation kit — see `docs/BACKLOG_V4_5.md` |
 
 ## 3. v4.4.0 Interview Radar — architecture
 - `src/core/interviewSyncEngine.ts` (+ `.test.ts`): deterministic classifier. Rejects rejections (PT/EN), job-alert digests, plain ACKs, `[VagaPilot Tracking]` receipts. Extracts date/time (ISO, `DD/MM às HHhMM`, `10 de dezembro às 14h`, `Dec 12 at 2:30 PM`, `amanhã às 9h30`) as `-03:00` 45-min slots, Meet/Zoom/Teams/Calendly links, matches tracked companies/recruiters. Store: `data/interview-suggestions.json` (git-ignored). Uses `node:fs` → **server/CLI only**.
