@@ -3,7 +3,7 @@
 > Source: Cris's report of 2026-12-08 (OwlApply side-by-side comparison + real CV PDFs).
 > Each item lists the **root cause found in code**, the fix, and the phase. Phases run in order.
 
-## Phase 1 — Correctness & state (v4.5.0)
+## Phase 1 — Correctness & state (v4.5.0) — ✅ done 2026-12-08
 
 | # | Problem reported | Root cause (code) | Fix |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 | P8 | Daily crawler uses a sample CV when no profile snapshot exists | `scripts/daily-radar-crawler.ts` falls back to `createSampleSeniorFullStackResume()` — mock data, violates the zero-mock rule. | Fail with a clear PT-BR message asking to open Vagas do Dia once (which saves the snapshot). |
 | P9 | CV content: add Azure (Blob Storage, Key Vault, Microsoft Entra ID) and Kubernetes (Docker) | Content task, decided by Cris: skills list **and** the NTT Data / XP deployment bullet. | Update the CV profile + regenerate PDFs; see §CV. |
 
-## Phase 2 — Daily Radar ranking & infinite feed (v4.5.1, 0 tokens)
+## Phase 2 — Daily Radar ranking & infinite feed (v4.5.1, 0 tokens) — ✅ done 2026-12-08
 
 | # | Problem | Root cause | Fix |
 |---|---|---|---|

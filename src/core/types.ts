@@ -1,3 +1,5 @@
+import type { MarketObservation, MarketThermometer, RadarLane, RoleFamily } from './radarRanking';
+
 export type ResumeTemplate = 'simple' | 'modern' | 'technical';
 
 export type AtsPlatform =
@@ -517,6 +519,13 @@ export interface DailyRecommendationItem {
   status: DailyRadarStatus;
   discoveredAt: string;
   triagedAt?: string;
+  /** Phase 2 (R1/R3): deterministic relevance ranking. Optional for legacy stores. */
+  lane?: RadarLane;
+  relevanceScore?: number;
+  roleFamily?: RoleFamily;
+  primaryStack?: string | null;
+  rankReasonsPt?: string[];
+  rankReasonsEn?: string[];
 }
 
 export interface DailyRadarStats {
@@ -524,6 +533,8 @@ export interface DailyRadarStats {
   freshMatches: number;
   skippedDismissed: number;
   skippedAlreadyApplied: number;
+  /** Jobs hidden because their primary stack / level is off the CV (R1). */
+  skippedOffStack?: number;
   pendingCount: number;
   likedCount: number;
   savedCount: number;
@@ -544,6 +555,18 @@ export interface DailyRadarStore {
   activeProfileSnapshot?: {
     query: string;
     resume: ResumeProfile;
+    updatedAt: string;
+  };
+  /** R4: rolling observations of every harvested job (first time seen), for the market thermometer. */
+  marketObservations?: MarketObservation[];
+  /** R4: computed on read for the client (never persisted). */
+  thermometer?: MarketThermometer;
+  /** R2: pagination cursor for the infinite feed ("load more"). */
+  feedCursor?: {
+    query: string;
+    adjacentQueries: string[];
+    nextPage: number;
+    hasMore: boolean;
     updatedAt: string;
   };
 }

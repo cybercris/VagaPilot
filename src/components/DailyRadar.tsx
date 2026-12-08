@@ -15,6 +15,8 @@ import {
   ShieldCheck,
   Sparkles,
   Sunrise,
+  TrendingDown,
+  TrendingUp,
   X,
   Zap,
 } from 'lucide-react';
@@ -29,10 +31,12 @@ import type {
 import {
   actOnDailyRecommendationApi,
   fetchDailyRecommendationsApi,
+  loadMoreDailyRecommendationsApi,
   prepareExpressQueueApi,
   refreshDailyRecommendationsApi,
 } from '../core/geminiService';
 import type { AppLocale } from '../core/i18n';
+import { ROLE_FAMILY_LABELS } from '../core/radarRanking';
 
 interface DailyRadarProps {
   activeResume: ResumeProfile;
@@ -47,6 +51,20 @@ interface DailyRadarProps {
 
 type ViewMode = 'focus' | 'list';
 type ListFilter = 'pending' | 'liked' | 'saved' | 'dismissed';
+type LaneFilter = 'all' | 'cv_fit' | 'adjacent';
+
+function lanePill(item: DailyRecommendationItem, isPt: boolean) {
+  if (item.lane === 'adjacent') {
+    return {
+      label: isPt ? 'EM ALTA · ADJACENTE' : 'TRENDING · ADJACENT',
+      cls: 'border-violet-500/40 bg-violet-500/15 text-violet-700 dark:text-violet-300',
+    };
+  }
+  return {
+    label: isPt ? 'ADERENTE AO CV' : 'CV FIT',
+    cls: 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+  };
+}
 
 function itemToLead(item: DailyRecommendationItem): ExploredJobLead {
   return {
@@ -111,6 +129,9 @@ export function DailyRadar({
   const [listFilter, setListFilter] = useState<ListFilter>('pending');
   const [lastTriagedId, setLastTriagedId] = useState<string | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [laneFilter, setLaneFilter] = useState<LaneFilter>('all');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreExhausted, setLoadMoreExhausted] = useState(false);
 
   const appliedUrls = useMemo(
     () =>
@@ -156,6 +177,7 @@ export function DailyRadar({
           appliedUrls,
         });
         setStore(updated);
+        setLoadMoreExhausted(!updated.feedCursor?.hasMore);
         onPendingCountChange?.(updated.stats.pendingCount);
         setFeedbackBanner(
           isPt
@@ -176,6 +198,25 @@ export function DailyRadar({
     },
     [activeResume, appliedUrls, isPt, onPendingCountChange, windowHours]
   );
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || loadMoreExhausted) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const updated = await loadMoreDailyRecommendationsApi({ appliedUrls });
+      setStore(updated);
+      onPendingCountChange?.(updated.stats.pendingCount);
+      if (updated.loadMoreExhausted) setLoadMoreExhausted(true);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : isPt ? 'Falha ao carregar mais vagas.' : 'Failed to load more jobs.'
+      );
+      setLoadMoreExhausted(true); // stop auto-retries; the alert keeps a manual retry
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [appliedUrls, isPt, loadMoreExhausted, loadingMore, onPendingCountChange]);
 
   const syncLikedToExpressQueue = useCallback(
     async (nextStore: DailyRadarStore) => {
@@ -254,10 +295,29 @@ export function DailyRadar({
     [actingId, isPt, onPendingCountChange, onSaveLeadToTracker, syncLikedToExpressQueue]
   );
 
-  const pendingItems = useMemo(
+  const allPendingItems = useMemo(
     () => (store?.items || []).filter((i) => i.status === 'pending'),
     [store]
   );
+  const cvFitCount = useMemo(() => allPendingItems.filter((i) => i.lane !== 'adjacent').length, [allPendingItems]);
+  const adjacentCount = allPendingItems.length - cvFitCount;
+  const pendingItems = useMemo(
+    () =>
+      laneFilter === 'all'
+        ? allPendingItems
+        : laneFilter === 'adjacent'
+          ? allPendingItems.filter((i) => i.lane === 'adjacent')
+          : allPendingItems.filter((i) => i.lane !== 'adjacent'),
+    [allPendingItems, laneFilter]
+  );
+
+  // R2 infinite feed: fetch the next page when the queue runs low (once per drop; stops when exhausted).
+  const canLoadMore = Boolean(store?.feedCursor?.hasMore) && !loadMoreExhausted;
+  useEffect(() => {
+    if (loading || refreshing || loadingMore || !canLoadMore) return;
+    if (allPendingItems.length >= 5) return;
+    void handleLoadMore();
+  }, [allPendingItems.length, canLoadMore, handleLoadMore, loading, loadingMore, refreshing]);
   const likedItems = useMemo(
     () => (store?.items || []).filter((i) => i.status === 'liked'),
     [store]
@@ -536,6 +596,106 @@ export function DailyRadar({
           ))}
         </div>
 
+        {/* R3 lanes + R4 market thermometer */}
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_minmax(0,340px)] gap-3">
+          <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3 space-y-2">
+            <div role="group" aria-label={isPt ? 'Faixa de vagas' : 'Job lane'} className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `${isPt ? 'Todas' : 'All'} (${allPendingItems.length})` },
+                  { id: 'cv_fit', label: `${isPt ? 'Aderente ao seu CV' : 'Fits your CV'} (${cvFitCount})` },
+                  { id: 'adjacent', label: `${isPt ? 'Em alta e adjacente' : 'Trending & adjacent'} (${adjacentCount})` },
+                ] as Array<{ id: LaneFilter; label: string }>
+              ).map((lane) => (
+                <button
+                  key={lane.id}
+                  type="button"
+                  data-testid={`radar-lane-${lane.id}`}
+                  aria-pressed={laneFilter === lane.id}
+                  onClick={() => setLaneFilter(lane.id)}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
+                    laneFilter === lane.id
+                      ? 'bg-emerald-500 text-zinc-950 border-emerald-500'
+                      : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {lane.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {isPt
+                ? 'Ordenadas por relevância (área, stack principal, requisitos cobertos e senioridade); a data só desempata. "Em alta e adjacente" traz áreas em crescimento que o seu CV cobre em parte, sem inflar a nota.'
+                : 'Ranked by relevance (role family, primary stack, covered requirements, seniority); recency only breaks ties. "Trending & adjacent" shows growing areas your CV partly covers, without inflating the score.'}
+              {(store?.stats.skippedOffStack || 0) > 0 && (
+                <span data-testid="radar-offstack-count">
+                  {isPt
+                    ? ` ${store?.stats.skippedOffStack} vaga(s) fora do seu stack ou nível foram ocultadas.`
+                    : ` ${store?.stats.skippedOffStack} job(s) outside your stack or level were hidden.`}
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div
+            data-testid="radar-market-thermometer"
+            className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3 space-y-2"
+          >
+            <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-50">
+              {isPt ? 'Termômetro do mercado' : 'Market thermometer'}
+            </p>
+            {!store?.thermometer || store.thermometer.totalObservations === 0 ? (
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {isPt
+                  ? 'Ainda sem dados. Cada varredura registra as vagas vistas; a tendência aparece depois de 14 dias de histórico.'
+                  : 'No data yet. Each scan records the jobs seen; trends appear after 14 days of history.'}
+              </p>
+            ) : (
+              <>
+                <ul className="space-y-1">
+                  {store.thermometer.families.filter((f) => f.family !== 'other').slice(0, 5).map((f) => {
+                    const delta = f.delta30Pct ?? f.delta7Pct;
+                    return (
+                      <li key={f.family} className="flex items-center justify-between text-[11px]">
+                        <span className="text-zinc-700 dark:text-zinc-300">
+                          {isPt ? ROLE_FAMILY_LABELS[f.family].pt : ROLE_FAMILY_LABELS[f.family].en}
+                        </span>
+                        <span className="font-mono tabular-nums text-zinc-600 dark:text-zinc-400 flex items-center gap-1">
+                          {isPt ? `${f.last7} em 7d · ${f.last30} em 30d` : `${f.last7} in 7d · ${f.last30} in 30d`}
+                          {typeof delta === 'number' &&
+                            (delta >= 0 ? (
+                              <span className="text-emerald-600 dark:text-emerald-400 flex items-center">
+                                <TrendingUp className="w-3 h-3" />+{delta}%
+                              </span>
+                            ) : (
+                              <span className="text-rose-600 dark:text-rose-400 flex items-center">
+                                <TrendingDown className="w-3 h-3" />
+                                {delta}%
+                              </span>
+                            ))}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {!store.thermometer.hasBaseline7 && (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {isPt
+                      ? `Coletando histórico (${store.thermometer.historyDays} dia(s)); a variação aparece com 14 dias.`
+                      : `Collecting history (${store.thermometer.historyDays} day(s)); change appears after 14 days.`}
+                  </p>
+                )}
+                {store.thermometer.topSkills30.length > 0 && (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {isPt ? 'Mais pedidas (30d): ' : 'Most requested (30d): '}
+                    {store.thermometer.topSkills30.slice(0, 6).map((s) => s.skill).join(', ')}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
         {/* Loading State */}
         {loading ? (
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-10 text-center space-y-2">
@@ -554,8 +714,14 @@ export function DailyRadar({
               {/* Card Top Meta Bar */}
               <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/60 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                    {currentFocusCard.matchEstimate}% Match
+                  <span
+                    title={isPt ? 'Relevância: área, stack principal, requisitos cobertos e senioridade' : 'Relevance: role family, primary stack, covered requirements and seniority'}
+                    className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300"
+                  >
+                    {isPt ? `Relevância ${currentFocusCard.matchEstimate}%` : `${currentFocusCard.matchEstimate}% relevance`}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full border font-mono text-[10px] font-bold ${lanePill(currentFocusCard, isPt).cls}`}>
+                    {lanePill(currentFocusCard, isPt).label}
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 flex items-center gap-1">
                     <Clock className="w-3 h-3 text-emerald-500" />
@@ -607,6 +773,24 @@ export function DailyRadar({
                 <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed bg-zinc-50 dark:bg-zinc-950 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3.5">
                   {currentFocusCard.summary}
                 </p>
+
+                {(isPt ? currentFocusCard.rankReasonsPt : currentFocusCard.rankReasonsEn)?.length ? (
+                  <div data-testid="radar-rank-reasons" className="space-y-1">
+                    <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                      {isPt ? 'Por que esta vaga apareceu' : 'Why this job is here'}
+                    </p>
+                    <ul className="flex flex-wrap gap-1.5">
+                      {(isPt ? currentFocusCard.rankReasonsPt : currentFocusCard.rankReasonsEn)!.map((r) => (
+                        <li
+                          key={r}
+                          className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[11px] text-zinc-700 dark:text-zinc-300"
+                        >
+                          {r}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
 
                 {/* Matched & Missing Skills */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -756,8 +940,8 @@ export function DailyRadar({
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
                   {isPt
-                    ? 'A automação do Antigravity varre novas vagas automaticamente às 07:00 (America/Fortaleza), ou você pode atualizar agora mesmo com 0 tokens IA.'
-                    : 'The Antigravity automation scans fresh postings every morning at 07:00, or you can run a live 0-token scan right now.'}
+                    ? 'A automação das 07:00 varre novas vagas automaticamente, ou você pode atualizar agora mesmo com 0 tokens IA.'
+                    : 'The 07:00 automation scans fresh postings every morning, or you can run a live 0-token scan right now.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -770,6 +954,26 @@ export function DailyRadar({
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                   <span>{isPt ? 'Rodar Radar Agora (0 tok)' : 'Run Radar Now (0 tok)'}</span>
                 </button>
+                {laneFilter !== 'all' && allPendingItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setLaneFilter('all')}
+                    className="h-9 px-4 rounded-md border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    {isPt ? `Ver todas as faixas (${allPendingItems.length})` : `Show all lanes (${allPendingItems.length})`}
+                  </button>
+                )}
+                {canLoadMore && (
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                    className="h-9 px-4 rounded-md border border-emerald-500/40 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 flex items-center gap-1.5"
+                  >
+                    {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    <span>{isPt ? 'Carregar mais vagas' : 'Load more jobs'}</span>
+                  </button>
+                )}
                 {(likedItems.length > 0 || savedItems.length > 0) && (
                   <button
                     type="button"
@@ -843,6 +1047,11 @@ export function DailyRadar({
                           <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                             {item.matchEstimate}%
                           </span>
+                          {item.lane && (
+                            <span className={`px-2 py-0.5 rounded-full border font-mono text-[10px] font-bold ${lanePill(item, isPt).cls}`}>
+                              {lanePill(item, isPt).label}
+                            </span>
+                          )}
                           <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-[10px] font-medium text-zinc-600 dark:text-zinc-300">
                             {isPt ? item.freshnessLabelPt : item.freshnessLabelEn}
                           </span>
@@ -915,6 +1124,18 @@ export function DailyRadar({
                     </article>
                   );
                 })}
+                {listFilter === 'pending' && canLoadMore && (
+                  <button
+                    type="button"
+                    data-testid="radar-load-more-btn"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                    className="w-full h-9 rounded-md border border-zinc-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-1.5"
+                  >
+                    {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    <span>{isPt ? 'Carregar mais vagas (0 tok)' : 'Load more jobs (0 tok)'}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

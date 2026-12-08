@@ -2,6 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { computeInstantLocalPreScan } from './scoring';
 import { buildDeterministicExpressPitch, classifyApplicationRoute } from './expressQueueEngine';
+import {
+  buildCandidateRadarProfile,
+  compareByRelevance,
+  computeMarketThermometer,
+  interleaveLanes,
+  rankRadarJob,
+  recordMarketObservations,
+  type RadarRankResult,
+} from './radarRanking';
 import type {
   DailyRadarAction,
   DailyRadarStats,
@@ -133,6 +142,7 @@ export function recalculateDailyRadarStats(
     freshMatches: base?.freshMatches ?? pendingCount + likedCount + savedCount,
     skippedDismissed: base?.skippedDismissed ?? 0,
     skippedAlreadyApplied: base?.skippedAlreadyApplied ?? 0,
+    skippedOffStack: base?.skippedOffStack ?? 0,
     pendingCount,
     likedCount,
     savedCount,
@@ -151,11 +161,15 @@ export function mergeDailyRadarBatch(params: {
   totalScanned?: number;
   maxFreshItems?: number;
   nowMs?: number;
+  /** 'replace' (daily run: drops untriaged items from previous runs) or 'append' (load more). */
+  mode?: 'replace' | 'append';
+  feedCursor?: DailyRadarStore['feedCursor'];
 }): DailyRadarStore {
   const nowMs = params.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
+  const mode = params.mode || 'replace';
   const windowHours = Math.max(12, Math.min(168, Number(params.windowHours || 48)));
-  const maxFreshItems = Math.max(5, Math.min(40, Number(params.maxFreshItems || 25)));
+  const maxFreshItems = Math.max(5, Math.min(120, Number(params.maxFreshItems || 25)));
   const prev = params.existingStore || createEmptyDailyRadarStore(windowHours);
 
   const dismissedSet = new Set<string>(prev.dismissedKeys || []);
@@ -164,7 +178,6 @@ export function mergeDailyRadarBatch(params: {
     if (url) appliedSet.add(canonicalJobKey({ url }));
   }
 
-  // Keep existing triaged (liked / saved / dismissed) items + non-stale pending items
   const existingByKey = new Map<string, DailyRecommendationItem>();
   for (const item of prev.items || []) {
     existingByKey.set(item.canonicalKey, item);
@@ -173,14 +186,48 @@ export function mergeDailyRadarBatch(params: {
     }
   }
 
+  const profile = buildCandidateRadarProfile(params.resume);
+  const expBlob = (params.resume.experiences || [])
+    .flatMap((e) => [e.role, ...(e.bullets || [])])
+    .join(' ');
+  const cvBlob = `${params.resume.summary || ''} ${expBlob}`;
+
   let skippedDismissed = 0;
   let skippedAlreadyApplied = 0;
+  let skippedOffStack = 0;
 
-  // Partition candidate leads: strictly within freshness window first, then fallback recent if < 5 fresh
-  const strictFresh: ExploredJobLead[] = [];
-  const fallbackRecent: ExploredJobLead[] = [];
+  interface RankedLead {
+    lead: ExploredJobLead;
+    key: string;
+    jdText: string;
+    preScan: ReturnType<typeof computeInstantLocalPreScan>;
+    rank: RadarRankResult;
+    hoursAgo: number | null;
+    fresh: boolean;
+  }
+
+  // R4: every harvested job is a market observation, even the ones we hide.
+  const marketObservations = recordMarketObservations(
+    prev.marketObservations,
+    (params.leads || []).map((lead) => {
+      const jdText = [lead.title, lead.summary, lead.fullDescription || ''].filter(Boolean).join('\n');
+      const scan = computeInstantLocalPreScan(params.resume.skills || [], cvBlob, jdText);
+      return {
+        key: canonicalJobKey(lead),
+        title: lead.title,
+        description: jdText,
+        skills: [...scan.matchedSkills, ...scan.missingSkills],
+      };
+    }),
+    nowMs
+  );
+
+  const ranked: RankedLead[] = [];
+  const rankedKeys = new Set<string>();
   for (const lead of params.leads || []) {
     const key = canonicalJobKey(lead);
+    if (rankedKeys.has(key)) continue;
+    rankedKeys.add(key);
     if (dismissedSet.has(key)) {
       skippedDismissed += 1;
       continue;
@@ -191,42 +238,47 @@ export function mergeDailyRadarBatch(params: {
     }
     if (lead.trustVerdict === 'high_risk') continue;
 
-    if (isWithinFreshnessWindow(lead, windowHours, nowMs)) {
-      strictFresh.push(lead);
-    } else {
-      const hours = computePostedHoursAgo(lead, nowMs);
-      if (hours === null || hours <= Math.max(windowHours * 4, 336)) {
-        fallbackRecent.push(lead);
-      }
+    const hoursAgo = computePostedHoursAgo(lead, nowMs);
+    const fresh = hoursAgo !== null && hoursAgo <= windowHours;
+    if (!fresh && hoursAgo !== null && hoursAgo > Math.max(windowHours * 4, 336)) continue;
+
+    const jdText = [lead.title, lead.company, lead.location, lead.summary, lead.fullDescription || '']
+      .filter(Boolean)
+      .join('\n');
+    const preScan = computeInstantLocalPreScan(params.resume.skills || [], cvBlob, jdText);
+    const matchedForRank = preScan.matchedSkills.length > 0 ? preScan.matchedSkills : lead.matchedSkills || [];
+    const rank = rankRadarJob(profile, {
+      title: lead.title,
+      description: jdText,
+      matchedSkills: matchedForRank,
+      missingSkills: preScan.missingSkills,
+    });
+    if (rank.lane === 'off_stack') {
+      skippedOffStack += 1;
+      continue;
     }
+    ranked.push({ lead, key, jdText, preScan, rank, hoursAgo, fresh });
   }
 
-  const chosenLeads =
-    strictFresh.length >= 10
-      ? strictFresh.slice(0, maxFreshItems)
-      : [...strictFresh, ...fallbackRecent].slice(0, maxFreshItems);
+  // Freshness window first; older jobs only fill the feed when today's harvest is thin.
+  const freshRanked = ranked.filter((r) => r.fresh);
+  const pool = freshRanked.length >= 10 ? freshRanked : ranked;
+  pool.sort((a, b) =>
+    compareByRelevance(
+      { relevanceScore: a.rank.relevanceScore, postedHoursAgo: a.hoursAgo },
+      { relevanceScore: b.rank.relevanceScore, postedHoursAgo: b.hoursAgo }
+    )
+  );
+  const chosen = pool.slice(0, maxFreshItems);
 
   let freshMatches = 0;
   const freshItems: DailyRecommendationItem[] = [];
   const seenKeys = new Set<string>();
 
-  const expBlob = (params.resume.experiences || [])
-    .flatMap((e) => [e.role, ...(e.bullets || [])])
-    .join(' ');
-  const cvBlob = `${params.resume.summary || ''} ${expBlob}`;
-
-  for (const lead of chosenLeads) {
-    const key = canonicalJobKey(lead);
-    if (seenKeys.has(key)) continue;
+  for (const { lead, key, jdText, preScan, rank, hoursAgo } of chosen) {
     seenKeys.add(key);
-
     const prevItem = existingByKey.get(key);
-    const hoursAgo = computePostedHoursAgo(lead, nowMs);
     const labels = formatFreshnessLabels(hoursAgo);
-    const jdText = [lead.title, lead.company, lead.location, lead.summary, lead.fullDescription || '']
-      .filter(Boolean)
-      .join('\n');
-    const preScan = computeInstantLocalPreScan(params.resume.skills || [], cvBlob, jdText);
     const route = classifyApplicationRoute({
       url: lead.url,
       atsType: lead.atsType,
@@ -262,7 +314,8 @@ export function mergeDailyRadarBatch(params: {
       trustScore: typeof lead.trustScore === 'number' ? lead.trustScore : 85,
       trustVerdict: lead.trustVerdict || 'verified',
       eligibility: lead.eligibility,
-      matchEstimate: Math.max(lead.matchEstimate || 0, preScan.estimatedSkillsPercent || 0),
+      // Honest relevance (R1) replaces the old skill-only estimate.
+      matchEstimate: rank.relevanceScore,
       matchedSkills: matchedSkills.slice(0, 12),
       missingSkills: preScan.missingSkills.slice(0, 10),
       routeType: route.routeType,
@@ -273,44 +326,48 @@ export function mergeDailyRadarBatch(params: {
       status: prevItem ? prevItem.status : 'pending',
       discoveredAt: prevItem?.discoveredAt || nowIso,
       triagedAt: prevItem?.triagedAt,
+      lane: rank.lane,
+      relevanceScore: rank.relevanceScore,
+      roleFamily: rank.roleFamily,
+      primaryStack: rank.primaryStack,
+      rankReasonsPt: rank.rankReasonsPt,
+      rankReasonsEn: rank.rankReasonsEn,
     });
   }
 
-  // Retain previously liked/saved/dismissed items from earlier days (up to 120 rolling history)
+  // History: triaged items always; untriaged items too when appending (load more).
   const retainedHistory: DailyRecommendationItem[] = [];
+  const retainedPending: DailyRecommendationItem[] = [];
   for (const prevItem of prev.items || []) {
     if (seenKeys.has(prevItem.canonicalKey)) continue;
     if (prevItem.status === 'liked' || prevItem.status === 'saved' || prevItem.status === 'dismissed') {
       retainedHistory.push(prevItem);
+    } else if (mode === 'append' && prevItem.status === 'pending') {
+      retainedPending.push(prevItem);
     }
   }
 
-  // Sort fresh pending first by freshness + matchScore, then triaged history
-  freshItems.sort((a, b) => {
-    const aPending = a.status === 'pending' ? 0 : 1;
-    const bPending = b.status === 'pending' ? 0 : 1;
-    if (aPending !== bPending) return aPending - bPending;
-    const aHours = a.postedHoursAgo ?? 999;
-    const bHours = b.postedHoursAgo ?? 999;
-    const aRecentBucket = aHours <= windowHours ? 0 : 1;
-    const bRecentBucket = bHours <= windowHours ? 0 : 1;
-    if (aRecentBucket !== bRecentBucket) return aRecentBucket - bRecentBucket;
-    if (b.matchEstimate !== a.matchEstimate) return b.matchEstimate - a.matchEstimate;
-    return aHours - bHours;
-  });
+  const thermometer = computeMarketThermometer(marketObservations, profile, nowMs);
+  const allPending = [...retainedPending, ...freshItems.filter((i) => i.status === 'pending')];
+  const byRelevance = (a: DailyRecommendationItem, b: DailyRecommendationItem) => compareByRelevance(a, b);
+  const cvFitLane = allPending.filter((i) => i.lane !== 'adjacent').sort(byRelevance);
+  const adjacentLane = allPending.filter((i) => i.lane === 'adjacent').sort(byRelevance);
+  const orderedPending = interleaveLanes(cvFitLane, adjacentLane, thermometer.adjacentShare);
+  const triagedFresh = freshItems.filter((i) => i.status !== 'pending');
 
-  const mergedItems = [...freshItems, ...retainedHistory].slice(0, 120);
+  const mergedItems = [...orderedPending, ...triagedFresh, ...retainedHistory].slice(0, 240);
   const stats = recalculateDailyRadarStats(mergedItems, {
     totalScanned: params.totalScanned ?? params.leads.length,
     freshMatches,
     skippedDismissed,
     skippedAlreadyApplied,
   });
+  stats.skippedOffStack = skippedOffStack;
 
   return {
     version: DAILY_RADAR_VERSION,
-    lastRunAt: nowIso,
-    lastRunSource: params.source,
+    lastRunAt: mode === 'append' ? prev.lastRunAt || nowIso : nowIso,
+    lastRunSource: mode === 'append' ? prev.lastRunSource || params.source : params.source,
     windowHours,
     query: params.query,
     candidateLabel: params.resume.label || params.resume.basics?.fullName || 'Active CV',
@@ -323,6 +380,8 @@ export function mergeDailyRadarBatch(params: {
       resume: params.resume,
       updatedAt: nowIso,
     },
+    marketObservations,
+    feedCursor: params.feedCursor ?? prev.feedCursor,
   };
 }
 
@@ -362,6 +421,20 @@ export function applyDailyRadarAction(
   };
 }
 
+/**
+ * Client view of the store: drops the raw market observations (thousands of rows) and attaches
+ * the computed thermometer (R4) instead.
+ */
+export function toClientRadarView(store: DailyRadarStore, nowMs = Date.now()): DailyRadarStore {
+  const { marketObservations, ...rest } = store;
+  const resume = store.activeProfileSnapshot?.resume;
+  const profile = resume ? buildCandidateRadarProfile(resume) : null;
+  return {
+    ...rest,
+    thermometer: computeMarketThermometer(marketObservations, profile, nowMs),
+  };
+}
+
 export function loadDailyRadarStore(filePath = DEFAULT_STORE_FILE): DailyRadarStore {
   try {
     if (!fs.existsSync(filePath)) return createEmptyDailyRadarStore();
@@ -381,7 +454,8 @@ export function loadDailyRadarStore(filePath = DEFAULT_STORE_FILE): DailyRadarSt
 export function saveDailyRadarStore(store: DailyRadarStore, filePath = DEFAULT_STORE_FILE): void {
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(store, null, 2), 'utf8');
+    const { thermometer: _computedOnRead, ...persisted } = store;
+    fs.writeFileSync(filePath, JSON.stringify(persisted, null, 2), 'utf8');
   } catch {
     // Non-fatal persistence failure
   }

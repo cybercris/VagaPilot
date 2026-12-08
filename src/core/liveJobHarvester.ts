@@ -1,3 +1,4 @@
+import { detectRoleFamily } from './radarRanking';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeInstantLocalPreScan } from './scoring';
@@ -16,6 +17,8 @@ export interface HarvestJobsOptions {
   page?: number; // 1-indexed
   pageSize?: number; // defaults to 20
   limit?: number; // legacy alias for pageSize
+  /** Daily Radar adjacent lane (R3): keep AI/LLM roles that the frontend/fullstack domain filter would drop. */
+  allowAdjacentAi?: boolean;
 }
 
 export interface HarvestJobsResult {
@@ -938,7 +941,10 @@ export async function harvestLiveVerifiedJobs(
     }
 
     // Deep candidate archetype alignment filter (prevents Analytics/Cloud Governance/Backend-.NET noise for Frontend devs!)
-    const domainFit = evaluateDomainAlignment(archetype, item.title, item.description);
+    const domainFit =
+      options.allowAdjacentAi && detectRoleFamily(item.title, item.description) === 'ai'
+        ? { allowed: true, bonus: 6, label: 'IA (área adjacente)' }
+        : evaluateDomainAlignment(archetype, item.title, item.description);
     if (!domainFit.allowed) {
       filteredIrrelevantDomain += 1;
       continue;

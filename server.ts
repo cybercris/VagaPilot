@@ -61,7 +61,9 @@ import {
   loadDailyRadarStore,
   mergeDailyRadarBatch,
   saveDailyRadarStore,
+  toClientRadarView,
 } from './src/core/dailyRadarEngine.ts';
+import { harvestRadarLeads } from './src/core/dailyRadarHarvest.ts';
 import {
   decideInterviewSuggestion,
   loadInterviewSuggestionsStore,
@@ -939,7 +941,7 @@ async function createServer() {
   // v4.1 Daily Morning Job Radar (Integrated with Antigravity 07:00 Scheduled Automation)
   app.get('/api/recommendations/daily', (_req, res) => {
     const store = loadDailyRadarStore();
-    res.json(store);
+    res.json(toClientRadarView(store));
   });
 
   app.post('/api/recommendations/sync-profile', (req, res) => {
@@ -1000,49 +1002,86 @@ async function createServer() {
         (existing.activeProfileSnapshot?.query && existing.activeProfileSnapshot.query.length <= 42
           ? existing.activeProfileSnapshot.query
           : deriveCleanRadarQuery(activeResume));
-      const maxDaysOld = Math.max(1, Math.ceil(resolvedWindow / 24));
       const allAppliedUrls = Array.from(new Set([...(appliedUrls || [])]));
 
-      const [freshBatch, weekBatch] = await Promise.all([
-        harvestLiveVerifiedJobs({
-          resume: activeResume,
-          query: resolvedQuery,
-          market: 'Both',
-          workMode: 'Remote',
-          onlyBrazilEligible: true,
-          blockHighRiskScams: true,
-          maxDaysOld,
-          excludeAppliedUrls: allAppliedUrls,
-          page: 1,
-          pageSize: 25,
-        }),
-        harvestLiveVerifiedJobs({
-          resume: activeResume,
-          query: resolvedQuery,
-          market: 'Both',
-          workMode: 'Remote',
-          onlyBrazilEligible: true,
-          blockHighRiskScams: true,
-          maxDaysOld: Math.max(maxDaysOld, 14),
-          excludeAppliedUrls: allAppliedUrls,
-          page: 1,
-          pageSize: 25,
-        }),
-      ]);
+      const harvested = await harvestRadarLeads({
+        resume: activeResume,
+        query: resolvedQuery,
+        windowHours: resolvedWindow,
+        appliedUrls: allAppliedUrls,
+        page: 1,
+      });
 
       const updated = mergeDailyRadarBatch({
         existingStore: existing,
-        leads: [...freshBatch.jobs, ...weekBatch.jobs],
+        leads: harvested.leads,
         resume: activeResume,
         query: resolvedQuery,
         windowHours: resolvedWindow,
         source: 'manual',
         appliedUrls: allAppliedUrls,
-        totalScanned: Math.max(freshBatch.stats?.scannedTotal || 0, weekBatch.stats?.scannedTotal || 0),
-        maxFreshItems: 25,
+        totalScanned: harvested.totalScanned,
+        maxFreshItems: 40,
+        mode: 'replace',
+        feedCursor: {
+          query: resolvedQuery,
+          adjacentQueries: harvested.adjacentQueries,
+          nextPage: 2,
+          hasMore: harvested.hasMore,
+          updatedAt: new Date().toISOString(),
+        },
       });
       saveDailyRadarStore(updated);
-      res.json(updated);
+      res.json(toClientRadarView(updated));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // R2: infinite feed — next harvest page appended to the pending queue (0 LLM tokens).
+  app.post('/api/recommendations/load-more', async (req, res) => {
+    try {
+      const body = sanitizeIfRequested(req.body);
+      const { appliedUrls } = (body || {}) as { appliedUrls?: string[] };
+      const existing = loadDailyRadarStore();
+      const activeResume = existing.activeProfileSnapshot?.resume;
+      const cursor = existing.feedCursor;
+      if (!activeResume || !cursor) {
+        res.status(409).json({ error: 'Atualize o Radar primeiro para carregar mais vagas.' });
+        return;
+      }
+      if (!cursor.hasMore || cursor.nextPage > 20) {
+        res.json({ ...toClientRadarView(existing), loadMoreExhausted: true });
+        return;
+      }
+      const allAppliedUrls = Array.isArray(appliedUrls) ? appliedUrls.filter((u) => typeof u === 'string').slice(0, 500) : [];
+      const harvested = await harvestRadarLeads({
+        resume: activeResume,
+        query: cursor.query,
+        windowHours: existing.windowHours,
+        appliedUrls: allAppliedUrls,
+        page: cursor.nextPage,
+      });
+      const updated = mergeDailyRadarBatch({
+        existingStore: existing,
+        leads: harvested.leads,
+        resume: activeResume,
+        query: cursor.query,
+        windowHours: existing.windowHours,
+        source: 'manual',
+        appliedUrls: allAppliedUrls,
+        totalScanned: harvested.totalScanned,
+        maxFreshItems: 40,
+        mode: 'append',
+        feedCursor: {
+          ...cursor,
+          nextPage: cursor.nextPage + 1,
+          hasMore: harvested.hasMore,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      saveDailyRadarStore(updated);
+      res.json({ ...toClientRadarView(updated), loadMoreExhausted: !harvested.hasMore });
     } catch (err) {
       handleError(res, err);
     }
@@ -1062,7 +1101,7 @@ async function createServer() {
       const current = loadDailyRadarStore();
       const updated = applyDailyRadarAction(current, { jobId, action });
       saveDailyRadarStore(updated);
-      res.json(updated);
+      res.json(toClientRadarView(updated));
     } catch (err) {
       handleError(res, err);
     }

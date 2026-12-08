@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { harvestLiveVerifiedJobs } from '../src/core/liveJobHarvester';
+import { harvestRadarLeads } from '../src/core/dailyRadarHarvest';
 import {
   deriveCleanRadarQuery,
   loadDailyRadarStore,
@@ -70,46 +70,26 @@ async function runDailyCrawler(): Promise<void> {
       : deriveCleanRadarQuery(resume));
 
   const appliedUrls = loadAppliedUrlsFromHistory();
-  const maxDaysOld = Math.max(1, Math.ceil(windowHours / 24));
+  const harvested = await harvestRadarLeads({ resume, query, windowHours, appliedUrls, page: 1 });
 
-  const [freshBatch, weekBatch] = await Promise.all([
-    harvestLiveVerifiedJobs({
-      resume,
-      query,
-      market: 'Both',
-      workMode: 'Remote',
-      onlyBrazilEligible: true,
-      blockHighRiskScams: true,
-      maxDaysOld,
-      excludeAppliedUrls: appliedUrls,
-      page: 1,
-      pageSize: 25,
-    }),
-    harvestLiveVerifiedJobs({
-      resume,
-      query,
-      market: 'Both',
-      workMode: 'Remote',
-      onlyBrazilEligible: true,
-      blockHighRiskScams: true,
-      maxDaysOld: Math.max(maxDaysOld, 14),
-      excludeAppliedUrls: appliedUrls,
-      page: 1,
-      pageSize: 25,
-    }),
-  ]);
-
-  const combinedLeads = [...freshBatch.jobs, ...weekBatch.jobs];
   const nextStore = mergeDailyRadarBatch({
     existingStore: existing,
-    leads: combinedLeads,
+    leads: harvested.leads,
     resume,
     query,
     windowHours,
     source: sourceArg,
     appliedUrls,
-    totalScanned: Math.max(freshBatch.stats?.scannedTotal || 0, weekBatch.stats?.scannedTotal || 0),
-    maxFreshItems: 25,
+    totalScanned: harvested.totalScanned,
+    maxFreshItems: 40,
+    mode: 'replace',
+    feedCursor: {
+      query,
+      adjacentQueries: harvested.adjacentQueries,
+      nextPage: 2,
+      hasMore: harvested.hasMore,
+      updatedAt: new Date().toISOString(),
+    },
   });
 
   saveDailyRadarStore(nextStore);
@@ -124,6 +104,7 @@ async function runDailyCrawler(): Promise<void> {
       match: `${i.matchEstimate}%`,
       freshness: i.freshnessLabelPt,
       route: i.routeType,
+      lane: i.lane,
       url: i.url,
     }));
 
@@ -138,6 +119,7 @@ async function runDailyCrawler(): Promise<void> {
         elapsedMs,
         geminiTokensUsed: 0,
         stats: nextStore.stats,
+        adjacentQueries: harvested.adjacentQueries,
         topPending,
       },
       null,

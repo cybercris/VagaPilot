@@ -499,6 +499,19 @@ export async function refreshDailyRecommendationsApi(params: {
   return data as DailyRadarStore;
 }
 
+export async function loadMoreDailyRecommendationsApi(params: {
+  appliedUrls?: string[];
+}): Promise<DailyRadarStore & { loadMoreExhausted?: boolean }> {
+  const res = await fetch('/api/recommendations/load-more', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao carregar mais vagas.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao carregar mais vagas (${res.status})`);
+  return data as DailyRadarStore & { loadMoreExhausted?: boolean };
+}
+
 export async function actOnDailyRecommendationApi(params: {
   jobId: string;
   action: DailyRadarAction;
