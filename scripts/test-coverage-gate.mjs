@@ -34,6 +34,7 @@ const TEST_FILES = [
   'src/core/dailyRadarEngine.test.ts',
   'src/core/jobPageExtractor.test.ts',
   'src/core/interviewSyncEngine.test.ts',
+  'src/core/tailorGuards.test.ts',
   'firestore.rules.test.ts',
 ];
 
