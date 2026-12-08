@@ -461,7 +461,8 @@ export function CopilotDrawer({
                   {isPt ? 'Análise de Match (Deep Audit)' : 'Deterministic Match Analysis'}
                 </h3>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {isPt ? 'Gemini 4 Hydrogen · Score determinístico em TypeScript' : 'Gemini extracts evidence · TypeScript calculates score'}
+                  {isPt ? 'A IA extrai evidências · o score é calculado de forma determinística' : 'AI extracts evidence · score is calculated deterministically'}
+                  {currentEvidence?.modelUsed ? ` · ${currentEvidence.modelUsed}` : ''}
                 </p>
               </div>
               <button
@@ -478,7 +479,7 @@ export function CopilotDrawer({
                 )}
                 <span>
                   {analyzingMatch || deepAuditing
-                    ? `Hydrogen ${scanElapsedSec}s...`
+                    ? `${isPt ? 'Analisando' : 'Analyzing'} ${scanElapsedSec}s...`
                     : currentEvidence
                     ? (isPt ? 'Re-escanear' : 'Re-scan')
                     : (isPt ? 'Analisar Vaga' : 'Analyze Fit')}
@@ -502,7 +503,7 @@ export function CopilotDrawer({
                   <Target className="w-5 h-5 text-emerald-500 mx-auto" />
                   <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
                     {analyzingMatch || deepAuditing
-                      ? `Deep Hydrogen Audit Running (${scanElapsedSec}s)...`
+                      ? `${isPt ? 'Auditoria profunda em andamento' : 'Deep audit running'} (${scanElapsedSec}s)...`
                       : `Score ${activeResume.label} against ${activeJob.company}`}
                   </p>
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
@@ -553,7 +554,7 @@ export function CopilotDrawer({
                         </span>
                         {currentEvidence?.tier === 'deep' && (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                            Hydrogen Deep
+                            {isPt ? 'Auditoria profunda' : 'Deep audit'}
                           </span>
                         )}
                         <button
@@ -562,13 +563,13 @@ export function CopilotDrawer({
                           onClick={() => handleAnalyzeMatch('deep', true)}
                           data-testid="deep-audit-btn"
                           className="px-1.5 py-0.5 rounded text-[9px] font-medium border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                          title="Run fresh parallel verification with Gemini 4 Hydrogen (cached 7d)"
+                          title={isPt ? 'Rodar uma nova verificação completa (cache de 7 dias)' : 'Run a fresh full verification (cached for 7 days)'}
                         >
                           {deepAuditing
-                            ? 'Refining (Hydrogen)...'
+                            ? (isPt ? 'Refinando...' : 'Refining...')
                             : currentEvidence?.tier === 'deep'
-                            ? 'Re-audit (Hydrogen)'
-                            : 'Deep Audit (Hydrogen)'}
+                            ? (isPt ? 'Reauditar' : 'Re-audit')
+                            : (isPt ? 'Auditoria profunda' : 'Deep audit')}
                         </button>
                       </div>
                       <span

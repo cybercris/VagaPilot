@@ -158,6 +158,37 @@ export function generateResumePdf(
     y += 13;
   };
 
+  /**
+   * Bold title on the left with a right-aligned date on the same baseline. Long titles wrap
+   * inside the space left by the date, so they never run into it ("agents)in progress").
+   * Returns the y after the block.
+   */
+  const drawTitleWithRightDate = (
+    title: string,
+    date: string,
+    titleSize: number,
+    dateSize: number,
+    lineHeight: number
+  ) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(dateSize);
+    const dateWidth = date ? doc.getTextWidth(date) : 0;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(titleSize);
+    const titleWidth = Math.max(120, contentWidth - (date ? dateWidth + 14 : 0));
+    const lines = doc.splitTextToSize(title, titleWidth) as string[];
+    ensureSpace(lines.length * lineHeight + 10);
+    doc.setTextColor(15, 23, 42);
+    lines.forEach((line, idx) => doc.text(line, marginX, y + idx * lineHeight));
+    if (date) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(dateSize);
+      doc.setTextColor(100, 116, 139);
+      doc.text(date, pageWidth - marginX, y, { align: 'right' });
+    }
+    y += (lines.length - 1) * lineHeight;
+  };
+
   // Header: Full Name
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(20);
@@ -267,24 +298,13 @@ export function generateResumePdf(
     drawSectionHeading(isPt ? 'Experiência Profissional' : 'Experience');
     for (const exp of resume.experiences) {
       ensureSpace(34);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.2);
-      doc.setTextColor(15, 23, 42);
-      const roleHeader = exp.role || 'Role';
-      doc.text(roleHeader, marginX, y);
-
       const dateRange = [
         exp.startDate,
         exp.current ? (isPt ? 'Atual' : 'Present') : exp.endDate,
       ]
         .filter(Boolean)
         .join(' – ');
-      if (dateRange) {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.8);
-        doc.setTextColor(100, 116, 139);
-        doc.text(dateRange, pageWidth - marginX, y, { align: 'right' });
-      }
+      drawTitleWithRightDate(exp.role || 'Role', dateRange, 10.2, 8.8, 12.5);
       y += 12.5;
 
       const subLine = [exp.company, exp.location].filter(Boolean).join(' · ');
@@ -320,18 +340,9 @@ export function generateResumePdf(
     drawSectionHeading(isPt ? 'Formação Acadêmica' : 'Education');
     for (const ed of resume.education) {
       ensureSpace(24);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9.5);
-      doc.setTextColor(15, 23, 42);
       const title = [ed.degree, ed.field].filter(Boolean).join(' — ');
-      doc.text(title || ed.institution || 'Degree', marginX, y);
       const dates = [ed.startDate, ed.endDate].filter(Boolean).join(' – ');
-      if (dates) {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.5);
-        doc.setTextColor(100, 116, 139);
-        doc.text(dates, pageWidth - marginX, y, { align: 'right' });
-      }
+      drawTitleWithRightDate(title || ed.institution || 'Degree', dates, 9.5, 8.5, 12);
       y += 12;
       if (ed.institution) {
         doc.setFont('helvetica', 'normal');

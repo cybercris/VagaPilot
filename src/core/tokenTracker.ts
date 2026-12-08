@@ -163,7 +163,7 @@ export const ACTION_TOKEN_ESTIMATES: ActionTokenEstimate[] = [
   },
   {
     actionKey: 'match_deep',
-    actionLabel: 'Deep Audit (Hydrogen)',
+    actionLabel: 'Deep audit',
     typicalTokens: '~4.5k – 7.5k tokens',
     model: 'gemini-4-hydrogen',
     note: 'Auditoria profunda de alta precisão (cache 24h = 0 tokens na revisita).',
@@ -217,7 +217,7 @@ export function resolveActionFromRoute(routePath: string, body?: Record<string, 
   if (p.includes('/match')) {
     const isDeep = body?.mode !== 'fast';
     return isDeep
-      ? { actionKey: 'match_deep', actionLabel: 'Deep Audit (Hydrogen)' }
+      ? { actionKey: 'match_deep', actionLabel: 'Deep audit' }
       : { actionKey: 'match_fast', actionLabel: 'Match Rápido da Vaga' };
   }
   if (p.includes('/autofill')) return { actionKey: 'autofill_ai', actionLabel: 'Autofill IA (Perguntas de Triagem)' };

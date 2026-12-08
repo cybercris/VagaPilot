@@ -1413,7 +1413,7 @@ async function createServer() {
     }
   });
 
-  // 1. Match Evidence Analysis (Optimized Phases 1-3: Boilerplate Strip + Lean Schema + Parallel Hydrogen Deep Audit + 7-day Disk Cache)
+  // 1. Match Evidence Analysis (Optimized Phases 1-3: Boilerplate Strip + Lean Schema + Parallel Deep Audit + 7-day Disk Cache)
   app.post('/api/ai/match', async (req, res) => {
     const startedAt = Date.now();
     try {
@@ -1441,7 +1441,7 @@ async function createServer() {
         .digest('hex');
 
       if (!forceRefresh) {
-        // Always prefer a cached Hydrogen deep audit when available (0ms & 0 tokens!)
+        // Always prefer a cached deep audit when available (0ms & 0 tokens!)
         // Cache entries remember which model really produced them (Claude or Gemini);
         // legacy entries without the marker fall back to the historical default label.
         const deepHit = getMatchCache(deepCacheKey) as Record<string, unknown> | null | undefined;
@@ -3361,7 +3361,7 @@ ${JSON.stringify({
         },
       };
 
-      // Fast Truth-Locked Reasoning Tier (flash-lite LOW ~5s by default, optional deepMode -> Hydrogen LOW)
+      // Fast Truth-Locked Reasoning Tier (flash-lite LOW ~5s by default, optional deepMode -> deep tier LOW)
       const tailorModel = body?.deepMode ? MODEL_NAME : FAST_MATCH_MODEL;
       const response = await generateWithRetry(ai, {
         model: tailorModel,

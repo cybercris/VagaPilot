@@ -8,9 +8,9 @@
  *   - Real Job Live DOM (Job #0): https://www.assuresoft.com/careers/open-positions/jobs/e_board/4730866006?gh_jid=4730866006
  *       -> Verifies Country (Residence), <select> English level (C1), Monthly USD salary,
  *          <input type="file"> PDF DataTransfer attachment, and Drupal honeypot protection
- *   - Scenario 1 (Job #1): LinkedIn Post -> Recruiter Email + Truth-Locked Honest CV Tailor (Hydrogen)
+ *   - Scenario 1 (Job #1): LinkedIn Post -> Recruiter Email + Truth-Locked Honest CV Tailor
  *   - Scenario 2 (Job #2): Explore Jobs / Hiring.cafe + AI Discovery + Ashby EN 1-Click Autofill & Apply
- *   - Scenario 3 (Job #3): Live Hydrogen Match Score + Short Human Cover Note (<=155w, cliché-free) + Career Chat + Gupy PT-BR Apply
+ *   - Scenario 3 (Job #3): Live Deep Audit Match Score + Short Human Cover Note (<=155w, cliché-free) + Career Chat + Gupy PT-BR Apply
  *   - Core Workspaces: Resume Studio + ATS Parser, Job Tracker Kanban & Table, Mock Interview, QA & Drive, Settings & LGPD
  *   - Android Mobile (390x844): Responsive Layout + Web Share Target (?shared=1)
  *
@@ -284,7 +284,7 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl, geminiConfigur
   });
 
   // =========================================================================
-  // SCENARIO 1 (Job #1): LinkedIn Post -> Recruiter Email + Honest CV Tailor (Hydrogen)
+  // SCENARIO 1 (Job #1): LinkedIn Post -> Recruiter Email + Honest CV Tailor
   // =========================================================================
   await recordCheck('scenario1_linkedin_email_and_honest_tailor', 'Scenario 1: LinkedIn Email Apply (Job #1)', async () => {
     await page.getByRole('button', { name: 'Email Apply' }).click();
@@ -306,13 +306,13 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl, geminiConfigur
     if (!subjVal || subjVal.length < 10) throw new Error('Email subject was not drafted');
     if (!bodyVal || bodyVal.length < 40) throw new Error('Email body was not drafted');
 
-    // Run Truth-Locked Honest CV Tailoring (Gemini 4 Hydrogen LOW)
+    // Run Truth-Locked Honest CV Tailoring (fast tier)
     await page.getByRole('button', { name: 'Tailor CV Honestly' }).click();
     await page.waitForSelector('text=Truth-Locked Tailoring Complete', { timeout: 55000 });
     await page.waitForSelector('text=Honestly Tailored PDF');
-    await snap('01-scenario1-linkedin-email-apply.png', 'LinkedIn Post -> Recruiter Email & Honest Tailored CV PDF (Hydrogen)', 'Scenario 1: LinkedIn Email Apply (Job #1)');
+    await snap('01-scenario1-linkedin-email-apply.png', 'LinkedIn Post -> Recruiter Email & Honest Tailored CV PDF', 'Scenario 1: LinkedIn Email Apply (Job #1)');
 
-    return 'Extracted ' + toVal + ' | Subject: "' + subjVal + '" | Truth-Locked CV PDF generated via Hydrogen (gated behind Gmail confirmation modal)';
+    return 'Extracted ' + toVal + ' | Subject: "' + subjVal + '" | Truth-Locked CV PDF generated (gated behind Gmail confirmation modal)';
   });
 
   // =========================================================================
@@ -362,7 +362,7 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl, geminiConfigur
   });
 
   // =========================================================================
-  // SCENARIO 3 (Job #3): Hydrogen Live Match Score + Authentic Short Cover Note + Gupy PT-BR Apply
+  // SCENARIO 3 (Job #3): Live Deep Audit Match Score + Authentic Short Cover Note + Gupy PT-BR Apply
   // =========================================================================
   await recordCheck('scenario3_hydrogen_match_and_gupy_apply', 'Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)', async () => {
     await page.getByRole('button', { name: 'Gupy Brazil (PT-BR)' }).click();
@@ -382,7 +382,7 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl, geminiConfigur
       const m = (aside?.innerText || '').match(/\\b(\\d{1,3})%/);
       return m ? m[0] : 'computed';
     });
-    await snap('04-scenario3-match-score.png', 'Gemini 4 Hydrogen Match Score (' + scoreText + ' in ' + matchElapsed + 's)', 'Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)');
+    await snap('04-scenario3-match-score.png', 'Deep Audit Match Score (' + scoreText + ' in ' + matchElapsed + 's)', 'Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)');
 
     // Now test Authentic Short Cover Note (must be <= 155 words, zero AI clichés!)
     await page.getByRole('tab', { name: 'Cover Letter' }).click();
@@ -414,7 +414,7 @@ function buildBrowserScript(baseUrl, artifactsDir, assuresoftUrl, geminiConfigur
     await page.waitForSelector('text=marked Applied', { timeout: 15000 });
     await snap('06-scenario3-gupy-applied.png', 'Job #3 Applied via Gupy PT-BR 1-Click Autofill & Submit', 'Scenario 3: Match Score, Short Cover Note & Gupy PT-BR (Job #3)');
 
-    return 'Hydrogen Match Score=' + scoreText + ' (' + matchElapsed + 's) | Human Cover Note=' + wordCount + ' words (0 clichés) | Gupy PT-BR autofilled & submitted';
+    return 'Deep Audit Match Score=' + scoreText + ' (' + matchElapsed + 's) | Human Cover Note=' + wordCount + ' words (0 clichés) | Gupy PT-BR autofilled & submitted';
   });
 
   // =========================================================================
@@ -639,7 +639,7 @@ async function main() {
     },
     {
       id: 'scenario-1-linkedin',
-      title: 'Job #1 — LinkedIn Post → Email Apply + Honest CV Tailor (Hydrogen)',
+      title: 'Job #1 — LinkedIn Post → Email Apply + Honest CV Tailor',
       match: (c) => (c.scenario || '').includes('Scenario 1'),
     },
     {
@@ -649,7 +649,7 @@ async function main() {
     },
     {
       id: 'scenario-3-match-gupy',
-      title: 'Job #3 — Hydrogen Match Score + Short Human Cover Note + Gupy PT-BR Apply',
+      title: 'Job #3 — Deep Audit Match Score + Short Human Cover Note + Gupy PT-BR Apply',
       match: (c) => (c.scenario || '').includes('Scenario 3'),
     },
   ];

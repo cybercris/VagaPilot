@@ -2802,7 +2802,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
 
     if (!forceRefresh && state.scanCache[cacheKey]) {
       const hit = state.scanCache[cacheKey];
-      // Use instant local cache when it already satisfies the requested tier (or is a deep Hydrogen audit)
+      // Use instant local cache when it already satisfies the requested tier (or is a deep audit)
       if (mode !== 'deep' || hit.evidence?.tier === 'deep') {
         if (state.currentNormalizedUrl === targetNormUrl) {
           state.matchEvidence = hit.evidence;

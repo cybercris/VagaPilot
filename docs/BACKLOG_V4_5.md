@@ -55,10 +55,10 @@ Honest gaps: (1) the 07:00 grounded search was not verified live: the Gemini key
 
 Also carried over:
 - ✅ Ready: 07:00 Daily Radar via Windows Task Scheduler (`scripts/windows/register-daily-radar-task.ps1`) and the 23:00 interview sync prompt, both in [`AUTOMATIONS.md`](./AUTOMATIONS.md). The classifier now reads LinkedIn message-notification e-mails (`messages-noreply@linkedin.com`) as DMs instead of discarding them as digests. Registering the tasks waits for Cris's OK.
-- Coverage gaps: `googleWorkspaceService.ts`, `liveJobHarvester.ts`, `resumePdfGenerator.ts`, `storage.ts`.
+- ✅ Partially closed: `resumePdfGenerator.ts` 19% → 96% and `googleWorkspaceService.ts` 61% → 93% lines (mocked `fetch`, fictional data). Still open: `liveJobHarvester.ts` (42%) and `storage.ts` (50%); both need network/Firestore fakes.
 
 ## Also found while triaging (not reported)
 
-- `resumePdfGenerator.ts`: in the generated EN PDF the postgraduate title overlaps its date ("agents)in progress") — long titles are not wrapped before the right-aligned date.
-- Match prompt calls the model "Gemini 4 Hydrogen" in user-facing loading text; provider-specific branding should come from the provider layer.
+- ✅ Fixed: `resumePdfGenerator.ts` now wraps long role/degree titles before the right-aligned date (`drawTitleWithRightDate`). Original report: in the generated EN PDF the postgraduate title overlaps its date ("agents)in progress") — long titles are not wrapped before the right-aligned date.
+- ✅ Fixed: the Match tab, token tracker and QA labels now use provider-neutral PT/EN copy ("Auditoria profunda" / "Deep audit") and show the model that actually answered (`modelUsed`). Original report: match prompt calls the model "Gemini 4 Hydrogen" in user-facing loading text; provider-specific branding should come from the provider layer.
 </content>
