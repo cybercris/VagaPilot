@@ -273,12 +273,23 @@
 
 ---
 
-### `v4.2.0` — Motor de Match Analysis Calibrado (Benchmark OwlApply: 3 Níveis de Criticidade, Skills Graduais, Extrator Verbatim 0-Token & Fallback 503) *(Versão Atual)*
+### `v4.2.0` — Motor de Match Analysis Calibrado (Benchmark OwlApply: 3 Níveis de Criticidade, Skills Graduais, Extrator Verbatim 0-Token & Fallback 503) (`6bf3814`)
 - **Prompt-chave:**
   - Comparar o motor de Match Analysis do VagaPilot contra o OwlApply na vaga real da **BHG Financial (RemoteOK)** e em outras vagas reais (**QuintoAndar Greenhouse**, **Canonical Jobicy**), alinhando extração DOM/URL e calibrando o scoring para capturar 100% das informações sem inflacionar notas.
 - **Estado entregue & verificado:**
   - **Extrator Verbatim 0-Token (`src/core/jobPageExtractor.ts`, `jobPageExtractor.test.ts`, `/api/ai/fetch-job-url`):** substituiu o resumo com perda do `urlContext` por extração HTML→Texto verbatim SSRF-safe (preferindo `.markdown` de `8.965` chars sobre JSON-LD truncado do RemoteOK, `<900ms`, `0` tokens Gemini); elevou a captura da BHG Financial de `10`→**`18/18` Requisitos** e `7`→**`24/24` Responsabilidades** (paridade exata 1-para-1 com OwlApply) e no QuintoAndar de `6`→**`14` Requisitos** (detectando requisito crítico eliminatório PcD).
   - **Scoring Calibrado (`src/core/scoring.ts`, `scoring.test.ts`, `server.ts` `hydrogen-v8::`, `CopilotDrawer.tsx`, `chromeExtensionSidepanel.ts` `v4.2.0`):** criticidade em 3 níveis (`Crítico 2.0x` · `Importante 1.5x` · `Desejável 1.0x`), skills graduais (`strong 1.0` · `partial 0.5` · `missing 0.0` com pílula âmbar `◐`), catálogo expandido (`Azure`, `GCP`, `SQL Server`, `Entity Framework Core`, `ASP.NET Core`, `Background Jobs`, `SFTP`, `Linux`), regra anti-inferência/anti-duplicação Req×Resp, seletores DOM dedicados no Side Panel (`remoteok.com`, `hiring.cafe`, `linkedin.com`) e fallback determinístico local `<10ms` em picos `429/503`.
+
+---
+
+### `v4.3.0` — Dados 100% Reais (Zero Mock + Purga Firestore), Prévia Inline de PDF no Gmail, Auto-Idioma PT/EN + Dual Attach, Cache de ATS Audit & Detalhes Completos no Tracker *(Versão Atual)*
+- **Prompt-chave:**
+  - Remover todos os dados mockados (`track-seed-*` / Linearity Labs Greenhouse falso em "Entrevista" e Lucas Ferreira) inclusive limpando vazamentos no Firestore; adicionar prévia real do PDF antes de enviar pelo Gmail com auto-seleção de idioma PT-BR/EN, opção de enviar PDF original ou PT+EN juntos e nomes de arquivo concisos; persistir ATS Audit por fingerprint do CV; corrigir nome de arquivo na tradução para PT-BR (`ENG` → `PTBR`); e expor link direto + data de aplicação + localização nos detalhes de `Minhas Candidaturas`.
+- **Estado entregue & verificado:**
+  - **Zero Dados Mockados (`App.tsx`):** removida toda injeção automática de `createStarterTrackedJobs` e `createSampleSeniorFullStackResume` e adicionada purga automática de `track-seed-*` / `cv-sample-senior-en` no `localStorage` e Firestore.
+  - **Gmail Preview, Idioma Coerente & PDF Modern (`LinkedInEmailApply.tsx`, `resumePdfGenerator.ts`, `gmailService.ts`):** prévia inline `<iframe src={blobUrl}>` no card e no modal de confirmação do Gmail, auto-seleção do CV no idioma da vaga, preservação dos bytes do PDF original (`rawPdfBase64`) por padrão, envio duplo opcional `PT-BR + EN` em `multipart/mixed`, nomes concisos (`Cristiano_Soares_PTBR.pdf` / `Cristiano_Soares_ENG.pdf`) e tipografia `Modern` emerald no `jsPDF`.
+  - **ATS Audit Persistente & Tradução Limpa (`ResumeStudio.tsx`):** cache em `localStorage` por fingerprint de conteúdo do CV (`0ms` / `0` tokens ao revisitar sem editar) e renomeação correta `ENG → PTBR` + limpeza de `rawPdfBase64` ao traduzir.
+  - **Tracker Completo (`JobTracker.tsx`):** campos de **Link Direto da Vaga** (com botão 1-clique *Abrir vaga original*), **Data de Aplicação (`appliedAt`)** e **Localização** nos detalhes da candidatura.
 
 ---
 

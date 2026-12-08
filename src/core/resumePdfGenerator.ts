@@ -6,6 +6,7 @@ export interface GeneratedResumePdf {
   base64: string;
   blob: Blob;
   byteLength: number;
+  isOriginalUploadedPdf?: boolean;
 }
 
 function slugifyAscii(value: string): string {
@@ -14,16 +15,107 @@ function slugifyAscii(value: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 48);
+    .slice(0, 36);
 }
 
 /**
- * Generates a clean, ATS-friendly, selectable-text PDF directly in the browser
- * for attaching to recruiter emails or downloading for inspection.
+ * Produces a clean, concise, recruiter-friendly PDF filename (e.g. `Cristiano_Soares_PTBR.pdf`
+ * or `Cristiano_Soares_EN.pdf`) instead of verbose role-concatenated filenames.
+ */
+export function buildCleanResumePdfFilename(
+  resume: Pick<ResumeProfile, 'basics' | 'language' | 'sourcePdfName'>,
+  opts?: { tailored?: boolean; preferSourceName?: boolean }
+): string {
+  const isPt = String(resume.language || '').toLowerCase().startsWith('pt');
+  const langTag = isPt ? 'PTBR' : 'ENG';
+  if (opts?.preferSourceName && resume.sourcePdfName && resume.sourcePdfName.trim()) {
+    const cleanSource = resume.sourcePdfName
+      .trim()
+      .replace(/\.pdf$/i, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/_+/g, '_')
+      .slice(0, 48);
+    if (cleanSource) return `${cleanSource}.pdf`;
+  }
+  const nameSlug = slugifyAscii(resume.basics?.fullName || 'Resume') || 'Resume';
+  return opts?.tailored ? `${nameSlug}_${langTag}_CV.pdf` : `${nameSlug}_${langTag}.pdf`;
+}
+
+/**
+ * Rewrites a translated resume's `sourcePdfName` so translating `Cristiano_Soares_ENG.pdf`
+ * to Portuguese saves as `Cristiano_Soares_PTBR.pdf` (and vice-versa).
+ */
+export function buildTranslatedPdfFilename(
+  sourcePdfName: string | undefined,
+  fullName: string | undefined,
+  targetLang: 'en' | 'pt-BR'
+): string {
+  const targetTag = targetLang === 'pt-BR' ? 'PTBR' : 'ENG';
+  const raw = String(sourcePdfName || '').trim();
+  if (raw) {
+    const base = raw.replace(/\.pdf$/i, '');
+    if (/(?:^|[_-])(eng|en|en[_-]?us|pt|ptbr|pt[_-]?br)(?:$|[_-])/i.test(base)) {
+      const replaced = base.replace(
+        /(^|[_-])(eng|en|en[_-]?us|pt|ptbr|pt[_-]?br)(?=$|[_-])/gi,
+        `$1${targetTag}`
+      );
+      return `${replaced}.pdf`;
+    }
+    return `${base}_${targetTag}.pdf`;
+  }
+  const nameSlug = slugifyAscii(fullName || 'Resume') || 'Resume';
+  return `${nameSlug}_${targetTag}.pdf`;
+}
+
+export function base64ToPdfBlob(rawBase64: string): { blob: Blob; byteLength: number; cleanBase64: string } {
+  const cleanBase64 = rawBase64.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+  const binary = atob(cleanBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return {
+    blob: new Blob([bytes], { type: 'application/pdf' }),
+    byteLength: bytes.byteLength,
+    cleanBase64,
+  };
+}
+
+/**
+ * Returns the original uploaded PDF bytes (preserving 100% of original typography/layout)
+ * when available and requested, otherwise generates a Modern ATS-friendly PDF.
+ */
+export function buildAttachmentFromResume(
+  resume: ResumeProfile,
+  opts?: { preferOriginalPdf?: boolean; tailored?: boolean }
+): GeneratedResumePdf {
+  const preferOriginal = opts?.preferOriginalPdf !== false && !opts?.tailored;
+  if (preferOriginal && resume.rawPdfBase64 && resume.rawPdfBase64.trim().length > 100) {
+    try {
+      const { blob, byteLength, cleanBase64 } = base64ToPdfBlob(resume.rawPdfBase64);
+      return {
+        filename: buildCleanResumePdfFilename(resume, { preferSourceName: true }),
+        base64: cleanBase64,
+        blob,
+        byteLength,
+        isOriginalUploadedPdf: true,
+      };
+    } catch {
+      // Fall back to generated Modern PDF if base64 is corrupt
+    }
+  }
+  return generateResumePdf(resume, undefined, { tailored: opts?.tailored });
+}
+
+/**
+ * Generates a refined, Modern emerald-accented ATS-friendly selectable-text PDF
+ * (matching the clean visual hierarchy of Resume Studio's Modern preview)
+ * with clickable LinkedIn/GitHub hyperlinks and concise recruiter-friendly filenames.
  */
 export function generateResumePdf(
   resume: ResumeProfile,
-  targetRoleHint?: string
+  _targetRoleHint?: string,
+  opts?: { tailored?: boolean }
 ): GeneratedResumePdf {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -37,7 +129,11 @@ export function generateResumePdf(
   const marginTop = 44;
   const marginBottom = 42;
   const contentWidth = pageWidth - marginX * 2;
-  const isPt = resume.language.toLowerCase().startsWith('pt');
+  const isPt = String(resume.language || '').toLowerCase().startsWith('pt');
+  const isModern = resume.template !== 'simple';
+
+  // Emerald brand accent matching ResumeStudio "Modern" template
+  const accentRgb: [number, number, number] = isModern ? [4, 120, 87] : [17, 24, 39];
 
   let y = marginTop;
 
@@ -50,60 +146,89 @@ export function generateResumePdf(
 
   const drawSectionHeading = (title: string) => {
     ensureSpace(28);
-    y += 8;
+    y += 10;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
-    doc.setTextColor(17, 24, 39);
+    doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
     doc.text(title.toUpperCase(), marginX, y);
     y += 4;
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.75);
+    doc.setDrawColor(isModern ? 167 : 203, isModern ? 243 : 213, isModern ? 208 : 225);
+    doc.setLineWidth(0.85);
     doc.line(marginX, y, pageWidth - marginX, y);
-    y += 12;
+    y += 13;
   };
 
   // Header: Full Name
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
+  doc.setFontSize(20);
   doc.setTextColor(15, 23, 42);
   doc.text(resume.basics.fullName || 'Candidate Name', marginX, y);
   y += 16;
 
-  // Headline
+  // Headline (emerald accent in Modern template)
   if (resume.basics.headline) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10.5);
-    doc.setTextColor(51, 65, 85);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.2);
+    doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
     const headlineLines = doc.splitTextToSize(resume.basics.headline, contentWidth) as string[];
     for (const line of headlineLines) {
       ensureSpace(14);
       doc.text(line, marginX, y);
-      y += 13;
+      y += 13.5;
     }
+    y += 2;
   }
 
-  // Contact line
-  const contactParts = [
-    resume.basics.location,
-    resume.basics.phone,
-    resume.basics.email,
-    resume.basics.linkedin,
-    resume.basics.github,
-    resume.basics.portfolio,
-  ]
+  // Contact line with clickable hyperlinks for LinkedIn / GitHub / Portfolio
+  const plainContact = [resume.basics.location, resume.basics.email, resume.basics.phone]
     .map((v) => (v || '').trim())
     .filter(Boolean);
+  const linkItems: Array<{ label: string; url: string }> = [];
+  if (resume.basics.linkedin?.trim()) {
+    const raw = resume.basics.linkedin.trim();
+    linkItems.push({ label: 'LinkedIn', url: /^https?:\/\//i.test(raw) ? raw : `https://${raw}` });
+  }
+  if (resume.basics.github?.trim()) {
+    const raw = resume.basics.github.trim();
+    linkItems.push({ label: 'GitHub', url: /^https?:\/\//i.test(raw) ? raw : `https://${raw}` });
+  }
+  if (resume.basics.portfolio?.trim()) {
+    const raw = resume.basics.portfolio.trim();
+    linkItems.push({ label: 'Portfolio', url: /^https?:\/\//i.test(raw) ? raw : `https://${raw}` });
+  }
 
-  if (contactParts.length > 0) {
+  if (plainContact.length > 0 || linkItems.length > 0) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
+    doc.setFontSize(8.8);
     doc.setTextColor(71, 85, 105);
-    const contactLines = doc.splitTextToSize(contactParts.join('  |  '), contentWidth) as string[];
-    for (const line of contactLines) {
-      ensureSpace(12);
-      doc.text(line, marginX, y);
-      y += 11;
+    const contactPrefix = plainContact.join('  ·  ');
+    let cursorX = marginX;
+    if (contactPrefix) {
+      const prefixWidth = doc.getTextWidth(contactPrefix);
+      if (prefixWidth < contentWidth - 130) {
+        doc.text(contactPrefix, cursorX, y);
+        cursorX += prefixWidth;
+      } else {
+        const lines = doc.splitTextToSize(contactPrefix, contentWidth) as string[];
+        for (const l of lines) {
+          doc.text(l, marginX, y);
+          y += 11.5;
+        }
+        cursorX = marginX;
+      }
     }
+    linkItems.forEach((lk, idx) => {
+      const sep = cursorX > marginX ? '  ·  ' : idx > 0 ? '  ·  ' : '';
+      if (sep) {
+        doc.setTextColor(100, 116, 139);
+        doc.text(sep, cursorX, y);
+        cursorX += doc.getTextWidth(sep);
+      }
+      doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.textWithLink(lk.label, cursorX, y, { url: lk.url });
+      cursorX += doc.getTextWidth(lk.label);
+    });
+    y += 12;
   }
 
   // Professional Summary
@@ -116,36 +241,36 @@ export function generateResumePdf(
     for (const line of summaryLines) {
       ensureSpace(13);
       doc.text(line, marginX, y);
-      y += 12.5;
+      y += 13;
     }
-    y += 4;
+    y += 3;
   }
 
   // Skills
   if (resume.skills && resume.skills.length > 0) {
-    drawSectionHeading(isPt ? 'Competências Técnicas' : 'Technical Skills');
+    drawSectionHeading(isPt ? 'Habilidades' : 'Technical Skills');
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.2);
     doc.setTextColor(30, 41, 59);
-    const skillText = resume.skills.filter(Boolean).join(' • ');
+    const skillText = resume.skills.filter(Boolean).join(' · ');
     const skillLines = doc.splitTextToSize(skillText, contentWidth) as string[];
     for (const line of skillLines) {
       ensureSpace(13);
       doc.text(line, marginX, y);
-      y += 12.5;
+      y += 12.8;
     }
-    y += 4;
+    y += 3;
   }
 
   // Work Experience
   if (resume.experiences && resume.experiences.length > 0) {
-    drawSectionHeading(isPt ? 'Experiência Profissional' : 'Work Experience');
+    drawSectionHeading(isPt ? 'Experiência Profissional' : 'Experience');
     for (const exp of resume.experiences) {
       ensureSpace(34);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(10.2);
       doc.setTextColor(15, 23, 42);
-      const roleHeader = `${exp.role || 'Role'}${exp.company ? ` — ${exp.company}` : ''}`;
+      const roleHeader = exp.role || 'Role';
       doc.text(roleHeader, marginX, y);
 
       const dateRange = [
@@ -156,34 +281,35 @@ export function generateResumePdf(
         .join(' – ');
       if (dateRange) {
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.5);
+        doc.setFontSize(8.8);
         doc.setTextColor(100, 116, 139);
         doc.text(dateRange, pageWidth - marginX, y, { align: 'right' });
       }
-      y += 12;
+      y += 12.5;
 
-      if (exp.location) {
-        doc.setFont('helvetica', 'italic');
-        doc.setFontSize(8.5);
-        doc.setTextColor(100, 116, 139);
-        doc.text(exp.location, marginX, y);
-        y += 11;
+      const subLine = [exp.company, exp.location].filter(Boolean).join(' · ');
+      if (subLine) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(71, 85, 105);
+        doc.text(subLine, marginX, y);
+        y += 12.5;
       }
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9.2);
+      doc.setFontSize(9.3);
       doc.setTextColor(30, 41, 59);
       for (const bullet of exp.bullets || []) {
         const cleanBullet = String(bullet || '').trim();
         if (!cleanBullet) continue;
         const wrapped = doc.splitTextToSize(cleanBullet, contentWidth - 14) as string[];
-        ensureSpace(wrapped.length * 12 + 3);
+        ensureSpace(wrapped.length * 12.5 + 3);
         doc.text('•', marginX + 2, y);
         wrapped.forEach((line, idx) => {
           doc.text(line, marginX + 12, y);
-          if (idx < wrapped.length - 1) y += 12;
+          if (idx < wrapped.length - 1) y += 12.5;
         });
-        y += 13;
+        y += 13.5;
       }
       y += 5;
     }
@@ -225,12 +351,12 @@ export function generateResumePdf(
     doc.setTextColor(30, 41, 59);
     const langLine = resume.languages
       .map((l) => `${l.name}${l.proficiency ? ` (${l.proficiency})` : ''}`)
-      .join('  •  ');
+      .join('  ·  ');
     const wrapped = doc.splitTextToSize(langLine, contentWidth) as string[];
     for (const line of wrapped) {
-      ensureSpace(12);
+      ensureSpace(12.5);
       doc.text(line, marginX, y);
-      y += 12;
+      y += 12.5;
     }
   }
 
@@ -243,15 +369,13 @@ export function generateResumePdf(
   }
   const base64 = btoa(binary);
   const blob = new Blob([bytes], { type: 'application/pdf' });
-
-  const nameSlug = slugifyAscii(resume.basics.fullName || 'Resume');
-  const roleSlug = targetRoleHint ? slugifyAscii(targetRoleHint) : slugifyAscii(resume.language || 'CV');
-  const filename = roleSlug ? `${nameSlug}_${roleSlug}.pdf` : `${nameSlug}_CV.pdf`;
+  const filename = buildCleanResumePdfFilename(resume, { tailored: opts?.tailored });
 
   return {
     filename,
     base64,
     blob,
     byteLength: bytes.byteLength,
+    isOriginalUploadedPdf: false,
   };
 }

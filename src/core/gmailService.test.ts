@@ -88,3 +88,36 @@ test('buildApplicationReceiptEmail creates structured PT-BR Gmail tracking recei
   assert.ok(mail.body.includes('https://www.brex.com/careers/8935856002?gh_jid=8935856002'));
   assert.ok(mail.body.includes('[VP-TRACK-ID: track-brex-1]'));
 });
+
+test('buildMimeEmailWithPdf supports attaching multiple PDFs (PT-BR + EN dual attachment)', () => {
+  const mime = buildMimeEmailWithPdf({
+    to: 'recruiter@company.com.br',
+    subject: 'Candidatura — Desenvolvedor Sênior',
+    body: 'Olá, seguem meus currículos em Português e Inglês.',
+    attachments: [
+      { filename: 'Cristiano_Soares_PTBR.pdf', base64: 'JVBERi0xLjQK' },
+      { filename: 'Cristiano_Soares_ENG.pdf', base64: 'JVBERi0xLjQK' },
+    ],
+  });
+  assert.ok(mime.includes('filename="Cristiano_Soares_PTBR.pdf"'));
+  assert.ok(mime.includes('filename="Cristiano_Soares_ENG.pdf"'));
+});
+
+test('buildCleanResumePdfFilename and buildTranslatedPdfFilename keep concise language-coherent names', async () => {
+  const { buildCleanResumePdfFilename, buildTranslatedPdfFilename } = await import('./resumePdfGenerator');
+  assert.equal(
+    buildCleanResumePdfFilename({
+      basics: { fullName: 'Cristiano Soares', headline: '', email: '', phone: '', location: '', linkedin: '', github: '', portfolio: '' },
+      language: 'pt-BR',
+    }),
+    'Cristiano_Soares_PTBR.pdf'
+  );
+  assert.equal(
+    buildTranslatedPdfFilename('Cristiano_Soares_ENG.pdf', 'Cristiano Soares', 'pt-BR'),
+    'Cristiano_Soares_PTBR.pdf'
+  );
+  assert.equal(
+    buildTranslatedPdfFilename('Cristiano_Soares_PTBR.pdf', 'Cristiano Soares', 'en'),
+    'Cristiano_Soares_ENG.pdf'
+  );
+});

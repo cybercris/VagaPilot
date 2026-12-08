@@ -1,3 +1,8 @@
+export interface EmailPdfAttachment {
+  filename: string;
+  base64: string;
+}
+
 export interface SendGmailParams {
   to: string;
   from?: string;
@@ -5,6 +10,7 @@ export interface SendGmailParams {
   body: string;
   pdfFilename?: string;
   pdfBase64?: string;
+  attachments?: EmailPdfAttachment[];
 }
 
 export interface GmailSendResult {
@@ -103,16 +109,25 @@ export function buildMimeEmailWithPdf(params: SendGmailParams): string {
   headers.push(`Subject: ${subject}`);
   headers.push('MIME-Version: 1.0');
 
-  if (params.pdfBase64 && params.pdfBase64.trim().length > 0) {
-    const boundary = `vagapilot_boundary_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-    const safeFilename = sanitizeAttachmentFilename(params.pdfFilename || 'Resume_CV.pdf');
-    const cleanPdfBase64 = wrapBase64Lines(
-      params.pdfBase64.replace(/^data:application\/pdf;base64,/i, '')
-    );
+  const allAttachments: EmailPdfAttachment[] = [];
+  if (Array.isArray(params.attachments) && params.attachments.length > 0) {
+    for (const att of params.attachments) {
+      if (att?.base64 && att.base64.trim().length > 0) {
+        allAttachments.push(att);
+      }
+    }
+  } else if (params.pdfBase64 && params.pdfBase64.trim().length > 0) {
+    allAttachments.push({
+      filename: params.pdfFilename || 'Resume_CV.pdf',
+      base64: params.pdfBase64,
+    });
+  }
 
+  if (allAttachments.length > 0) {
+    const boundary = `vagapilot_boundary_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
     headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
 
-    return [
+    const parts: string[] = [
       ...headers,
       '',
       `--${boundary}`,
@@ -121,16 +136,26 @@ export function buildMimeEmailWithPdf(params: SendGmailParams): string {
       '',
       bodyBase64,
       '',
-      `--${boundary}`,
-      `Content-Type: application/pdf; name="${safeFilename}"`,
-      `Content-Disposition: attachment; filename="${safeFilename}"`,
-      'Content-Transfer-Encoding: base64',
-      '',
-      cleanPdfBase64,
-      '',
-      `--${boundary}--`,
-      '',
-    ].join('\r\n');
+    ];
+
+    for (const att of allAttachments) {
+      const safeFilename = sanitizeAttachmentFilename(att.filename || 'Resume_CV.pdf');
+      const cleanPdfBase64 = wrapBase64Lines(
+        att.base64.replace(/^data:application\/pdf;base64,/i, '')
+      );
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: application/pdf; name="${safeFilename}"`,
+        `Content-Disposition: attachment; filename="${safeFilename}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        cleanPdfBase64,
+        ''
+      );
+    }
+
+    parts.push(`--${boundary}--`, '');
+    return parts.join('\r\n');
   }
 
   headers.push('Content-Type: text/plain; charset="UTF-8"');

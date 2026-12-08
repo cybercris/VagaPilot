@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  ExternalLink,
   Kanban,
   Loader2,
   Mail,
@@ -798,14 +799,83 @@ export function JobTracker({
                 </div>
               )}
 
-              {/* Salary, CV version, Dates */}
+              {/* Direct Job URL, Location, Salary, Application Date & CV */}
               <div className="space-y-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="detail-url"
+                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400"
+                    >
+                      {isPt ? 'Link Direto da Vaga' : 'Direct Job Posting URL'}
+                    </label>
+                    {selectedJob.url && /^https?:\/\//i.test(selectedJob.url) && (
+                      <a
+                        href={selectedJob.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="tracker-detail-open-url"
+                        className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>{isPt ? 'Abrir vaga original' : 'Open job page'}</span>
+                      </a>
+                    )}
+                  </div>
+                  <input
+                    id="detail-url"
+                    type="url"
+                    value={selectedJob.url || ''}
+                    placeholder="https://..."
+                    onChange={(e) => onUpdateJob({ ...selectedJob, url: e.target.value })}
+                    className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="detail-location"
+                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                    >
+                      {isPt ? 'Localização' : 'Location'}
+                    </label>
+                    <input
+                      id="detail-location"
+                      type="text"
+                      value={selectedJob.location || ''}
+                      onChange={(e) => onUpdateJob({ ...selectedJob, location: e.target.value })}
+                      className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="detail-applied-at"
+                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                    >
+                      {isPt ? 'Data de Aplicação' : 'Applied Date'}
+                    </label>
+                    <input
+                      id="detail-applied-at"
+                      type="date"
+                      value={selectedJob.appliedAt ? selectedJob.appliedAt.slice(0, 10) : ''}
+                      onChange={(e) =>
+                        onUpdateJob({
+                          ...selectedJob,
+                          appliedAt: e.target.value ? `${e.target.value}T12:00:00.000Z` : undefined,
+                        })
+                      }
+                      className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label
                     htmlFor="detail-salary"
                     className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
                   >
-                    Salary / Compensation
+                    {isPt ? 'Salário / Remuneração' : 'Salary / Compensation'}
                   </label>
                   <input
                     id="detail-salary"

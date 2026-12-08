@@ -24,7 +24,10 @@ import type {
   ResumeTemplate,
 } from '../core/types';
 import { extractTextFromPdfFile, generateAtsPlainText } from '../core/atsParser';
-import { generateResumePdf } from '../core/resumePdfGenerator';
+import {
+  buildTranslatedPdfFilename,
+  generateResumePdf,
+} from '../core/resumePdfGenerator';
 import {
   auditResumeAts,
   optimizeResumeBulletOrSummary,
@@ -34,6 +37,63 @@ import {
 } from '../core/geminiService';
 import { ResumePreview } from './ResumePreview';
 import { getUiCopy, type AppLocale } from '../core/i18n';
+
+const ATS_AUDIT_CACHE_KEY = 'vagapilot_v1_ats_audit_cache_v1';
+
+interface CachedAtsAuditEntry {
+  fingerprint: string;
+  auditedAt: string;
+  result: AtsAuditResult;
+}
+
+function computeResumeAuditFingerprint(cv: ResumeProfile): string {
+  const payload = JSON.stringify({
+    id: cv.id,
+    name: cv.basics?.fullName || '',
+    headline: cv.basics?.headline || '',
+    summary: cv.summary || '',
+    skills: cv.skills || [],
+    experiences: (cv.experiences || []).map((e) => ({
+      c: e.company,
+      r: e.role,
+      b: e.bullets,
+    })),
+    education: (cv.education || []).map((ed) => `${ed.institution}|${ed.degree}|${ed.field}`),
+  });
+  let h = 2166136261;
+  for (let i = 0; i < payload.length; i += 1) {
+    h ^= payload.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `ats-${cv.id}-${(h >>> 0).toString(36)}`;
+}
+
+function loadCachedAtsAudit(fingerprint: string): CachedAtsAuditEntry | null {
+  try {
+    const raw = window.localStorage.getItem(ATS_AUDIT_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, CachedAtsAuditEntry>;
+    return map?.[fingerprint] || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedAtsAudit(entry: CachedAtsAuditEntry): void {
+  try {
+    const raw = window.localStorage.getItem(ATS_AUDIT_CACHE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, CachedAtsAuditEntry>) : {};
+    map[entry.fingerprint] = entry;
+    // Keep at most 20 recent CV audit entries
+    const keys = Object.keys(map);
+    if (keys.length > 20) {
+      delete map[keys[0]];
+    }
+    window.localStorage.setItem(ATS_AUDIT_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export type ResumeStudioTab = 'editor' | 'ats' | 'tailor' | 'translate';
 
@@ -93,12 +153,29 @@ export function ResumeStudio({
   const [importError, setImportError] = useState<string | null>(null);
   const [skillDraft, setSkillDraft] = useState('');
 
-  // ATS Checker state
+  // ATS Checker state (persisted in localStorage per CV content fingerprint so unchanged CVs load in 0ms!)
+  const resumeAuditFingerprint = useMemo(
+    () => computeResumeAuditFingerprint(activeResume),
+    [activeResume]
+  );
   const [auditing, setAuditing] = useState(false);
-  const [auditResult, setAuditResult] = useState<AtsAuditResult | null>(null);
+  const [auditResult, setAuditResult] = useState<AtsAuditResult | null>(
+    () => loadCachedAtsAudit(computeResumeAuditFingerprint(activeResume))?.result || null
+  );
+  const [auditSavedAt, setAuditSavedAt] = useState<string | null>(
+    () => loadCachedAtsAudit(computeResumeAuditFingerprint(activeResume))?.auditedAt || null
+  );
   const [auditError, setAuditError] = useState<string | null>(null);
   const [pendingIssueDiff, setPendingIssueDiff] = useState<AtsAuditIssue | null>(null);
   const [appliedIssueIds, setAppliedIssueIds] = useState<Record<string, boolean>>({});
+
+  React.useEffect(() => {
+    const cached = loadCachedAtsAudit(resumeAuditFingerprint);
+    setAuditResult(cached?.result || null);
+    setAuditSavedAt(cached?.auditedAt || null);
+    setPendingIssueDiff(null);
+    setAppliedIssueIds({});
+  }, [resumeAuditFingerprint]);
 
   // AI Tailor state
   const [optimizingKey, setOptimizingKey] = useState<string | null>(null);
@@ -237,7 +314,14 @@ export function ResumeStudio({
     setAuditing(true);
     try {
       const result = await auditResumeAts(activeResume, activeJob, geminiOptions);
+      const nowIso = new Date().toISOString();
       setAuditResult(result);
+      setAuditSavedAt(nowIso);
+      saveCachedAtsAudit({
+        fingerprint: resumeAuditFingerprint,
+        auditedAt: nowIso,
+        result,
+      });
       setAppliedIssueIds({});
     } catch (err) {
       setAuditError(err instanceof Error ? err.message : 'ATS audit failed.');
@@ -343,16 +427,25 @@ export function ResumeStudio({
     setTranslatedSuccessLabel(null);
     setTranslating(true);
     try {
+      const resolvedLangCode: 'pt-BR' | 'en' = /portugu|pt/i.test(targetLang) ? 'pt-BR' : 'en';
       const translated = await translateResumeCopy(activeResume, targetLang, geminiOptions);
+      const cleanTranslatedPdfName = buildTranslatedPdfFilename(
+        activeResume.sourcePdfName,
+        translated.basics?.fullName || activeResume.basics?.fullName,
+        resolvedLangCode
+      );
       const newResume: ResumeProfile = {
         ...translated,
         id: `cv-tr-${Date.now()}`,
+        language: resolvedLangCode,
         template: activeResume.template,
         updatedAt: new Date().toISOString(),
-        sourcePdfName: translated.sourcePdfName || activeResume.sourcePdfName,
+        sourcePdfName: cleanTranslatedPdfName,
+        // Clear original-language raw PDF bytes so exports/attachments generate in the translated language!
+        rawPdfBase64: undefined,
       };
       onAddResume(newResume);
-      setTranslatedSuccessLabel(newResume.label);
+      setTranslatedSuccessLabel(`${newResume.label} (${cleanTranslatedPdfName})`);
     } catch (err) {
       setTranslateError(err instanceof Error ? err.message : 'Translation failed.');
     } finally {
@@ -989,14 +1082,21 @@ export function ResumeStudio({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                      Structured ATS Audit
+                      {isPt ? 'Auditoria ATS Estruturada' : 'Structured ATS Audit'}
                     </h2>
                     <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Auditing against active target: {activeJob.title} ({activeJob.company})
+                      {auditSavedAt
+                        ? isPt
+                          ? `Resultado salvo automaticamente em ${new Date(auditSavedAt).toLocaleString('pt-BR')} (0 tokens ao revisitar; re-audite somente se alterar o CV).`
+                          : `Saved automatically on ${new Date(auditSavedAt).toLocaleString('en-US')} (0 tokens on revisit).`
+                        : isPt
+                          ? `Auditando contra vaga alvo: ${activeJob.title} (${activeJob.company})`
+                          : `Auditing against active target: ${activeJob.title} (${activeJob.company})`}
                     </p>
                   </div>
                   <button
                     type="button"
+                    data-testid="run-ats-audit-btn"
                     onClick={handleRunAtsAudit}
                     disabled={auditing}
                     className="px-4 py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
@@ -1006,7 +1106,19 @@ export function ResumeStudio({
                     ) : (
                       <FileCheck className="w-3.5 h-3.5" />
                     )}
-                    <span>{auditing ? 'Auditing...' : 'Run ATS Audit'}</span>
+                    <span>
+                      {auditing
+                        ? isPt
+                          ? 'Auditando...'
+                          : 'Auditing...'
+                        : auditResult
+                          ? isPt
+                            ? 'Re-auditar ATS'
+                            : 'Re-run ATS Audit'
+                          : isPt
+                            ? 'Rodar Auditoria ATS'
+                            : 'Run ATS Audit'}
+                    </span>
                   </button>
                 </div>
 
