@@ -115,7 +115,7 @@ test('prepareExpressQueueBatch pre-computes stack match, route, and zero-fabrica
   ];
 
   const queue = prepareExpressQueueBatch({ jobs, resume: SAMPLE_CV });
-  assert.equal(queue.version, '4.2.0');
+  assert.equal(queue.version, '4.3.0');
   assert.equal(queue.items.length, 2);
   assert.equal(queue.items[0].routeType, 'assisted_sidepanel');
   assert.ok(queue.items[0].matchedSkills.includes('React'));

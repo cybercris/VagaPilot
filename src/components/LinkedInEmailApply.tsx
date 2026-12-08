@@ -41,7 +41,10 @@ import {
   isValidEmailAddress,
   sendGmailMessage,
 } from '../core/gmailService';
-import { generateResumePdf } from '../core/resumePdfGenerator';
+import {
+  buildAttachmentFromResume,
+  generateResumePdf,
+} from '../core/resumePdfGenerator';
 import { evaluateJobTrust } from '../core/scamDetector';
 
 const SAMPLE_LINKEDIN_POST_PT = `🚀 Estamos contratando: Desenvolvedor Front-End Sênior (100% Remoto | CLT ou PJ) na Getronics!
@@ -58,6 +61,7 @@ Denise Martins — Tech Recruiter @ Getronics`;
 import { getUiCopy, type AppLocale } from '../core/i18n';
 
 interface LinkedInEmailApplyProps {
+  resumes?: ResumeProfile[];
   activeResume: ResumeProfile;
   settings: UserSettings;
   locale?: AppLocale;
@@ -94,7 +98,30 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+function isResumePt(r: ResumeProfile): boolean {
+  const lang = String(r.language || '').toLowerCase();
+  const name = `${r.sourcePdfName || ''} ${r.label || ''}`.toLowerCase();
+  if (lang.startsWith('pt')) return true;
+  if (lang.startsWith('en')) return false;
+  return /\b(pt|ptbr|pt-br|portugu[eê]s)\b/i.test(name);
+}
+
+function pickBestResumeForLanguage(
+  resumes: ResumeProfile[],
+  fallback: ResumeProfile,
+  targetLang: JobLanguage
+): ResumeProfile {
+  const wantPt = targetLang === 'pt-BR';
+  const pool = resumes.length > 0 ? resumes : [fallback];
+  const exactWithOriginal = pool.find((r) => isResumePt(r) === wantPt && Boolean(r.rawPdfBase64));
+  if (exactWithOriginal) return exactWithOriginal;
+  const exactAny = pool.find((r) => isResumePt(r) === wantPt);
+  if (exactAny) return exactAny;
+  return fallback;
+}
+
 export function LinkedInEmailApply({
+  resumes = [],
   activeResume,
   settings,
   locale = 'pt-BR',
@@ -143,13 +170,58 @@ export function LinkedInEmailApply({
   const [tailorError, setTailorError] = useState<string | null>(null);
   const [tailoredResult, setTailoredResult] = useState<HonestTailoredResumeResult | null>(null);
   const [attachmentMode, setAttachmentMode] = useState<AttachmentMode>('active');
+  const [selectedResumeId, setSelectedResumeId] = useState<string>(activeResume.id);
+  const [preferOriginalPdf, setPreferOriginalPdf] = useState<boolean>(true);
+  const [attachDualLanguages, setAttachDualLanguages] = useState<boolean>(false);
+  const [showInlinePdfPreview, setShowInlinePdfPreview] = useState<boolean>(false);
   const [customPdf, setCustomPdf] = useState<{
     filename: string;
     base64: string;
     byteLength: number;
     blob: Blob;
+    isOriginalUploadedPdf?: boolean;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const availableResumes = useMemo(
+    () => (resumes.length > 0 ? resumes : [activeResume]),
+    [resumes, activeResume]
+  );
+
+  // Auto-align selected CV language whenever a new LinkedIn post draft is analyzed (PT-BR -> PT-BR CV, EN -> EN CV)
+  const detectedPostLanguage: JobLanguage = useMemo(() => {
+    if (draft?.language) return draft.language;
+    if (languageOverride !== 'auto') return languageOverride;
+    const ptHits = (postText.match(/\b(vaga|curr[íi]culo|experi[êe]ncia|remoto|enviar|pretens[ãa]o|s[êe]nior|desenvolvedor)\b/gi) || []).length;
+    return ptHits >= 2 ? 'pt-BR' : 'en';
+  }, [draft?.language, languageOverride, postText]);
+
+  React.useEffect(() => {
+    const best = pickBestResumeForLanguage(availableResumes, activeResume, detectedPostLanguage);
+    setSelectedResumeId(best.id);
+  }, [availableResumes, activeResume, detectedPostLanguage]);
+
+  const selectedResume = useMemo(
+    () => availableResumes.find((r) => r.id === selectedResumeId) || activeResume,
+    [availableResumes, selectedResumeId, activeResume]
+  );
+
+  const secondaryLanguageResume = useMemo(() => {
+    const primaryIsPt = isResumePt(selectedResume);
+    return availableResumes.find((r) => r.id !== selectedResume.id && isResumePt(r) !== primaryIsPt) || null;
+  }, [availableResumes, selectedResume]);
+
+  const languageMismatchResume = useMemo(() => {
+    const wantPt = detectedPostLanguage === 'pt-BR';
+    if (isResumePt(selectedResume) === wantPt) return null;
+    return availableResumes.find((r) => isResumePt(r) === wantPt) || null;
+  }, [availableResumes, detectedPostLanguage, selectedResume]);
+
+  const hasLanguageMismatch = useMemo(() => {
+    if (attachmentMode === 'custom') return false;
+    const wantPt = detectedPostLanguage === 'pt-BR';
+    return isResumePt(selectedResume) !== wantPt;
+  }, [attachmentMode, detectedPostLanguage, selectedResume]);
 
   // Gmail send & mandatory confirmation modal state
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
@@ -194,17 +266,36 @@ export function LinkedInEmailApply({
     });
   }, [toEmail, postText, draft]);
 
-  // Generate PDF bytes lazily for whichever attachment mode is active
+  // Generate/resolve primary PDF bytes (preferring original uploaded PDF layout + clean filename!)
   const activePdfAttachment = useMemo(() => {
     if (attachmentMode === 'custom' && customPdf) {
       return customPdf;
     }
-    const sourceCv =
-      attachmentMode === 'tailored' && tailoredResult
-        ? tailoredResult.tailoredResume
-        : activeResume;
-    return generateResumePdf(sourceCv, draft?.jobTitle);
-  }, [attachmentMode, customPdf, tailoredResult, activeResume, draft?.jobTitle]);
+    if (attachmentMode === 'tailored' && tailoredResult) {
+      return generateResumePdf(tailoredResult.tailoredResume, undefined, { tailored: true });
+    }
+    return buildAttachmentFromResume(selectedResume, { preferOriginalPdf });
+  }, [attachmentMode, customPdf, tailoredResult, selectedResume, preferOriginalPdf]);
+
+  const secondaryPdfAttachment = useMemo(() => {
+    if (!attachDualLanguages || !secondaryLanguageResume || attachmentMode === 'custom') return null;
+    return buildAttachmentFromResume(secondaryLanguageResume, { preferOriginalPdf });
+  }, [attachDualLanguages, secondaryLanguageResume, attachmentMode, preferOriginalPdf]);
+
+  const allAttachmentsToSend = useMemo(
+    () =>
+      secondaryPdfAttachment
+        ? [activePdfAttachment, secondaryPdfAttachment]
+        : [activePdfAttachment],
+    [activePdfAttachment, secondaryPdfAttachment]
+  );
+
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  React.useEffect(() => {
+    const url = URL.createObjectURL(activePdfAttachment.blob);
+    setPdfPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [activePdfAttachment]);
 
   const handleCopyEmailAndDownloadPdf = async () => {
     const clip = `Para: ${toEmail}\nAssunto: ${subject}\n\n${body}`;
@@ -354,7 +445,8 @@ export function LinkedInEmailApply({
           prev.map((q) => (q.id === item.id ? { ...q, status: 'sending', statusMsg: 'Enviando...' } : q))
         );
         try {
-          const pdf = generateResumePdf(activeResume, item.jobTitle);
+          const bestCv = pickBestResumeForLanguage(availableResumes, activeResume, item.language);
+          const pdf = buildAttachmentFromResume(bestCv, { preferOriginalPdf });
           const sent = await sendGmailMessage(token, {
             to: item.to,
             subject: item.subject,
@@ -570,8 +662,10 @@ export function LinkedInEmailApply({
         from: fromHeader,
         subject: subject.trim(),
         body: body.trim(),
-        pdfFilename: activePdfAttachment.filename,
-        pdfBase64: activePdfAttachment.base64,
+        attachments: allAttachmentsToSend.map((att) => ({
+          filename: att.filename,
+          base64: att.base64,
+        })),
       });
 
       setConfirmOpen(false);
@@ -579,7 +673,7 @@ export function LinkedInEmailApply({
         messageId: res.id,
         to: toEmail.trim(),
         subject: subject.trim(),
-        attachmentName: activePdfAttachment.filename,
+        attachmentName: allAttachmentsToSend.map((a) => a.filename).join(' + '),
         sentAt: new Date().toLocaleTimeString(),
       });
 
@@ -1190,35 +1284,172 @@ export function LinkedInEmailApply({
                   />
                 </div>
 
-                {/* Attached PDF Preview Bar */}
-                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-8 h-8 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-500 flex items-center justify-center shrink-0">
-                      <Paperclip className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                        {activePdfAttachment.filename}
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        {formatBytes(activePdfAttachment.byteLength)} ·{' '}
-                        {attachmentMode === 'tailored'
-                          ? 'Honestly Tailored PDF'
-                          : attachmentMode === 'custom'
-                          ? 'Custom Uploaded PDF'
-                          : 'Active CV PDF'}
-                      </p>
+                {/* Attached PDF Selector, Language Coherency & Inline Preview Bar */}
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-500 flex items-center justify-center shrink-0">
+                        <Paperclip className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                          {allAttachmentsToSend.map((a) => a.filename).join(' + ')}
+                        </p>
+                        <p className="text-[11px] text-zinc-500">
+                          {formatBytes(
+                            allAttachmentsToSend.reduce((acc, a) => acc + a.byteLength, 0)
+                          )}{' '}
+                          ·{' '}
+                          {attachmentMode === 'tailored'
+                            ? isPt
+                              ? 'PDF Adaptado Honesto (Modern)'
+                              : 'Honestly Tailored PDF'
+                            : attachmentMode === 'custom'
+                              ? isPt
+                                ? 'PDF Personalizado'
+                                : 'Custom Uploaded PDF'
+                              : activePdfAttachment.isOriginalUploadedPdf
+                                ? isPt
+                                  ? 'PDF Original enviado (layout 100% preservado)'
+                                  : 'Original Uploaded PDF (exact typography)'
+                                : isPt
+                                  ? 'PDF Moderno (VagaPilot)'
+                                  : 'Modern VagaPilot PDF'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="toggle-inline-pdf-preview-btn"
+                        onClick={() => setShowInlinePdfPreview((v) => !v)}
+                        className="h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 shrink-0"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>
+                          {showInlinePdfPreview
+                            ? isPt
+                              ? 'Ocultar Prévia'
+                              : 'Hide Preview'
+                            : isPt
+                              ? 'Ver Prévia PDF'
+                              : 'Preview PDF'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadPreviewPdf}
+                        className="h-8 px-2.5 rounded-md border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{isPt ? 'Baixar' : 'Download'}</span>
+                      </button>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleDownloadPreviewPdf}
-                    className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 shrink-0"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Preview / Download PDF</span>
-                  </button>
+                  {/* Resume selector + Original PDF toggle + Dual PT/EN option */}
+                  {attachmentMode !== 'custom' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-zinc-200/70 dark:border-zinc-800/80">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="email-cv-select"
+                          className="block text-[10px] font-semibold uppercase tracking-wider text-zinc-500"
+                        >
+                          {isPt ? 'Currículo anexado (auto-idioma)' : 'Attached resume (auto-language)'}
+                        </label>
+                        <select
+                          id="email-cv-select"
+                          value={selectedResume.id}
+                          onChange={(e) => {
+                            setSelectedResumeId(e.target.value);
+                            setAttachmentMode('active');
+                          }}
+                          className="w-full h-8 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 text-xs text-zinc-900 dark:text-zinc-100"
+                        >
+                          {availableResumes.map((cv) => (
+                            <option key={cv.id} value={cv.id}>
+                              [{isResumePt(cv) ? 'PT-BR' : 'EN'}] {cv.sourcePdfName || cv.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-col justify-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-300">
+                        {selectedResume.rawPdfBase64 && attachmentMode === 'active' && (
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={preferOriginalPdf}
+                              onChange={(e) => setPreferOriginalPdf(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-emerald-500"
+                            />
+                            <span>
+                              {isPt
+                                ? 'Usar PDF original (layout/fontes originais)'
+                                : 'Attach original uploaded PDF (exact layout)'}
+                            </span>
+                          </label>
+                        )}
+                        {secondaryLanguageResume && (
+                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={attachDualLanguages}
+                              onChange={(e) => setAttachDualLanguages(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-emerald-500"
+                            />
+                            <span>
+                              {isPt
+                                ? `Anexar também ${isResumePt(secondaryLanguageResume) ? 'PT-BR' : 'EN'} (enviar os 2 juntos)`
+                                : `Also attach ${isResumePt(secondaryLanguageResume) ? 'PT-BR' : 'EN'} CV`}
+                            </span>
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasLanguageMismatch && (
+                    <div
+                      role="alert"
+                      className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300"
+                    >
+                      <span>
+                        {isPt
+                          ? `Atenção: a vaga está em ${detectedPostLanguage === 'pt-BR' ? 'Português (PT-BR)' : 'Inglês (EN)'}, mas o CV selecionado está em ${isResumePt(selectedResume) ? 'PT-BR' : 'EN'}.`
+                          : `Heads up: post is in ${detectedPostLanguage}, while selected CV is in ${isResumePt(selectedResume) ? 'PT-BR' : 'EN'}.`}
+                      </span>
+                      {languageMismatchResume ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedResumeId(languageMismatchResume.id);
+                            setAttachmentMode('active');
+                          }}
+                          className="px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-semibold hover:bg-amber-400"
+                        >
+                          {isPt
+                            ? `Trocar p/ ${detectedPostLanguage === 'pt-BR' ? 'CV PT-BR' : 'CV EN'}`
+                            : `Switch to ${detectedPostLanguage} CV`}
+                        </button>
+                      ) : (
+                        <span className="font-medium">
+                          {isPt ? 'Suba ou traduza um CV neste idioma em Meus Currículos.' : 'Upload/translate a matching CV in My Resumes.'}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {showInlinePdfPreview && pdfPreviewUrl && (
+                    <div className="pt-2 space-y-1.5">
+                      <iframe
+                        src={pdfPreviewUrl}
+                        title="Prévia do PDF do currículo anexado"
+                        className="w-full h-80 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {sendError && (
@@ -1409,15 +1640,17 @@ export function LinkedInEmailApply({
           aria-labelledby="gmail-confirm-title"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-lg rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+          <div className="w-full max-w-3xl max-h-[90vh] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Send className="w-4 h-4 text-emerald-500" />
                 <h3
                   id="gmail-confirm-title"
                   className="text-sm font-bold text-zinc-900 dark:text-zinc-50"
                 >
-                  Confirm Sending Application Email via Gmail
+                  {isPt
+                    ? 'Revisar Prévia do PDF e Confirmar Envio via Gmail'
+                    : 'Preview Attached PDF & Confirm Sending via Gmail'}
                 </h3>
               </div>
               <button
@@ -1430,60 +1663,115 @@ export function LinkedInEmailApply({
               </button>
             </div>
 
-            <div className="p-5 space-y-3 text-xs">
+            <div className="p-5 space-y-3 text-xs overflow-y-auto flex-1">
               <p className="text-zinc-600 dark:text-zinc-400">
-                This will immediately send an email from your Gmail account with your CV PDF attached. Review every detail before confirming:
+                {isPt
+                  ? 'Confira o destinatário, o texto do e-mail e a prévia exata do PDF que será anexado antes de enviar pelo seu Gmail:'
+                  : 'Review recipient, email body, and the exact PDF preview attached before sending from your Gmail account:'}
               </p>
 
               <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 space-y-1.5">
                 {user?.email && (
                   <p>
-                    <span className="text-zinc-500">From:</span>{' '}
+                    <span className="text-zinc-500">{isPt ? 'De:' : 'From:'}</span>{' '}
                     <span className="font-mono text-zinc-900 dark:text-zinc-100">{user.email}</span>
                   </p>
                 )}
                 <p>
-                  <span className="text-zinc-500">To:</span>{' '}
+                  <span className="text-zinc-500">{isPt ? 'Para:' : 'To:'}</span>{' '}
                   <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
                     {toEmail.trim()}
                   </span>
                 </p>
                 <p>
-                  <span className="text-zinc-500">Subject:</span>{' '}
+                  <span className="text-zinc-500">{isPt ? 'Assunto:' : 'Subject:'}</span>{' '}
                   <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                     {subject.trim()}
                   </span>
                 </p>
-                <p>
-                  <span className="text-zinc-500">Attachment:</span>{' '}
-                  <span className="font-mono text-zinc-900 dark:text-zinc-100">
-                    {activePdfAttachment.filename}
-                  </span>{' '}
-                  <span className="text-zinc-500">
-                    ({formatBytes(activePdfAttachment.byteLength)} ·{' '}
-                    {attachmentMode === 'tailored'
-                      ? 'Honestly Tailored CV'
-                      : attachmentMode === 'custom'
-                      ? 'Custom PDF'
-                      : 'Active CV'}
-                    )
-                  </span>
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p>
+                    <span className="text-zinc-500">{isPt ? 'Anexo(s):' : 'Attachment(s):'}</span>{' '}
+                    <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                      {allAttachmentsToSend.map((a) => a.filename).join(' + ')}
+                    </span>{' '}
+                    <span className="text-zinc-500">
+                      ({formatBytes(allAttachmentsToSend.reduce((acc, a) => acc + a.byteLength, 0))})
+                    </span>
+                  </p>
+                  {pdfPreviewUrl && (
+                    <a
+                      href={pdfPreviewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>{isPt ? 'Abrir PDF em nova aba' : 'Open PDF in new tab'}</span>
+                    </a>
+                  )}
+                </div>
               </div>
 
-              <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-zinc-800 dark:text-zinc-200 leading-relaxed">
-                {body.trim()}
+              {hasLanguageMismatch && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 flex flex-wrap items-center justify-between gap-2 text-amber-800 dark:text-amber-300">
+                  <span>
+                    {isPt
+                      ? `Aviso de idioma: a vaga está em ${detectedPostLanguage}, mas o anexo principal está em ${isResumePt(selectedResume) ? 'PT-BR' : 'EN'}.`
+                      : `Language mismatch: posting is ${detectedPostLanguage}, primary attachment is ${isResumePt(selectedResume) ? 'PT-BR' : 'EN'}.`}
+                  </span>
+                  {languageMismatchResume && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedResumeId(languageMismatchResume.id);
+                        setAttachmentMode('active');
+                      }}
+                      className="px-2.5 py-1 rounded bg-amber-500 text-zinc-950 font-semibold"
+                    >
+                      {isPt ? 'Corrigir para idioma da vaga' : 'Switch to matching CV'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                    {isPt ? 'Corpo do E-mail' : 'Email Body'}
+                  </p>
+                  <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-3 h-72 overflow-y-auto whitespace-pre-wrap text-zinc-800 dark:text-zinc-200 leading-relaxed">
+                    {body.trim()}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                    {isPt ? `Prévia do PDF (${activePdfAttachment.filename})` : `PDF Preview (${activePdfAttachment.filename})`}
+                  </p>
+                  {pdfPreviewUrl ? (
+                    <iframe
+                      data-testid="gmail-modal-pdf-preview"
+                      src={pdfPreviewUrl}
+                      title={activePdfAttachment.filename}
+                      className="w-full h-72 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white"
+                    />
+                  ) : (
+                    <div className="h-72 rounded-lg border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-400">
+                      PDF preview unavailable
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-end gap-2 bg-zinc-50 dark:bg-zinc-950/50">
+            <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-end gap-2 bg-zinc-50 dark:bg-zinc-950/50 shrink-0">
               <button
                 type="button"
                 onClick={() => setConfirmOpen(false)}
                 disabled={sending}
                 className="h-9 px-4 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300"
               >
-                Cancel
+                {isPt ? 'Cancelar' : 'Cancel'}
               </button>
               <button
                 type="button"
@@ -1494,12 +1782,12 @@ export function LinkedInEmailApply({
                 {sending ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Sending via Gmail...</span>
+                    <span>{isPt ? 'Enviando via Gmail...' : 'Sending via Gmail...'}</span>
                   </>
                 ) : (
                   <>
                     <Send className="w-3.5 h-3.5" />
-                    <span>Confirm &amp; Send Email</span>
+                    <span>{isPt ? 'Confirmar e Enviar pelo Gmail' : 'Confirm & Send Email'}</span>
                   </>
                 )}
               </button>

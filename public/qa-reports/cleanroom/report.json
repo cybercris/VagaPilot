@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T22:38:39.611Z",
+  "generatedAt": "2026-12-08T00:30:18.974Z",
   "baseUrl": "http://127.0.0.1:3000",
   "passed": true,
   "score": 100,
@@ -42,7 +42,7 @@
       "id": "CR-OUTCOME-TRUTH",
       "name": "Outcome Truthfulness: Smart Anti-Bot Routing, Zero Skill Fabrication, v4.x Side Panel Sync & Daily Radar API",
       "passed": true,
-      "detail": "status=200, prepMs=28ms, ashbyRoute=assisted_sidepanel, emailRoute=direct_email, zeroFabrication=true, extSynced=true (4.2.0), dailyRadarApi=200"
+      "detail": "status=200, prepMs=30ms, ashbyRoute=assisted_sidepanel, emailRoute=direct_email, zeroFabrication=true, extSynced=true (4.3.0), dailyRadarApi=200"
     }
   ]
 }

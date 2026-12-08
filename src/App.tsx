@@ -121,6 +121,24 @@ const INITIAL_PASTED_JOB: JobPosting = {
   isSimulator: false,
 };
 
+const MOCK_TRACKED_COMPANIES = new Set([
+  'Linearity Labs',
+  'ContaBrisa Pagamentos',
+  'StripeOps LatAm',
+]);
+
+function isMockDemoTrackedJob(j: TrackedJob): boolean {
+  return (
+    j.id.startsWith('track-seed-') ||
+    j.id.startsWith('job-starter-') ||
+    (j.resumeIdUsed === 'cv-sample-senior-en' && MOCK_TRACKED_COMPANIES.has(j.company))
+  );
+}
+
+function isMockDemoResume(r: ResumeProfile): boolean {
+  return r.id === 'cv-sample-senior-en' || r.basics?.email === 'lucas.ferreira.dev@example.com';
+}
+
 const LOCAL_SESSION_KEY = 'vagapilot_v1_local_session';
 const ONBOARDING_SKIPPED_KEY = 'vagapilot_v1_onboarding_skipped';
 
@@ -181,31 +199,21 @@ export default function App() {
   const [gmailConnecting, setGmailConnecting] = useState<boolean>(false);
   const seededCloudForUidRef = useRef<string | null>(null);
 
-  // Persisted core domain state: clean empty start for v1.0 real users (sample data ONLY in ?dev=1)
+  // Persisted core domain state: strictly real user data (zero mock seeding)
   const [resumes, setResumes] = useState<ResumeProfile[]>(() => {
-    const dev = isDevModeEnabled();
     const loaded = loadResumes([]);
-    if (dev) {
-      return loaded.length > 0 ? loaded : [createSampleSeniorFullStackResume()];
-    }
-    // Filter out untouched legacy Lucas Ferreira demo CV for real v1.0 users
-    return loaded.filter((r) => r.id !== 'cv-sample-senior-en');
+    return loaded.filter((r) => !isMockDemoResume(r));
   });
 
   const [activeResumeId, setActiveResumeId] = useState<string>(() => {
-    const dev = isDevModeEnabled();
     const saved = loadActiveResumeId('');
-    if (!dev && saved === 'cv-sample-senior-en') return '';
+    if (saved === 'cv-sample-senior-en') return '';
     return saved;
   });
 
   const [trackedJobs, setTrackedJobs] = useState<TrackedJob[]>(() => {
-    const dev = isDevModeEnabled();
     const loaded = loadTrackedJobs([]);
-    if (dev) {
-      return loaded.length > 0 ? loaded : createStarterTrackedJobs();
-    }
-    return loaded.filter((j) => !j.id.startsWith('job-starter-'));
+    return loaded.filter((j) => !isMockDemoTrackedJob(j));
   });
 
   const [interviewHistory, setInterviewHistory] = useState<InterviewReport[]>(() =>
@@ -433,8 +441,13 @@ export default function App() {
       uid,
       (cloudResumes) => {
         window.clearTimeout(cloudFallback);
-        if (cloudResumes.length > 0) {
-          setResumes(cloudResumes);
+        const mockResumes = cloudResumes.filter(isMockDemoResume);
+        for (const mr of mockResumes) {
+          void deleteCloudResume(uid, mr.id).catch(() => undefined);
+        }
+        const realResumes = cloudResumes.filter((r) => !isMockDemoResume(r));
+        if (realResumes.length > 0) {
+          setResumes(realResumes);
         }
         setCloudResumesHydrated(true);
       },
@@ -444,9 +457,15 @@ export default function App() {
     const unsubJobs = subscribeUserTrackedJobs(
       uid,
       (cloudJobs) => {
-        if (cloudJobs.length > 0) {
-          setTrackedJobs(cloudJobs);
+        const mockJobs = cloudJobs.filter(isMockDemoTrackedJob);
+        if (mockJobs.length > 0) {
+          void deleteCloudTrackedJobs(
+            uid,
+            mockJobs.map((j) => j.id)
+          ).catch(() => undefined);
         }
+        const realJobs = cloudJobs.filter((j) => !isMockDemoTrackedJob(j));
+        setTrackedJobs(realJobs);
       },
       handleSyncError
     );
@@ -646,13 +665,13 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-chrome-extension-v4.2.0.zip';
+    a.download = 'vagapilot-chrome-extension-v4.3.0.zip';
     a.click();
     URL.revokeObjectURL(url);
     showToast(
       locale === 'pt-BR'
-        ? 'Extensão Chrome v4.2.0 baixada! Descompacte e carregue em chrome://extensions.'
-        : 'Chrome Extension v4.2.0 downloaded! Unzip and load in chrome://extensions.'
+        ? 'Extensão Chrome v4.3.0 baixada! Descompacte e carregue em chrome://extensions.'
+        : 'Chrome Extension v4.3.0 downloaded! Unzip and load in chrome://extensions.'
     );
   };
 
@@ -1291,6 +1310,7 @@ export default function App() {
 
           {activeTab === 'email-apply' && (
             <LinkedInEmailApply
+              resumes={resumes}
               activeResume={activeResume}
               settings={settings}
               locale={locale}

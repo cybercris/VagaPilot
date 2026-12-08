@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T22:38:32.290Z",
+  "generatedAt": "2026-12-08T00:30:12.370Z",
   "securityScore": 100,
   "passed": true,
   "countsBySeverity": {
@@ -18,7 +18,7 @@
     {
       "name": "Secrets & Gitignore Hygiene",
       "passed": true,
-      "summary": "174 tracked files scanned (0 secret hit(s))"
+      "summary": "176 tracked files scanned (0 secret hit(s))"
     },
     {
       "name": "Express Server & Runtime Hardening",
@@ -28,7 +28,7 @@
     {
       "name": "SAST Code Pattern Scan",
       "passed": true,
-      "summary": "48 source files scanned (0 dangerous sink(s))"
+      "summary": "49 source files scanned (0 dangerous sink(s))"
     },
     {
       "name": "Chrome Extension MV3 Security",
@@ -38,7 +38,7 @@
     {
       "name": "Security Invariant Unit Tests",
       "passed": true,
-      "summary": "20 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam)"
+      "summary": "22 security invariant tests passed (Firestore rules, LGPD PII, SSRF, Gmail MIME, Anti-Scam)"
     },
     {
       "name": "Dependency Supply Chain (npm audit)",

@@ -1,6 +1,6 @@
 # VagaPilot Dependency & Supply-Chain Guardian Report
 
-- **Generated At:** 2026-12-07T22:38:31.888Z
+- **Generated At:** 2026-12-08T00:30:14.786Z
 - **Health Score:** **92/100** (PASS)
 - **Security Advisories:** critical=0 · high=0 · moderate=4 · low=0
 - **GitHub Dependabot Config:** Active (npm=true, actions=true, docker=true)

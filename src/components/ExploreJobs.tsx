@@ -574,12 +574,12 @@ export function ExploreJobs({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-sidepanel-v4.2.0.zip';
+    a.download = 'vagapilot-sidepanel-v4.3.0.zip';
     a.click();
     URL.revokeObjectURL(url);
-    setDownloadedFile('vagapilot-sidepanel-v4.2.0.zip');
+    setDownloadedFile('vagapilot-sidepanel-v4.3.0.zip');
     window.setTimeout(() => {
-      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v4.2.0.zip' ? null : curr));
+      setDownloadedFile((curr) => (curr === 'vagapilot-sidepanel-v4.3.0.zip' ? null : curr));
     }, 2400);
   };
 
@@ -628,8 +628,8 @@ export function ExploreJobs({
                   ? 'Ocultar guia da Extensão'
                   : 'Hide Chrome Extension Setup'
                 : isPt
-                  ? 'Extensão Chrome (Side Panel v4.2.0)'
-                  : 'Chrome Extension (Side Panel v4.2.0)'}
+                  ? 'Extensão Chrome (Side Panel v4.3.0)'
+                  : 'Chrome Extension (Side Panel v4.3.0)'}
             </span>
           </button>
         </div>
@@ -643,8 +643,8 @@ export function ExploreJobs({
                   <Chrome className="w-4 h-4 text-emerald-500" />
                   <span>
                     {isPt
-                      ? 'Extensão Chrome v4.2.0 (Match Calibrado 3 Níveis + Fila Expressa + Radar Matinal)'
-                      : 'Chrome Side Panel Extension v4.2.0 (3-Tier Match + Express Queue + Daily Radar)'}
+                      ? 'Extensão Chrome v4.3.0 (Match Calibrado + Prévia PDF + Zero Mock)'
+                      : 'Chrome Side Panel Extension v4.3.0 (Calibrated Match + PDF Preview + Real Data)'}
                   </span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
