@@ -593,6 +593,14 @@ button, select, input, textarea {
 }
 .btn-primary:hover { filter: brightness(1.08); }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+/* Honest "no application form" state, mirroring the reference UX (muted teal, not clickable) */
+.btn-primary.btn-no-form,
+.btn-primary.btn-no-form:disabled {
+  background: #134e4a;
+  color: #5eead4;
+  opacity: 0.7;
+  font-weight: 600;
+}
 .btn-secondary {
   background: #162028;
   color: #e2e8f0;
@@ -1162,7 +1170,7 @@ button, select, input, textarea {
     <main id="panel-body" class="body"></main>
 
     <footer class="footer">
-      <button id="sticky-fill-btn" class="btn-primary btn-full" type="button">Preencher para mim!</button>
+      <button id="sticky-fill-btn" class="btn-primary btn-full btn-no-form" type="button" disabled>Sem formulário de candidatura</button>
     </footer>
 
     <script src="sidepanel.js"></script>

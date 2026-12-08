@@ -26,11 +26,15 @@
 - UI: `src/components/InterviewRadarPanel.tsx` rendered at top of `JobTracker.tsx`; `App.tsx` syncs tracker snapshot (debounced) and passes `gmailAccessToken` / `handleConnectGmail`.
 
 ## 4. Open items (priority order)
-1. **Not yet verified live:** open `http://localhost:3000/?dev=1&qa-live=1` → Minhas Candidaturas → confirm the Radar panel renders, "Verificar Gmail agora" works with the real account, approve/dismiss behave. (Anti-theater: test with a real interview email if one exists.)
-2. **Google OAuth consent:** new scopes `gmail.readonly` (restricted) + `calendar.events` must be added to the Firebase project's OAuth consent screen (Google Cloud Console → APIs & Services → OAuth consent screen → Scopes; Cris as test user) and the **Gmail API + Google Calendar API enabled**. Cris must click "Conectar Google" again to grant them.
-3. **Antigravity automations** (exist only in Antigravity, under `C:\Users\Cris\.gemini\config\sidecars\`): `vagapilot-daily-radar` (07:00) and `vagapilot-interview-sync` (23:00, created 2026-12-08, **not yet enabled / not test-run**). See §6 for Claude Code alternatives.
-4. **v4.5.0 (approved by Cris, not started)** — see §5.
-5. Coverage gaps worth closing: `googleWorkspaceService.ts` (61%), `liveJobHarvester.ts` (42%), `resumePdfGenerator.ts` (19%), `storage.ts` (50%).
+0. **Active backlog: [`docs/BACKLOG_V4_5.md`](./BACKLOG_V4_5.md)** (phases 1–5, root causes per item). Phase 1 is in the working tree (not committed yet). Review: [`REVIEW_SENIOR_PO_UX_2026-12.md`](./REVIEW_SENIOR_PO_UX_2026-12.md). Claude design: [`ADR_CLAUDE_PROVIDER.md`](./ADR_CLAUDE_PROVIDER.md).
+1. **Antigravity automations** (exist only in Antigravity, under `C:\Users\Cris\.gemini\config\sidecars\`): `vagapilot-daily-radar` (07:00) and `vagapilot-interview-sync` (23:00, created 2026-12-08, **not yet enabled / not test-run**). See §6 for Claude Code alternatives.
+2. **v4.5.0 (approved by Cris, not started)** — see §5.
+3. Coverage gaps worth closing: `googleWorkspaceService.ts` (61%), `liveJobHarvester.ts` (42%), `resumePdfGenerator.ts` (19%), `storage.ts` (50%).
+
+### Deferred by Cris (2026-12-08) — do not propose as next steps
+- **Interview Radar live verification** (`http://localhost:3000/?dev=1&qa-live=1` → Minhas Candidaturas → "Verificar Gmail agora", approve/dismiss). Status: **unverified live**.
+- **Google OAuth consent for new scopes** (`gmail.readonly` restricted + `calendar.events` on the Firebase project's consent screen; Gmail API + Google Calendar API enablement). Status: **not configured**.
+- Consequence (anti-theater): until both are done, in-app Gmail reading and direct Calendar event creation must be treated as **not working**. Working paths without these scopes: the 0-auth `buildGoogleCalendarTemplateUrl` link and `npm run interviews:ingest`.
 
 ## 5. v4.5.0 plan — LinkedIn Saved Posts triage + "Posts do LinkedIn" in Vagas do Dia
 Approved decisions: build after v4.4.0 · date window selectable in UI · batch review send · include in 07:00 automation.

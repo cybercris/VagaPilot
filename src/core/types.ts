@@ -56,6 +56,8 @@ export interface ResumeProfile {
   updatedAt: string;
   sourcePdfName?: string;
   rawPdfBase64?: string;
+  /** Set on translated copies: match analysis always evaluates the source CV (PT-BR = EN results). */
+  sourceResumeId?: string;
   basics: ResumeBasics;
   summary: string;
   experiences: WorkExperience[];

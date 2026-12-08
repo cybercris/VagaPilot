@@ -15,6 +15,8 @@ export function buildSidepanelJs(safeOrigin: string): string {
 const SCAN_CACHE_KEY = 'vp_scan_cache_v5';
 const SCAN_CACHE_MAX = 30;
 const SESSION_CACHE_MAX = 12;
+// Per-job panel sessions survive Side Panel reloads (leaving Chrome, memory saver) but not browser restarts.
+const SESSIONS_STORE_KEY = 'vp_panel_sessions_v1';
 
 function detectDefaultLocale() {
   try {
@@ -37,6 +39,10 @@ const I18N = {
     tabCover: 'Carta',
     tabChat: 'Chat',
     fillCta: 'Preencher para mim!',
+    noFormCta: 'Sem formulário de candidatura',
+    rewriteAgain: 'Reescrever de novo',
+    tierFastFallback: 'Análise rápida (Deep indisponível)',
+    tierLocalFallback: 'Análise local (IA indisponível)',
     rescan: 'Re-escanear',
     analyzeFit: 'Analisar vaga',
     scanning: 'Analisando',
@@ -65,7 +71,7 @@ const I18N = {
     verdictPartial: 'Aderência parcial — Adapte o CV',
     verdictLow: 'Baixa aderência — Revise lacunas',
     deepAudit: 'Auditoria Profunda',
-    deepDone: 'Hydrogen Deep',
+    deepDone: 'Auditoria profunda',
     instantScan: '⚡ Cache instantâneo',
     scannedIn: 'Analisado em',
     missingCriticalTitle: 'Requisitos críticos ausentes',
@@ -100,6 +106,10 @@ const I18N = {
     tabCover: 'Cover',
     tabChat: 'Chat',
     fillCta: 'Fill Application for Me',
+    noFormCta: 'No application form',
+    rewriteAgain: 'Rewrite again',
+    tierFastFallback: 'Quick analysis (Deep unavailable)',
+    tierLocalFallback: 'Local analysis (AI unavailable)',
     rescan: 'Re-scan',
     analyzeFit: 'Analyze Fit',
     scanning: 'Scanning',
@@ -128,7 +138,7 @@ const I18N = {
     verdictPartial: 'Partial Fit — Tailor CV',
     verdictLow: 'Low Fit — Review Gaps',
     deepAudit: 'Deep Audit',
-    deepDone: 'Hydrogen Deep',
+    deepDone: 'Deep audit',
     instantScan: '⚡ Instant saved scan',
     scannedIn: 'Scanned in',
     missingCriticalTitle: 'Missing Critical Must-Haves',
@@ -356,8 +366,92 @@ function getActiveResume() {
   return state.resumes.find((r) => r.id === state.activeResumeId) || state.resumes[0] || null;
 }
 
-function getCacheKey(normUrl, resumeId) {
-  return (normUrl || '') + '::' + (resumeId || '') + '::' + state.locale;
+// Content fingerprint of a CV: re-syncs/re-imports (new ids) keep hitting the same cache,
+// while real CV edits invalidate it on purpose.
+function cvFingerprint(cv) {
+  if (!cv) return '';
+  const text = [
+    (cv.skills || []).join('|'),
+    (cv.experiences || []).map((e) => [e.company, e.role, e.startDate, e.endDate, (e.bullets || []).join('~')].join('^')).join('#'),
+    (cv.education || []).map((ed) => [ed.institution, ed.degree, ed.field].join('^')).join('#'),
+  ].join('||');
+  let h = 5381;
+  for (let i = 0; i < text.length; i += 1) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+  return 'fp' + (h >>> 0).toString(36) + text.length.toString(36);
+}
+
+function translationFamilySignature(cv) {
+  const email = String(cv?.basics?.email || '').toLowerCase().trim();
+  const shape = (cv?.experiences || [])
+    .map((e) => String(e.company || '').toLowerCase().trim() + ':' + (e.bullets || []).length)
+    .join('|');
+  return email + '::' + shape;
+}
+
+// PT-BR and EN copies of the same CV must get the same match result: always evaluate the source CV.
+// Explicit link: sourceResumeId (set by "Traduzir CV"). Legacy copies: same email + same companies and
+// bullet counts in a different language (translation preserves both). Tailored CVs are never merged.
+function getCanonicalResume(cv) {
+  if (!cv) return null;
+  if (cv.sourceResumeId) {
+    const src = state.resumes.find((r) => r.id === cv.sourceResumeId);
+    if (src) return src;
+  }
+  if (String(cv.id || '').startsWith('cv-tailored-')) return cv;
+  const sig = translationFamilySignature(cv);
+  if (!sig || sig.startsWith('::')) return cv;
+  const family = state.resumes.filter(
+    (r) => !String(r.id || '').startsWith('cv-tailored-') && translationFamilySignature(r) === sig
+  );
+  if (family.length < 2 || new Set(family.map((r) => r.language || '')).size < 2) return cv;
+  const roots = family.filter((r) => !r.sourceResumeId);
+  const pool = roots.length > 0 ? roots : family;
+  return pool.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)))[0];
+}
+
+function getCacheKey(normUrl, resume) {
+  return (normUrl || '') + '::' + cvFingerprint(getCanonicalResume(resume)) + '::' + state.locale;
+}
+
+// Returns the fingerprint cache key, migrating a legacy id-based entry (url::resumeId::locale)
+// in place so analyses saved before v4.5.0 keep hitting the cache (0 extra tokens).
+function resolveScanKey(normUrl, resume) {
+  const key = getCacheKey(normUrl, resume);
+  if (!state.scanCache[key] && resume) {
+    const legacyKeys = [resume.id, getCanonicalResume(resume)?.id]
+      .filter(Boolean)
+      .map((id) => (normUrl || '') + '::' + id + '::' + state.locale);
+    const legacyKey = legacyKeys.find((k) => state.scanCache[k]);
+    if (legacyKey) {
+      state.scanCache[key] = state.scanCache[legacyKey];
+      delete state.scanCache[legacyKey];
+      chrome.storage.local.set({ [SCAN_CACHE_KEY]: state.scanCache }).catch(() => {});
+    }
+  }
+  return key;
+}
+
+function hasApplicationForm() {
+  const reps = state.detectedRepeaters || {};
+  if (reps.education || reps.experience) return true;
+  const fields = state.pageFields || [];
+  if (fields.some((f) => f.type === 'file')) return true;
+  const appLike = fields.filter((f) =>
+    /name|nome|e-?mail|phone|telefone|celular|linkedin|resume|curr[ií]culo|\\bcv\\b|cover|salary|sal[aá]rio|github|portfolio/i.test(
+      String(f.label || '') + ' ' + String(f.name || '') + ' ' + String(f.placeholder || '')
+    )
+  );
+  return appLike.length >= 2;
+}
+
+let sessionsPersistTimer = null;
+function schedulePersistSessions() {
+  if (sessionsPersistTimer) clearTimeout(sessionsPersistTimer);
+  sessionsPersistTimer = setTimeout(() => {
+    sessionsPersistTimer = null;
+    const area = chrome.storage.session || chrome.storage.local;
+    area.set({ [SESSIONS_STORE_KEY]: state.sessions }).catch(() => {});
+  }, 250);
 }
 
 function startLoading(stageText, startedAtMs) {
@@ -417,6 +511,7 @@ function saveCurrentSessionSnapshot() {
       .slice(0, keys.length - SESSION_CACHE_MAX)
       .forEach((k) => delete state.sessions[k]);
   }
+  schedulePersistSessions();
 }
 
 function normalizeSkillText(input) {
@@ -2298,7 +2393,7 @@ async function handleSaveJobToTracker() {
   if (!state.pageJob) return;
   const cv = getActiveResume();
   const normUrl = normalizeJobUrl(state.pageJob.url || state.currentRawUrl);
-  const cacheKey = getCacheKey(normUrl, cv?.id || '');
+  const cacheKey = getCacheKey(normUrl, cv);
   const score = state.matchEvidence ? computeMatchScore(state.matchEvidence) : { overallScore: 0 };
 
   state.savedToTracker = true;
@@ -2383,7 +2478,9 @@ async function handleTailorResume() {
       language: state.pageJob.language || state.locale,
     });
     if (state.currentNormalizedUrl === targetUrl) {
-      state.tailoredResult = res;
+      // Bind the result to the exact CV content it was generated from: reused across reloads/tab switches,
+      // dropped automatically when the user edits or switches CV. "Reescrever de novo" always re-runs.
+      state.tailoredResult = { ...res, sourceFingerprint: cvFingerprint(cv) };
       state.statusMsg = 'Currículo adaptado sem invenções! Revise as mudanças abaixo.';
       saveCurrentSessionSnapshot();
     }
@@ -2449,7 +2546,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
   state.statusMsg = null;
   state.activeTab = 'match';
   const startedAt = Date.now();
-  startLoading(mode === 'deep' ? 'Executando Auditoria Profunda (Hydrogen)...' : 'Lendo descrição da vaga...', startedAt);
+  startLoading(mode === 'deep' ? 'Executando Auditoria Profunda...' : 'Lendo descrição da vaga...', startedAt);
   render();
 
   let targetNormUrl = state.currentNormalizedUrl;
@@ -2458,8 +2555,10 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
   try {
     const domRes = await readActiveTabDom();
     targetNormUrl = domRes.normUrl;
-    cacheKey = getCacheKey(targetNormUrl, cv.id);
+    cacheKey = resolveScanKey(targetNormUrl, cv);
     inflightKey = cacheKey + '::' + mode;
+    // Translated copies (PT-BR/EN) are evaluated through their source CV so both get the same result.
+    const matchCv = getCanonicalResume(cv) || cv;
 
     if (!forceRefresh && state.scanCache[cacheKey]) {
       const hit = state.scanCache[cacheKey];
@@ -2490,7 +2589,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
 
     if (state.currentNormalizedUrl === targetNormUrl) {
       state.loadingStage = mode === 'deep'
-        ? 'Auditoria profunda com Gemini 4 Hydrogen...'
+        ? 'Auditoria profunda em andamento...'
         : 'Classificando habilidades, requisitos e responsabilidades...';
       render();
     }
@@ -2510,7 +2609,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
             cacheKey,
             jobSnapshot,
             reqBody: {
-              resume: cv,
+              resume: matchCv,
               job: jobSnapshot,
               forceRefresh: Boolean(forceRefresh),
               mode: 'deep',
@@ -2525,7 +2624,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
         evidence = bgRes.data;
       } else {
         evidence = await apiPost('match', {
-          resume: cv,
+          resume: matchCv,
           job: jobSnapshot,
           forceRefresh: Boolean(forceRefresh),
           mode,
@@ -2534,7 +2633,7 @@ async function handleAnalyzeMatch(forceRefresh = false, mode = 'deep') {
       }
     } else {
       evidence = await apiPost('match', {
-        resume: cv,
+        resume: matchCv,
         job: jobSnapshot,
         forceRefresh: Boolean(forceRefresh),
         mode,
@@ -2778,7 +2877,7 @@ function renderCvCardHtml() {
     + '</button>'
     + '<button id="qa-rewrite-btn" type="button" class="action-tile"' + (state.tailoringBusy || state.loading ? ' disabled' : '') + '>'
     + '<span class="action-tile-ico">🎯</span>'
-    + '<span>' + escapeHtml(state.tailoringBusy ? t('rewritingCv') : t('rewriteCv')) + '</span>'
+    + '<span>' + escapeHtml(state.tailoringBusy ? t('rewritingCv') : state.tailoredResult ? t('rewriteAgain') : t('rewriteCv')) + '</span>'
     + '</button>'
     + '</div></div>';
 }
@@ -2808,14 +2907,20 @@ function renderTailoredCardHtml() {
     + '</div></div>';
 }
 
+let lastBodyHtml = null;
+let lastBodyUrl = '';
+
 function render() {
   el.toggleLocaleBtn.textContent = state.locale === 'pt-BR' ? 'PT-BR' : 'EN';
   el.tabLblMatch.textContent = t('tabMatch');
   el.tabLblAutofill.textContent = t('tabAutofill');
   el.tabLblCover.textContent = t('tabCover');
   el.tabLblChat.textContent = t('tabChat');
-  el.stickyFillBtn.textContent = t('fillCta');
-  el.stickyFillBtn.disabled = state.loading;
+  // Honest CTA: only offer autofill when a real application form was detected on the page.
+  const formFound = hasApplicationForm();
+  el.stickyFillBtn.textContent = formFound ? t('fillCta') : t('noFormCta');
+  el.stickyFillBtn.disabled = state.loading || !formFound;
+  el.stickyFillBtn.classList.toggle('btn-no-form', !formFound);
 
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
@@ -2864,7 +2969,7 @@ function render() {
       + '<div style="min-width:0; flex:1;">'
       + '<div style="font-weight:700; font-size:12px; color:#f8fafc;" id="vp-scan-stage">' + escapeHtml(state.loadingStage || t('scanning') + '...') + '</div>'
       + '<div class="muted">'
-      + (/hydrogen/i.test(state.loadingStage || '') ? 'Gemini 4 Hydrogen' : 'Gemini 3.1 Flash-Lite')
+      + (/profunda|deep/i.test(state.loadingStage || '') ? (state.locale === 'pt-BR' ? 'Auditoria profunda' : 'Deep audit') : (state.locale === 'pt-BR' ? 'Análise rápida' : 'Quick analysis'))
       + ' · <span id="vp-scan-timer">' + state.loadingSec + 's</span></div>'
       + '</div></div>';
     if (state.activeTab === 'match' && state.instantPreScan && (state.instantPreScan.matchedSkills.length + state.instantPreScan.missingSkills.length > 0)) {
@@ -2943,7 +3048,13 @@ function render() {
       }
 
       html += '<div class="row" style="justify-content:flex-end; gap:6px;">'
-        + (state.matchEvidence.tier === 'deep' ? '<span class="cache-pill">' + escapeHtml(t('deepDone')) + '</span>' : '')
+        + (state.matchEvidence.tier === 'deep'
+          ? '<span class="cache-pill">' + escapeHtml(t('deepDone')) + '</span>'
+          : state.matchEvidence.tier === 'deep_fallback_fast'
+            ? '<span class="cache-pill" style="color:#fbbf24;border-color:rgba(251,191,36,0.45);">' + escapeHtml(t('tierFastFallback')) + '</span>'
+            : state.matchEvidence.tier === 'local_fallback'
+              ? '<span class="cache-pill" style="color:#fbbf24;border-color:rgba(251,191,36,0.45);">' + escapeHtml(t('tierLocalFallback')) + '</span>'
+              : '')
         + '<button id="deep-audit-btn" type="button" class="icon-btn"' + (state.loading ? ' disabled' : '') + '>'
         + (state.loading
           ? '⏳ Aguardando...'
@@ -3111,7 +3222,16 @@ function render() {
       + '</form>';
   }
 
+  // No-flicker rendering: identical markup keeps the live DOM (listeners, scroll, typed input) untouched.
+  if (html === lastBodyHtml) return;
+  const sameJob = lastBodyUrl === state.currentNormalizedUrl;
+  const prevScroll = sameJob ? el.body.scrollTop : 0;
+  const prevWinScroll = sameJob ? window.scrollY : 0;
   el.body.innerHTML = html;
+  lastBodyHtml = html;
+  lastBodyUrl = state.currentNormalizedUrl;
+  el.body.scrollTop = prevScroll;
+  if (prevWinScroll) window.scrollTo(0, prevWinScroll);
 
   const heroScanBtn = document.getElementById('hero-scan-btn');
   if (heroScanBtn) heroScanBtn.addEventListener('click', () => handleAnalyzeMatch(Boolean(state.matchEvidence), 'deep'));
@@ -3306,6 +3426,41 @@ function render() {
   }
 }
 
+// Silent, read-only form detection so the sticky CTA reflects the real page (0 tokens, no network).
+// SPA forms often render after "complete", so a second probe runs shortly after when nothing is found.
+let formProbeTimers = [];
+function scheduleFormProbe(normUrl) {
+  formProbeTimers.forEach((tm) => clearTimeout(tm));
+  formProbeTimers = [400, 1800].map((delay) => setTimeout(() => probeFormFields(normUrl), delay));
+}
+
+async function probeFormFields(normUrl) {
+  if (state.loading || state.currentNormalizedUrl !== normUrl) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id || !tab.url || normalizeJobUrl(tab.url) !== normUrl) return;
+    const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extractLivePageDom });
+    const data = results?.[0]?.result;
+    if (!data || state.currentNormalizedUrl !== normUrl || state.loading) return;
+    const hadForm = hasApplicationForm();
+    state.pageFields = data.fields || [];
+    state.detectedRepeaters = data.detectedRepeaters || { education: false, experience: false };
+    const cv = getActiveResume();
+    if (cv && state.pageJob) {
+      const heur = runHeuristics(state.pageFields, cv, state.settings, state.pageJob);
+      state.autofillMappings = heur.resolved;
+      state.unresolvedFields = heur.unresolved;
+    }
+    if (hasApplicationForm()) formProbeTimers.forEach((tm) => clearTimeout(tm));
+    if (hadForm !== hasApplicationForm() || state.activeTab === 'autofill') {
+      saveCurrentSessionSnapshot();
+      render();
+    }
+  } catch {
+    // Restricted pages (chrome://, Web Store) cannot be scripted: keep the honest "no form" state.
+  }
+}
+
 function scheduleTabContextChange(allowAutoScan = true) {
   if (state.tabDebounceTimer) clearTimeout(state.tabDebounceTimer);
   state.tabDebounceTimer = setTimeout(() => {
@@ -3333,11 +3488,16 @@ async function handleTabContextChange(allowAutoScan = true) {
     const normUrl = normalizeJobUrl(tab.url);
     const isJob = isJobApplicationUrl(tab.url);
     const urlChanged = normUrl !== state.currentNormalizedUrl;
+    const rawUrlChanged = tab.url !== state.currentRawUrl;
 
     state.currentRawUrl = tab.url;
     state.isCurrentUrlJob = isJob;
 
-    if (!urlChanged) return;
+    if (!urlChanged) {
+      // Same job, different sub-page (e.g. Ashby "Overview" -> "Application"): only re-probe the form.
+      if (rawUrlChanged && isJob) scheduleFormProbe(normUrl);
+      return;
+    }
 
     saveCurrentSessionSnapshot();
     if (state.autoScanTimer) {
@@ -3350,13 +3510,14 @@ async function handleTabContextChange(allowAutoScan = true) {
     state.currentTabTitle = tab.title || t('detectedPage');
 
     const cv = getActiveResume();
-    const cacheKey = getCacheKey(normUrl, cv?.id || '');
+    let cacheKey = getCacheKey(normUrl, cv);
     // Refresh scanCache & background inflight status so returning from another tab resumes or displays completed Deep Audits immediately
     try {
       const freshBg = await chrome.storage.local.get([SCAN_CACHE_KEY, 'vp_inflight_matches']);
       if (freshBg[SCAN_CACHE_KEY] && typeof freshBg[SCAN_CACHE_KEY] === 'object') {
         state.scanCache = freshBg[SCAN_CACHE_KEY];
       }
+      cacheKey = resolveScanKey(normUrl, cv);
       const bgStart = freshBg.vp_inflight_matches?.[cacheKey];
       if (typeof bgStart === 'number' && Date.now() - bgStart < 120000) {
         state.inFlightMatches[cacheKey] = { startedAt: bgStart, normUrl };
@@ -3377,7 +3538,8 @@ async function handleTabContextChange(allowAutoScan = true) {
       ? { cached: true, savedAt: cachedHit.savedAt }
       : (savedSession?.cachedScanMeta || null);
     state.savedToTracker = Boolean(cachedHit?.savedToTracker || savedSession?.savedToTracker);
-    state.tailoredResult = savedSession?.tailoredResult || null;
+    const savedTailored = savedSession?.tailoredResult || null;
+    state.tailoredResult = savedTailored && savedTailored.sourceFingerprint === cvFingerprint(cv) ? savedTailored : null;
     state.selectedSkill = null;
     state.autofillMappings = savedSession?.autofillMappings || [];
     state.unresolvedFields = savedSession?.unresolvedFields || [];
@@ -3394,6 +3556,7 @@ async function handleTabContextChange(allowAutoScan = true) {
     }
 
     render();
+    if (isJob) scheduleFormProbe(normUrl);
 
     if (allowAutoScan && state.autoScanOnJob && isJob && cv && !state.matchEvidence) {
       const targetNorm = normUrl;
@@ -3476,6 +3639,15 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
   });
 });
 
+// Flush the current job's state before Chrome hides/unloads the panel (switching apps, memory saver).
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    saveCurrentSessionSnapshot();
+    const area = chrome.storage.session || chrome.storage.local;
+    area.set({ [SESSIONS_STORE_KEY]: state.sessions }).catch(() => {});
+  }
+});
+
 chrome.tabs.onActivated.addListener(() => scheduleTabContextChange(true));
 chrome.tabs.onUpdated.addListener((_id, info, tab) => {
   // Ignore background tabs completely so Chrome never freezes under many open tabs
@@ -3506,7 +3678,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (changes[SCAN_CACHE_KEY] && changes[SCAN_CACHE_KEY].newValue && typeof changes[SCAN_CACHE_KEY].newValue === 'object') {
     state.scanCache = changes[SCAN_CACHE_KEY].newValue;
     const activeCv = getActiveResume();
-    const curKey = getCacheKey(state.currentNormalizedUrl, activeCv?.id || '');
+    const curKey = getCacheKey(state.currentNormalizedUrl, activeCv);
     const updatedHit = state.scanCache[curKey];
     if (updatedHit && updatedHit.evidence && state.loading) {
       state.matchEvidence = updatedHit.evidence;
@@ -3530,7 +3702,10 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     const activeCv = getActiveResume();
     if (activeCv && state.pageJob) {
       state.instantPreScan = computeLocalPreScan(activeCv, state.pageJob.description || '');
-      const cacheKey = getCacheKey(state.currentNormalizedUrl, activeCv.id);
+      const cacheKey = resolveScanKey(state.currentNormalizedUrl, activeCv);
+      if (state.tailoredResult && state.tailoredResult.sourceFingerprint !== cvFingerprint(activeCv)) {
+        state.tailoredResult = null;
+      }
       if (state.scanCache[cacheKey]) {
         state.matchEvidence = state.scanCache[cacheKey].evidence;
         state.cachedScanMeta = { cached: true, savedAt: state.scanCache[cacheKey].savedAt };
@@ -3562,6 +3737,15 @@ async function bootstrap() {
     'vp_express_queue',
     SCAN_CACHE_KEY,
   ]);
+  try {
+    const sessArea = chrome.storage.session || chrome.storage.local;
+    const sessStored = await sessArea.get([SESSIONS_STORE_KEY]);
+    if (sessStored[SESSIONS_STORE_KEY] && typeof sessStored[SESSIONS_STORE_KEY] === 'object') {
+      state.sessions = sessStored[SESSIONS_STORE_KEY];
+    }
+  } catch {
+    // Non-fatal: start with empty sessions
+  }
   if (stored.vp_express_queue && typeof stored.vp_express_queue === 'object') {
     state.expressQueue = stored.vp_express_queue;
   }

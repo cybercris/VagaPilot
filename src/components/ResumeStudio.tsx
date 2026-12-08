@@ -437,6 +437,7 @@ export function ResumeStudio({
       const newResume: ResumeProfile = {
         ...translated,
         id: `cv-tr-${Date.now()}`,
+        sourceResumeId: activeResume.sourceResumeId || activeResume.id,
         language: resolvedLangCode,
         template: activeResume.template,
         updatedAt: new Date().toISOString(),

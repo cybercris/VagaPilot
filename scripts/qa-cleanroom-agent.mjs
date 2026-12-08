@@ -204,7 +204,8 @@ async function runCleanRoomQa() {
           const callsWhileInFlight = window.__vpDeepAuditCalls;
           await new Promise((r) => setTimeout(r, 1200));
           const callsAfterDone = window.__vpDeepAuditCalls;
-          const deepBadgePresent = document.body.innerText.includes('Hydrogen Deep');
+          const bodyText = document.body.innerText;
+          const deepBadgePresent = bodyText.includes('Auditoria profunda') || bodyText.includes('Deep audit');
           return {
             found: true,
             disabledImmediately,

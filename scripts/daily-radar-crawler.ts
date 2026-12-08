@@ -17,7 +17,6 @@ import {
   mergeDailyRadarBatch,
   saveDailyRadarStore,
 } from '../src/core/dailyRadarEngine';
-import { createSampleSeniorFullStackResume } from '../src/core/sampleData';
 import type { ResumeProfile } from '../src/core/types';
 
 const ROOT = process.cwd();
@@ -55,8 +54,15 @@ async function runDailyCrawler(): Promise<void> {
   const queryOverride = parseCliArg('--query=', '');
 
   const existing = loadDailyRadarStore();
-  const resume: ResumeProfile =
-    existing.activeProfileSnapshot?.resume || createSampleSeniorFullStackResume();
+  const snapshotResume: ResumeProfile | undefined = existing.activeProfileSnapshot?.resume;
+  if (!snapshotResume) {
+    // Zero-mock rule: never rank real jobs against a sample CV.
+    console.error(
+      '[daily-radar-crawler] Nenhum CV real salvo ainda. Abra "Vagas do Dia" no VagaPilot uma vez (com seu CV ativo) e rode de novo.'
+    );
+    process.exit(2);
+  }
+  const resume: ResumeProfile = snapshotResume;
   const query =
     queryOverride ||
     (existing.activeProfileSnapshot?.query && existing.activeProfileSnapshot.query.length <= 42
