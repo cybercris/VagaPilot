@@ -148,3 +148,39 @@ test('plain pasted text without LinkedIn headers becomes one message sent now', 
   assert.equal(parsed.messages.length, 1);
   assert.equal(parsed.messages[0].sentAtIso, NOW);
 });
+
+test('L1: LinkedIn message-notification e-mails are DMs, not digests', () => {
+  const s = classifyInterviewEmail(
+    {
+      gmailMessageId: 'gm-li-notice-1',
+      receivedAt: '2026-12-08T16:20:00-03:00',
+      fromEmail: 'Ana Ribeiro via LinkedIn <messages-noreply@linkedin.com>',
+      subject: 'Ana Ribeiro enviou uma mensagem',
+      bodyText:
+        'Ana Ribeiro\nAtuo como hunter para a Nimbus AI. Vc tem disponibilidade para conversarmos amanha as 15:30h?\nResponder\nVer conversa',
+    },
+    []
+  );
+  assert.ok(s, 'notification with a slot must become a suggestion');
+  assert.equal(s.channel, 'linkedin_dm');
+  assert.equal(s.recruiterName, 'Ana Ribeiro');
+  assert.equal(s.company, 'Nimbus AI');
+  assert.equal(s.viaHunter, true);
+  assert.equal(s.proposedStartIso, '2026-12-09T15:30:00-03:00');
+
+  // Plain notification without a slot or link stays out; job-alert digests stay rejected.
+  assert.equal(
+    classifyInterviewEmail(
+      { gmailMessageId: 'gm-li-notice-2', receivedAt: NOW, fromEmail: 'messages-noreply@linkedin.com', subject: 'Bia Souza sent you a message', bodyText: 'Hi! Thanks for connecting.' },
+      []
+    ),
+    null
+  );
+  assert.equal(
+    classifyInterviewEmail(
+      { gmailMessageId: 'gm-li-alert', receivedAt: NOW, fromEmail: 'jobalerts-noreply@linkedin.com', subject: 'Job alert: 30 new React jobs', bodyText: 'Entrevista amanhã às 10h? Not really, this is a digest.' },
+      []
+    ),
+    null
+  );
+});

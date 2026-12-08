@@ -6,6 +6,7 @@ import type {
   RawInterviewEmailInput,
   TrackedJobSnapshot,
 } from './types';
+import { detectCompanyInText, detectRoleInText } from './linkedinConversation';
 
 export const INTERVIEW_SYNC_VERSION = '4.4.0';
 export const DEFAULT_INTERVIEW_TIMEZONE = 'America/Fortaleza';
@@ -448,8 +449,35 @@ export function classifyInterviewEmail(
     return null;
   }
 
+  // LinkedIn e-mails each new direct message ("Fulana sent you a message" / "enviou uma mensagem")
+  // from messages-noreply@linkedin.com. Those are conversations, not digests: route them to the DM rules.
+  const linkedInMessageNotice =
+    /(?:messages-noreply|inmail-hit-reply|hit-reply)@linkedin\.com/i.test(fromEmail) &&
+    /(sent you a (?:new )?message|enviou uma (?:nova )?mensagem|enviou (?:uma )?mensagens|new message from|nova mensagem de|mensagem de|replied to your message|respondeu (?:a )?sua mensagem)/.test(
+      normalizeLower(`${subject} ${body.slice(0, 400)}`)
+    );
+  if (linkedInMessageNotice && !input.channel) {
+    const senderFromSubject = subject.match(
+      /^(.+?)\s+(?:sent you a (?:new )?message|enviou uma (?:nova )?mensagem|enviou mensagens|replied)/i
+    )?.[1] || subject.match(/(?:new message from|nova mensagem de|mensagem de)\s+(.+)$/i)?.[1];
+    const recruiterName = (senderFromSubject || fromName.replace(/\s+(?:via|através do) LinkedIn$/i, '')).trim();
+    return classifyInterviewEmail(
+      {
+        ...input,
+        channel: 'linkedin_dm',
+        fromName: recruiterName || fromName,
+        recruiterName: recruiterName || undefined,
+        companyHint: input.companyHint || detectCompanyInText(body),
+        roleHint: input.roleHint || detectRoleInText(body),
+        viaHunter: input.viaHunter ?? /\b(hunter|headhunter|consultoria|recrutamento\s*&?\s*sele)/i.test(body),
+      },
+      trackedJobs
+    );
+  }
+
   // 3. Hard reject bulk job alerts / newsletters / social digests
   const newsletterSender =
+    input.channel !== 'linkedin_dm' &&
     /jobalerts-noreply|jobs-listings@linkedin|messages-noreply@linkedin|no-?reply@glassdoor|alert@indeed|newsletter@|digest@|marketing@/i.test(
       fromEmail
     );
