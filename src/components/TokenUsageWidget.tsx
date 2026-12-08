@@ -250,6 +250,60 @@ export const TokenUsageWidget: React.FC<TokenUsageWidgetProps> = ({ locale }) =>
                 />
               </div>
 
+              {/* Phase 4: Claude monthly USD budget (only when the server has Claude credentials) */}
+              {data.claude?.configured && (
+                <div
+                  data-testid="claude-budget-card"
+                  className={`rounded-lg border p-2.5 space-y-1 ${
+                    data.claude.capReached
+                      ? 'border-amber-500/50 bg-amber-500/10'
+                      : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-800 dark:text-zinc-200">
+                    <span>Claude ({data.claude.monthKey})</span>
+                    <span className="font-mono tabular-nums">
+                      US$ {data.claude.monthUsd.toFixed(2)} / {data.claude.capUsd.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className={`h-full ${data.claude.capReached ? 'bg-amber-500' : 'bg-violet-500'}`}
+                      style={{ width: `${Math.min(100, data.claude.capUsd > 0 ? (data.claude.monthUsd / data.claude.capUsd) * 100 : 100)}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                    {data.claude.matchProvider === 'claude'
+                      ? isPt
+                        ? `Auditoria profunda no Claude Sonnet · ${data.claude.calls} chamada(s) no mês`
+                        : `Deep audit on Claude Sonnet · ${data.claude.calls} call(s) this month`
+                      : isPt
+                        ? 'Claude configurado, mas a auditoria profunda segue no Gemini (LLM_PROVIDER_MATCH=claude para ativar).'
+                        : 'Claude configured; deep audit still runs on Gemini (set LLM_PROVIDER_MATCH=claude).'}
+                  </p>
+                  {data.claude.capReached && (
+                    <div role="alert" className="flex items-center justify-between gap-2 text-[10px] text-amber-800 dark:text-amber-300">
+                      <span>{isPt ? 'Limite mensal do Claude atingido — usando Gemini.' : 'Claude monthly cap reached — using Gemini.'}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = Math.min(500, Math.ceil((data.claude?.capUsd || 5) + 5));
+                          try {
+                            const snap = (await updateTokenBudgetApi({ claudeMonthlyCapUsd: next })) as TokenUsageSnapshot;
+                            setData(snap);
+                          } catch {
+                            // keep current state; the card stays visible
+                          }
+                        }}
+                        className="h-6 px-2 rounded bg-amber-500 text-zinc-950 font-semibold"
+                      >
+                        {isPt ? 'Ajustar limite (+US$ 5)' : 'Raise cap (+US$ 5)'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Optional Quota Editor */}
               {editingBudget && (
                 <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 p-2.5 space-y-2">

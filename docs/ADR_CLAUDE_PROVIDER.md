@@ -1,6 +1,6 @@
 # ADR — Claude as a second LLM provider in VagaPilot (v4.6.0)
 
-- **Status:** Proposed (2026-12-08). Design only; Claude stays **disabled** until Cris signs in.
+- **Status:** Implemented for `match.deep` (2026-12-08), opt-in. Enable with `LLM_PROVIDER_MATCH=claude` in `.env` plus credentials (`ant auth login` or `ANTHROPIC_API_KEY`). Default stays Gemini until the eval in §7.3 runs. Monthly cap: `CLAUDE_MONTHLY_USD_CAP` (default US$ 5; env wins over the UI value). Other routes (`tailor`, …) are not migrated yet.
 - **Context:** Everything was built on Gemini (`@google/genai`), with Gemini types leaking into `server.ts` (`Type`, `ThinkingLevel`, `generateWithRetry`, `recordGeminiUsage`). Cris wants Claude for match analysis (Sonnet), Claude token tracking, and cost control ("tokens first").
 
 ## 1. Access & credentials (important)

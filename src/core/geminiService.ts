@@ -394,6 +394,7 @@ export async function updateTokenBudgetApi(payload: {
   weeklyTokenLimit?: number;
   monthlyTokenLimit?: number;
   resetStats?: boolean;
+  claudeMonthlyCapUsd?: number;
 }) {
   const res = await fetch('/api/tokens/budget', {
     method: 'POST',

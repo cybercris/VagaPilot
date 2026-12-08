@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ClaudeBudgetSnapshot } from './llm/claudeBudget';
 
 export interface TokenCallContext {
   actionKey: string;
@@ -119,6 +120,8 @@ export interface TokenUsageSnapshot {
   byAction: ActionTokenSummary[];
   estimates: ActionTokenEstimate[];
   recentEvents: TokenUsageEvent[];
+  /** Added by the /api/tokens routes (Phase 4): Claude monthly USD budget. */
+  claude?: ClaudeBudgetSnapshot;
 }
 
 export const tokenContext = new AsyncLocalStorage<TokenCallContext>();
@@ -291,6 +294,11 @@ function schedulePersist(immediate = false): void {
   }, 400);
 }
 
+/** Provider-neutral alias (Gemini and Claude both record through here). */
+export function recordLlmUsage(params: Parameters<typeof recordGeminiUsage>[0]): TokenUsageEvent | null {
+  return recordGeminiUsage(params);
+}
+
 export function recordGeminiUsage(params: {
   model: string;
   usageMetadata?: {
@@ -300,6 +308,8 @@ export function recordGeminiUsage(params: {
     totalTokenCount?: number;
   };
   fallbackAction?: TokenCallContext;
+  /** Exact cost when the provider reports it (Claude); otherwise estimated from Gemini rates. */
+  costUsd?: number;
 }): TokenUsageEvent | null {
   const u = params.usageMetadata;
   if (!u) return null;
@@ -314,7 +324,10 @@ export function recordGeminiUsage(params: {
   if (totalTokens === 0) return null;
 
   const ctx = tokenContext.getStore() || params.fallbackAction || { actionKey: 'other_ai', actionLabel: 'Chamada Gemini' };
-  const cost = estimateUsdCost(params.model, promptTokens, outputTokens + thoughtsTokens);
+  const cost =
+    typeof params.costUsd === 'number' && Number.isFinite(params.costUsd)
+      ? Number(params.costUsd.toFixed(6))
+      : estimateUsdCost(params.model, promptTokens, outputTokens + thoughtsTokens);
   const now = new Date();
   const dayKey = now.toISOString().slice(0, 10);
 
