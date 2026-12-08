@@ -487,9 +487,13 @@ html, body {
   background: #0d1216;
   color: #f1f5f9;
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
+/* Root = 87.5% (14px at Chrome's default 16px): every size below is in rem, so the panel
+   follows the user's Chrome font settings and reads at the density of the reference side
+   panels (backlog U1). */
+html { font-size: 87.5%; }
+body { font-size: 1rem; }
 body {
   display: flex;
   flex-direction: column;
@@ -497,7 +501,7 @@ body {
 }
 button, select, input, textarea {
   font-family: inherit;
-  font-size: 12px;
+  font-size: 1rem;
 }
 .header {
   display: flex;
@@ -512,7 +516,7 @@ button, select, input, textarea {
   align-items: center;
   gap: 8px;
   font-weight: 800;
-  font-size: 14px;
+  font-size: 1.167rem;
   letter-spacing: -0.02em;
   color: #f8fafc;
 }
@@ -526,7 +530,7 @@ button, select, input, textarea {
   align-items: center;
   justify-content: center;
   font-weight: 900;
-  font-size: 13px;
+  font-size: 1.083rem;
 }
 .header-actions {
   display: flex;
@@ -540,7 +544,7 @@ button, select, input, textarea {
   border-radius: 7px;
   padding: 4px 7px;
   cursor: pointer;
-  font-size: 10.5px;
+  font-size: 0.875rem;
   font-weight: 600;
   transition: all 0.15s ease;
 }
@@ -560,7 +564,7 @@ button, select, input, textarea {
   border: 1px solid transparent;
   border-radius: 9px;
   padding: 7px 4px;
-  font-size: 10.5px;
+  font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
   display: flex;
@@ -578,7 +582,7 @@ button, select, input, textarea {
   color: #2dd4bf;
   border-color: #283a46;
 }
-.tab-ico { font-size: 12px; opacity: 0.9; }
+.tab-ico { font-size: 1rem; opacity: 0.9; }
 .btn-primary {
   background: linear-gradient(90deg, #14b8a6, #10b981);
   color: #04211c;
@@ -586,12 +590,14 @@ button, select, input, textarea {
   border-radius: 9px;
   padding: 7px 12px;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 1rem;
   cursor: pointer;
   white-space: nowrap;
   transition: filter 0.15s ease;
 }
 .btn-primary:hover { filter: brightness(1.08); }
+/* Comfortable tap targets (>= 32px) on every action button. */
+.btn-primary, .btn-secondary, .btn-outline-emerald { min-height: 2.286rem; }
 .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
 /* Honest "no application form" state, mirroring the reference UX (muted teal, not clickable) */
 .btn-primary.btn-no-form,
@@ -608,7 +614,7 @@ button, select, input, textarea {
   border-radius: 8px;
   padding: 6px 10px;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 0.917rem;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -620,12 +626,12 @@ button, select, input, textarea {
   border-radius: 8px;
   padding: 7px 10px;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 0.917rem;
   cursor: pointer;
   width: 100%;
 }
 .btn-outline-emerald:hover { background: rgba(20, 184, 166, 0.2); }
-.btn-full { width: 100%; padding: 11px 14px; font-size: 13px; letter-spacing: -0.01em; }
+.btn-full { width: 100%; padding: 11px 14px; font-size: 1.083rem; letter-spacing: -0.01em; }
 .settings-drawer {
   display: none;
   padding: 10px 12px;
@@ -644,7 +650,7 @@ button, select, input, textarea {
   border: 1px solid #263540;
   border-radius: 7px;
   padding: 6px 8px;
-  font-size: 11.5px;
+  font-size: 0.958rem;
 }
 .input:focus { outline: none; border-color: #2dd4bf; }
 .body {
@@ -672,13 +678,13 @@ button, select, input, textarea {
 }
 .hero-title {
   font-weight: 800;
-  font-size: 15px;
+  font-size: 1.25rem;
   color: #f8fafc;
   line-height: 1.25;
   margin: 0;
 }
 .hero-company {
-  font-size: 12px;
+  font-size: 1rem;
   color: #94a3b8;
   margin-top: 2px;
 }
@@ -696,7 +702,7 @@ button, select, input, textarea {
   background: #202c35;
   border: 1px solid #2c3d49;
   color: #cbd5e1;
-  font-size: 10.5px;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 .divider {
@@ -711,13 +717,13 @@ button, select, input, textarea {
   gap: 8px;
 }
 .score-label {
-  font-size: 11px;
+  font-size: 0.917rem;
   color: #94a3b8;
   font-weight: 500;
 }
 .score-big {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 32px;
+  font-size: 2.667rem;
   font-weight: 800;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -732,7 +738,7 @@ button, select, input, textarea {
   gap: 5px;
   padding: 4px 9px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 0.875rem;
   font-weight: 700;
   background: #202c35;
   border: 1px solid #2e404d;
@@ -761,7 +767,7 @@ button, select, input, textarea {
   grid-template-columns: 108px 1fr 34px;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: 0.917rem;
 }
 .sub-bar-label { color: #cbd5e1; font-weight: 500; }
 .sub-bar-val { text-align: right; font-weight: 700; color: #e2e8f0; font-family: ui-monospace, monospace; }
@@ -790,7 +796,7 @@ button, select, input, textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 1.167rem;
   flex-shrink: 0;
 }
 .cv-select-wrap {
@@ -808,7 +814,7 @@ button, select, input, textarea {
   border-radius: 7px;
   padding: 5px 8px;
   font-weight: 700;
-  font-size: 11.5px;
+  font-size: 0.958rem;
 }
 .quick-actions-grid {
   display: grid;
@@ -828,7 +834,7 @@ button, select, input, textarea {
   justify-content: center;
   gap: 6px;
   text-align: center;
-  font-size: 10.5px;
+  font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.25;
   transition: all 0.15s ease;
@@ -845,7 +851,7 @@ button, select, input, textarea {
 }
 .action-tile:disabled { opacity: 0.55; cursor: not-allowed; }
 .action-tile-ico {
-  font-size: 15px;
+  font-size: 1.25rem;
   color: #2dd4bf;
 }
 .accordion-head {
@@ -866,13 +872,13 @@ button, select, input, textarea {
   align-items: center;
   gap: 7px;
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 1.042rem;
 }
 .count-pill {
   padding: 2px 7px;
   border-radius: 999px;
   font-family: ui-monospace, monospace;
-  font-size: 10.5px;
+  font-size: 0.875rem;
   font-weight: 700;
   background: rgba(20, 184, 166, 0.15);
   color: #5eead4;
@@ -883,11 +889,11 @@ button, select, input, textarea {
   color: #fcd34d;
   border-color: rgba(251, 191, 36, 0.35);
 }
-.chev { color: #94a3b8; font-size: 11px; }
+.chev { color: #94a3b8; font-size: 0.917rem; }
 .alert {
   border-radius: 9px;
   padding: 9px 10px;
-  font-size: 11px;
+  font-size: 0.917rem;
   line-height: 1.45;
   display: flex;
   flex-direction: column;
@@ -913,7 +919,7 @@ button, select, input, textarea {
   gap: 4px;
 }
 .critical-box-title {
-  font-size: 11px;
+  font-size: 0.917rem;
   font-weight: 700;
   color: #fb7185;
 }
@@ -921,7 +927,7 @@ button, select, input, textarea {
   margin: 0;
   padding-left: 16px;
   color: #fecdd3;
-  font-size: 11px;
+  font-size: 0.917rem;
 }
 .scan-card {
   background: #161f26;
@@ -948,7 +954,7 @@ button, select, input, textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: 0.833rem;
   color: #94a3b8;
   background: #10171c;
   border: 1px solid #24323c;
@@ -959,7 +965,7 @@ button, select, input, textarea {
 .pill {
   padding: 4px 9px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 0.917rem;
   font-weight: 600;
   cursor: pointer;
   border: 1px solid transparent;
@@ -997,7 +1003,7 @@ button, select, input, textarea {
 .req-text {
   color: #f1f5f9;
   font-weight: 600;
-  font-size: 11.5px;
+  font-size: 0.958rem;
   line-height: 1.35;
 }
 .req-meta {
@@ -1007,7 +1013,7 @@ button, select, input, textarea {
   flex-wrap: wrap;
 }
 .tag-critical {
-  font-size: 10px;
+  font-size: 0.833rem;
   font-weight: 700;
   color: #fda4af;
   background: rgba(244, 63, 94, 0.14);
@@ -1016,7 +1022,7 @@ button, select, input, textarea {
   border-radius: 999px;
 }
 .tag-important {
-  font-size: 10px;
+  font-size: 0.833rem;
   font-weight: 700;
   color: #7dd3fc;
   background: rgba(56, 189, 248, 0.14);
@@ -1025,7 +1031,7 @@ button, select, input, textarea {
   border-radius: 999px;
 }
 .tag-preferred {
-  font-size: 10px;
+  font-size: 0.833rem;
   font-weight: 600;
   color: #94a3b8;
   background: rgba(148, 163, 184, 0.12);
@@ -1034,7 +1040,7 @@ button, select, input, textarea {
   border-radius: 999px;
 }
 .rating-badge {
-  font-size: 10px;
+  font-size: 0.833rem;
   font-weight: 700;
   padding: 1px 7px;
   border-radius: 999px;
@@ -1044,7 +1050,7 @@ button, select, input, textarea {
 .rating-good { background: rgba(45, 212, 191, 0.14); color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.32); }
 .rating-fair { background: rgba(251, 191, 36, 0.14); color: #fcd34d; border: 1px solid rgba(251, 191, 36, 0.35); }
 .rating-missing { background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
-.muted { color: #94a3b8; font-size: 11px; }
+.muted { color: #94a3b8; font-size: 0.917rem; }
 .field-card {
   padding: 9px;
   border-radius: 9px;
@@ -1088,14 +1094,14 @@ button, select, input, textarea {
   cursor: pointer;
   text-align: left;
   width: 100%;
-  font-size: 11.5px;
+  font-size: 0.958rem;
   font-weight: 600;
 }
 .similar-link:hover { border-color: #2dd4bf; color: #5eead4; }
 .chat-msg {
   padding: 8px 10px;
   border-radius: 9px;
-  font-size: 11.5px;
+  font-size: 0.958rem;
   white-space: pre-wrap;
 }
 .chat-user {

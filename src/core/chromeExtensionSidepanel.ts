@@ -1199,8 +1199,8 @@ function renderSavedScansList() {
     const score = computeMatchScore(item.evidence);
     html += '<div class="saved-item">'
       + '<button type="button" class="saved-item-btn" data-open-url="' + escapeHtml(item.job.url) + '">'
-      + '<div style="font-weight:600; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(item.job.title) + '</div>'
-      + '<div class="muted" style="font-size:10px;">' + escapeHtml(item.job.company) + (item.savedToTracker ? ' · ★ Salva' : '') + '</div>'
+      + '<div style="font-weight:600; font-size:0.917rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(item.job.title) + '</div>'
+      + '<div class="muted" style="font-size:0.833rem;">' + escapeHtml(item.job.company) + (item.savedToTracker ? ' · ★ Salva' : '') + '</div>'
       + '</button>'
       + '<strong class="tone-' + score.tone + '" style="font-family:monospace;">' + score.overallScore + '%</strong>'
       + '</div>';
@@ -2863,7 +2863,7 @@ function renderCvCardHtml() {
     + '<div class="cv-card-head">'
     + '<div class="cv-icon-box">📄</div>'
     + '<div class="cv-select-wrap">'
-    + '<span class="muted" style="font-size:10.5px;">' + escapeHtml(t('currentResume')) + '</span>'
+    + '<span class="muted" style="font-size:0.875rem;">' + escapeHtml(t('currentResume')) + '</span>'
     + '<select id="inline-cv-select" class="cv-select-inline">' + optsHtml + '</select>'
     + '</div></div>'
     + '<div class="quick-actions-grid">'
@@ -2899,7 +2899,7 @@ function renderTailoredCardHtml() {
     + '</div>'
     + (tr.matchSummary ? '<div class="muted" style="color:#cbd5e1;">' + escapeHtml(tr.matchSummary) + '</div>' : '')
     + (changes.length ? '<div><div class="muted" style="font-weight:700;margin-bottom:4px;">' + escapeHtml(t('changesLabel')) + '</div>'
-      + changes.map((c) => '<div class="req-item"><strong style="font-size:11px;color:#5eead4;">' + escapeHtml(c.section) + '</strong><div style="font-size:11px;">' + escapeHtml(c.whatChanged) + '</div><div class="muted" style="font-size:10px;">Base: ' + escapeHtml(c.truthfulnessBasis) + '</div></div>').join('') + '</div>' : '')
+      + changes.map((c) => '<div class="req-item"><strong style="font-size:0.917rem;color:#5eead4;">' + escapeHtml(c.section) + '</strong><div style="font-size:0.917rem;">' + escapeHtml(c.whatChanged) + '</div><div class="muted" style="font-size:0.833rem;">Base: ' + escapeHtml(c.truthfulnessBasis) + '</div></div>').join('') + '</div>' : '')
     + (gaps.length ? '<div class="critical-box"><div class="critical-box-title">' + escapeHtml(t('untouchedGapsLabel')) + '</div><ul>' + gaps.map((g) => '<li>' + escapeHtml(g) + '</li>').join('') + '</ul></div>' : '')
     + '<div class="row">'
     + '<button id="download-tailored-pdf-btn" type="button" class="btn-secondary" style="flex:1;">⬇ ' + escapeHtml(t('downloadTailoredPdf')) + '</button>'
@@ -2939,13 +2939,13 @@ function render() {
       const isPtLoc = state.locale === 'pt-BR';
       html += '<div class="card" style="border-color:rgba(16,185,129,0.45); background:rgba(16,185,129,0.08); margin-bottom:8px;">'
         + '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">'
-        + '<strong style="color:#5eead4; font-size:11px;">⚡ ' + (isPtLoc ? 'Fila Expressa v4.0' : 'Express Queue v4.0') + ' (' + (doneCount + 1) + '/' + qItems.length + ')</strong>'
-        + '<span class="muted" style="font-family:monospace; font-size:10px;">~' + (curItem.estimatedSecondsHuman || 8) + 's</span>'
+        + '<strong style="color:#5eead4; font-size:0.917rem;">⚡ ' + (isPtLoc ? 'Fila Expressa v4.0' : 'Express Queue v4.0') + ' (' + (doneCount + 1) + '/' + qItems.length + ')</strong>'
+        + '<span class="muted" style="font-family:monospace; font-size:0.833rem;">~' + (curItem.estimatedSecondsHuman || 8) + 's</span>'
         + '</div>'
-        + '<div style="font-weight:600; font-size:11px; color:#f8fafc; margin-bottom:4px;">' + escapeHtml(curItem.title) + ' · ' + escapeHtml(curItem.company) + '</div>'
+        + '<div style="font-weight:600; font-size:0.917rem; color:#f8fafc; margin-bottom:4px;">' + escapeHtml(curItem.title) + ' · ' + escapeHtml(curItem.company) + '</div>'
         + '<div style="display:flex; gap:5px; margin-top:6px;">'
-        + '<button id="express-copy-pitch-btn" class="btn-secondary" type="button" style="flex:1; font-size:10.5px;">' + (isPtLoc ? 'Copiar Pitch (0s)' : 'Copy Pitch (0s)') + '</button>'
-        + '<button id="express-next-btn" class="btn-primary" type="button" style="flex:1.2; font-size:10.5px;">' + (isPtLoc ? '✓ Aplicada + Próxima →' : '✓ Applied + Next →') + '</button>'
+        + '<button id="express-copy-pitch-btn" class="btn-secondary" type="button" style="flex:1; font-size:0.875rem;">' + (isPtLoc ? 'Copiar Pitch (0s)' : 'Copy Pitch (0s)') + '</button>'
+        + '<button id="express-next-btn" class="btn-primary" type="button" style="flex:1.2; font-size:0.875rem;">' + (isPtLoc ? '✓ Aplicada + Próxima →' : '✓ Applied + Next →') + '</button>'
         + '</div>'
         + '</div>';
     }
@@ -2967,7 +2967,7 @@ function render() {
     html += '<div class="scan-card">'
       + '<div class="spinner"></div>'
       + '<div style="min-width:0; flex:1;">'
-      + '<div style="font-weight:700; font-size:12px; color:#f8fafc;" id="vp-scan-stage">' + escapeHtml(state.loadingStage || t('scanning') + '...') + '</div>'
+      + '<div style="font-weight:700; font-size:1rem; color:#f8fafc;" id="vp-scan-stage">' + escapeHtml(state.loadingStage || t('scanning') + '...') + '</div>'
       + '<div class="muted">'
       + (/profunda|deep/i.test(state.loadingStage || '') ? (state.locale === 'pt-BR' ? 'Auditoria profunda' : 'Deep audit') : (state.locale === 'pt-BR' ? 'Análise rápida' : 'Quick analysis'))
       + ' · <span id="vp-scan-timer">' + state.loadingSec + 's</span></div>'
@@ -3005,7 +3005,7 @@ function render() {
 
     if (!state.matchEvidence && !state.loading) {
       html += '<div class="divider"></div>'
-        + '<div style="font-weight:700;font-size:12.5px;">' + escapeHtml(state.isCurrentUrlJob ? t('readyTitle') : t('notJobTitle')) + '</div>'
+        + '<div style="font-weight:700;font-size:1.042rem;">' + escapeHtml(state.isCurrentUrlJob ? t('readyTitle') : t('notJobTitle')) + '</div>'
         + '<div class="muted">' + escapeHtml(state.isCurrentUrlJob ? t('readyHint') : t('notJobHint')) + '</div>'
         + '</div>';
     } else if (state.matchEvidence) {
@@ -3172,7 +3172,7 @@ function render() {
       if (state.detectedRepeaters.education) badges.push('Formação (+ Add)');
       if (state.detectedRepeaters.experience) badges.push('Experiência (+ Add)');
       html += '<div class="card" style="padding:9px 11px;border-color:rgba(45,212,191,0.35);">'
-        + '<div style="font-weight:700;font-size:11.5px;color:#5eead4;">✓ Seções dinâmicas detectadas: ' + escapeHtml(badges.join(' · ')) + '</div>'
+        + '<div style="font-weight:700;font-size:0.958rem;color:#5eead4;">✓ Seções dinâmicas detectadas: ' + escapeHtml(badges.join(' · ')) + '</div>'
         + '<div class="muted">Serão abertas e preenchidas automaticamente com seu CV ao clicar em Preencher.</div></div>';
     }
     html += '<div class="row">'
@@ -3187,10 +3187,10 @@ function render() {
     } else {
       for (const m of state.autofillMappings) {
         html += '<div class="field-card">'
-          + '<div class="row" style="justify-content:space-between;"><strong style="font-size:11px;">' + escapeHtml(m.label) + '</strong>'
+          + '<div class="row" style="justify-content:space-between;"><strong style="font-size:0.917rem;">' + escapeHtml(m.label) + '</strong>'
           + '<span class="muted" style="text-transform:uppercase;">' + escapeHtml(m.source) + '</span></div>'
           + '<textarea class="input af-input" data-field-id="' + escapeHtml(m.fieldId) + '" rows="' + (m.value.length > 70 ? 3 : 1) + '">' + escapeHtml(m.value) + '</textarea>'
-          + (m.reasoning ? '<div class="muted" style="font-size:10px;line-height:1.35;">' + escapeHtml(m.reasoning) + '</div>' : '')
+          + (m.reasoning ? '<div class="muted" style="font-size:0.833rem;line-height:1.35;">' + escapeHtml(m.reasoning) + '</div>' : '')
           + '</div>';
       }
     }
