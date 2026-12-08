@@ -23,6 +23,8 @@
 |---|---|---|---|
 | R1 | Off-stack jobs (e.g. PHP) rank high | `matchEstimate = matched / (matched+missing)` over a tiny skill sample; a JD mentioning only one known skill scores 100%. No primary-stack gate. Sort puts the freshness bucket **above** match. | Weighted relevance: title/role-family fit + primary-language gate (penalize/hide when the JD's primary language is absent from the CV) + skill coverage with a minimum sample size + seniority fit + freshness as a tie-breaker, not the first key. Explainable `rankReasons[]`. |
 | R2 | Few jobs; want Tinder-like infinite feed | Crawler fetches 2 × 25 leads, keeps 25. | Paginated harvest (cursor) + "load more" when the queue drops below N; dedup across pages; still 0 LLM tokens. LLM (Gemini free tier / Claude later) only to re-rank the top-K on demand, budgeted. |
+| R3 | Feed should follow the market, not only the CV (2026-12: React/frontend slow, AI roles growing) | Ranking only measures CV fit; no notion of adjacent, growing role families. | Two lanes in Vagas do Dia: **"Aderente ao seu CV"** (R1 score) and **"Em alta e adjacente"** (e.g. AI/LLM/agents roles where the CV covers a meaningful share of requirements: TS/Node/full-stack + LLM integration). Every adjacent card shows an explicit reason ("cobre 6/9 requisitos; IA em alta"). Never inflate CV fit to make a job qualify; missing skills stay listed as missing. |
+| R4 | No view of what the market is asking for | Harvested jobs are not aggregated over time. | **Market thermometer**: deterministic counts per role family / key skill over rolling 7 and 30 days from our own harvested data (Daily Radar + LinkedIn posts, L3), e.g. "React −20% no mês, IA +35%". 0 tokens. The trend sets how much space the adjacent lane (R3) gets in the feed. |
 
 ## Phase 3 — Side panel UI parity (v4.5.2)
 
@@ -34,10 +36,20 @@
 
 See `docs/ADR_CLAUDE_PROVIDER.md`. Provider abstraction (Gemini | Claude), Claude disabled until Cris signs in with `ant auth login` (or sets `ANTHROPIC_API_KEY`), per-route model choice, prompt caching, token/cost tracking in the existing TokenUsageWidget, hard monthly budget.
 
-## Phase 5 — Carried over from the handoff
+## Phase 5 — LinkedIn & automations (designed with Cris, 2026-12-08)
 
-- Migrate Antigravity automations (07:00 radar, 23:00 interview sync) → Windows Task Scheduler.
-- v4.5.0 LinkedIn saved-posts triage (renumbered to follow the phases above).
+**Hard limit (unchanged from the handoff):** no unattended, logged-in LinkedIn robot (inbox reader or search crawler). It violates LinkedIn's User Agreement and risks restricting the account Cris needs for the job search. Everything that touches linkedin.com runs in Cris's own tab, only when he clicks. Nothing is sent (email/DM) without his explicit click.
+
+| # | Need | Design |
+|---|---|---|
+| L1 | Nightly pass over the day's messages to catch interviews (trigger: a hunter interview arrived via LinkedIn DM, 2026-12-08) | Read **Gmail, not LinkedIn**: LinkedIn emails each new message ("X sent you a message") with its text, and calendar invites arrive by email too. A 23:00 scheduled task in the Claude desktop app reads the day's mail through the Gmail connector (LinkedIn message notifications, calendar invites, recruiter emails), writes the JSON and runs `npm run interviews:ingest -- --source=automation`. Deterministic classifier, 0 LLM tokens for classification. Cris approves each suggestion with 1 click in the morning. Prerequisite: LinkedIn → Settings → Notifications → Messages → email ON. Why not the app's own OAuth: an unattended job needs a refresh token, and with the Google Cloud consent screen in "Testing" refresh tokens for sensitive/restricted scopes expire every 7 days. |
+| L2 | Messages Gmail misses (LinkedIn may skip the email when the message was already read in the app) | Side Panel button **"Detectar entrevista nesta conversa"** on `linkedin.com/messaging`: reads only the open thread in Cris's tab, runs the same classifier, creates a suggestion. Also a **"Colar conversa"** box in the Interview Radar panel (paste chat text → same classifier). Data model: `TrackedJob` gets an optional **"via recrutador/hunter"** (name + agency) so the hunter's company (e.g. a recruitment consultancy) is never mistaken for the hiring company. Relative dates ("amanhã às 15:30h") resolve against the message date, not the scan date. |
+| L3 | LinkedIn job **posts** from today / yesterday / up to past week, with a coherent boolean search | Two complementary layers. (a) **07:00 automation, no LinkedIn login:** public Google search via `src/core/linkedinOrganicHunter.ts` with a date restriction, e.g. `site:linkedin.com/posts ("vaga" OR "hiring" OR "contratando") ("React" OR "frontend") ("senior" OR "sênior")`; honest limitation: Google indexes only part of LinkedIn posts, with delay. (b) **Full coverage, 1 click:** the app generates the exact LinkedIn content-search URL (boolean query + `datePosted` past-24h / past-week + sort by date); Cris opens it and clicks **"Varrer resultados"** in the Side Panel, which reads his tab's DOM with gentle paced scroll and "see more" expansion (same model as the saved-posts triage). Queries are derived from the CV primary stack **and** the R3 adjacent families (e.g. AI/LLM), not hard-coded. |
+| L4 | Each post asks for something different | Deterministic bucketing first (email regex incl. `[at]` obfuscation, ATS/form links, "me chama no inbox"/"DM me"), Gemini only for ambiguous posts inside `<UNTRUSTED_LINKEDIN_POST>`. **Form/ATS** → Express Queue. **Recruiter email** → "Candidatura por E-mail" pipeline (PT post → PT CV, EN → EN). **DM requested** → draft message + "Abrir perfil" (Cris sends). Dedup against the tracker (post URL, company+title, recruiter email). Freshness ≤ 7 days; results also feed the R4 thermometer. |
+| L5 | LinkedIn saved-posts triage (original v4.5.0 plan in the handoff §5) | Unchanged; shares the L3(b)/L4 reader and buckets. |
+
+Also carried over:
+- Migrate the 07:00 Daily Radar to Windows Task Scheduler (`npm.cmd run harvest:daily -- --hours=48 --source=automation`, 0 tokens); the 23:00 interview sync becomes L1.
 - Coverage gaps: `googleWorkspaceService.ts`, `liveJobHarvester.ts`, `resumePdfGenerator.ts`, `storage.ts`.
 
 ## Also found while triaging (not reported)
