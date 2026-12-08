@@ -513,9 +513,10 @@ export default function App() {
   // Support Chrome Side Panel deep link (?jobUrl=..., ?explore=...) AND Android PWA Web Share Target (?shared=1&shareUrl=...&shareText=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    // Side Panel "Approve in My Applications" deep link (?tab=tracker)
-    if (params.get('tab') === 'tracker') {
-      setActiveTab('tracker');
+    // Side Panel deep links: "Approve in My Applications" (?tab=tracker), "Review in Daily Jobs" (?tab=daily-radar)
+    const tabParam = params.get('tab');
+    if (tabParam === 'tracker' || tabParam === 'daily-radar') {
+      setActiveTab(tabParam);
       setDrawerOpen(false);
       return;
     }
@@ -1290,6 +1291,16 @@ export default function App() {
               onSaveLeadToTracker={handleSaveExploredLead}
               onPendingCountChange={setDailyRadarPendingCount}
               onOpenExploreExpressQueue={() => setActiveTab('explore')}
+              onRoutePostToEmailApply={(post) => {
+                // Post language decides CV language downstream (PT post -> PT CV).
+                setSharedLinkedInUrl(post.url || undefined);
+                // Obfuscated addresses ("nome [at] empresa [dot] com") are already decoded by the triage.
+                setSharedLinkedInText(
+                  post.emails[0] ? `E-mail do recrutador: ${post.emails[0]}\n\n${post.text}` : post.text
+                );
+                setActiveTab('email-apply');
+                showToast(`Post enviado para Candidatura por E-mail (${post.emails[0] || post.authorName || 'LinkedIn'}).`);
+              }}
               onRouteToEmailApply={(lead) => {
                 setSharedLinkedInUrl(lead.url || '');
                 setSharedLinkedInText(

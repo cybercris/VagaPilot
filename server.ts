@@ -79,6 +79,14 @@ import {
   saveInterviewSuggestionsStore,
 } from './src/core/interviewSyncEngine.ts';
 import { buildConversationInterviewDraft } from './src/core/linkedinConversation.ts';
+import {
+  dismissLinkedInPost,
+  mergeLinkedInPosts,
+  triagePosts,
+  type PostSource,
+  type RawLinkedInPost,
+} from './src/core/linkedinPostTriage.ts';
+import { loadLinkedInPostsStore, saveLinkedInPostsStore } from './src/core/linkedinPostsStore.ts';
 import type {
   DailyRadarAction,
   ExpressQueueItemStatus,
@@ -1280,6 +1288,101 @@ async function createServer() {
           proposalText: draft.proposalMessage?.text.slice(0, 280) || null,
         },
       });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // v4.5 L3/L4/L5: LinkedIn posts triage (0 tokens). Posts come from the user's own tab (Side Panel,
+  // explicit click), the 07:00 public search, or a paste. Nothing is sent to anyone from here.
+  app.get('/api/linkedin/posts', (_req, res) => {
+    res.json(loadLinkedInPostsStore());
+  });
+
+  app.post('/api/linkedin/posts/triage', (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+      const httpUrl = (v: unknown) => {
+        const s = str(v, 2048);
+        return s && /^https?:\/\//i.test(s) ? s : undefined;
+      };
+      if (!Array.isArray(body.posts)) {
+        res.status(400).json({ error: 'Nenhum post recebido para analisar.' });
+        return;
+      }
+      const posts: RawLinkedInPost[] = body.posts
+        .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
+        .slice(0, 300)
+        .map((p) => ({
+          text: str(p.text, 6000) || '',
+          url: httpUrl(p.url),
+          authorName: str(p.authorName, 160),
+          authorHeadline: str(p.authorHeadline, 300),
+          authorProfileUrl: httpUrl(p.authorProfileUrl),
+          postedLabel: str(p.postedLabel, 40),
+          postedAt: str(p.postedAt, 40),
+          links: Array.isArray(p.links) ? p.links.map(httpUrl).filter((u): u is string => Boolean(u)).slice(0, 20) : [],
+        }));
+      const sourceRaw = str(body.source, 20);
+      const source: PostSource =
+        sourceRaw === 'saved_posts' || sourceRaw === 'search_tab' || sourceRaw === 'automation' ? sourceRaw : 'paste';
+      const clampDays = (v: unknown, def: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(1, Math.min(120, Math.round(n))) : def;
+      };
+      const tracked = Array.isArray(body.trackedJobs)
+        ? body.trackedJobs
+            .filter((j): j is Record<string, unknown> => Boolean(j) && typeof j === 'object')
+            .slice(0, 500)
+            .map((j) => ({
+              id: str(j.id, 120) || '',
+              url: str(j.url, 2048),
+              notes: str(j.notes, 4000) || '',
+              title: str(j.title, 240) || '',
+              company: str(j.company, 200) || '',
+            }))
+            .filter((j) => j.id)
+        : [];
+      const candidate =
+        body.candidate && typeof body.candidate === 'object'
+          ? {
+              name: str((body.candidate as Record<string, unknown>).name, 120),
+              headline: str((body.candidate as Record<string, unknown>).headline, 160),
+            }
+          : undefined;
+      const result = triagePosts(posts, {
+        source,
+        maxAgeDays: clampDays(body.windowDays, 21),
+        maxDmAgeDays: clampDays(body.dmWindowDays, 90),
+        trackedJobs: tracked,
+        candidate,
+      });
+      const store = saveLinkedInPostsStore(mergeLinkedInPosts(loadLinkedInPostsStore(), result.items, source));
+      res.json({
+        store,
+        result: {
+          counts: result.counts,
+          droppedTooOld: result.droppedTooOld,
+          droppedNotJob: result.droppedNotJob,
+          duplicates: result.duplicates,
+          scanned: result.scanned,
+          kept: result.items.length,
+        },
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/linkedin/posts/dismiss', (req, res) => {
+    try {
+      const id = typeof req.body?.id === 'string' ? req.body.id.slice(0, 40) : '';
+      if (!id) {
+        res.status(400).json({ error: 'Post inválido.' });
+        return;
+      }
+      res.json(saveLinkedInPostsStore(dismissLinkedInPost(loadLinkedInPostsStore(), id)));
     } catch (err) {
       handleError(res, err);
     }

@@ -295,6 +295,10 @@ const state = {
   currentRawUrl: '',
   dmDetectBusy: false,
   dmDetectResult: null,
+  postScanBusy: false,
+  postScanResult: null,
+  postScanWindow: 0,
+  postScanDmWindow: 90,
   currentTabTitle: '',
   isCurrentUrlJob: false,
   pageJob: null,
@@ -2487,6 +2491,141 @@ function renderLinkedInThreadCard() {
   return html + '</div>';
 }
 
+function linkedInPostsPageKind(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (!/(^|\\.)linkedin\\.com$/i.test(u.hostname)) return '';
+    if (u.pathname.indexOf('/search/results/content') === 0) return 'search_tab';
+    if (u.pathname.indexOf('/my-items/saved-posts') === 0) return 'saved_posts';
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+// Runs in the user's own LinkedIn tab after an explicit click: gentle paced scroll, expands
+// "see more", then reads the visible posts. No background crawling, no login automation.
+async function scanLinkedInPostsInTab(maxScrolls) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const expand = () => {
+    document.querySelectorAll('button.feed-shared-inline-show-more-text__see-more-less-toggle, button.see-more, .entity-result__content-see-more button, button.update-components-text__see-more').forEach((b) => {
+      const label = (b.innerText || b.getAttribute('aria-label') || '').toLowerCase();
+      if ((label.indexOf('more') >= 0 || label.indexOf('mais') >= 0) && b.getAttribute('aria-expanded') !== 'true') {
+        try { b.click(); } catch (e) { /* ignore */ }
+      }
+    });
+  };
+  const steps = Math.max(1, Math.min(12, Number(maxScrolls) || 6));
+  for (let i = 0; i < steps; i++) {
+    expand();
+    window.scrollBy(0, Math.round(window.innerHeight * 0.85));
+    await sleep(1300 + Math.round(Math.random() * 700));
+  }
+  expand();
+  await sleep(700);
+  const pick = (root, sel) => {
+    const el = root.querySelector(sel);
+    return el ? (el.innerText || el.textContent || '').trim() : '';
+  };
+  const containers = document.querySelectorAll('div.feed-shared-update-v2, li.reusable-search__result-container, div[data-chameleon-result-urn]');
+  const posts = [];
+  const seen = new Set();
+  containers.forEach((c) => {
+    const urnHost = c.matches('[data-urn]') ? c : c.querySelector('[data-urn]');
+    const urn = (urnHost && urnHost.getAttribute('data-urn')) || c.getAttribute('data-chameleon-result-urn') || '';
+    const text = pick(c, '.update-components-text, .feed-shared-inline-show-more-text, .entity-result__content-summary, .feed-shared-text');
+    if (text.length < 30) return;
+    const key = urn || text.slice(0, 160);
+    if (seen.has(key)) return;
+    seen.add(key);
+    let url = '';
+    if (urn.indexOf('urn:li:') === 0) {
+      url = 'https://www.linkedin.com/feed/update/' + urn + '/';
+    } else {
+      const a = c.querySelector('a[href*="/feed/update/"], a[href*="/posts/"]');
+      if (a) url = a.href.split('?')[0];
+    }
+    const profile = c.querySelector('a.update-components-actor__meta-link, a.update-components-actor__image, .entity-result__title-text a');
+    const when = pick(c, '.update-components-actor__sub-description span[aria-hidden="true"], .update-components-actor__sub-description, .entity-result__simple-insight-text');
+    posts.push({
+      text: text.slice(0, 6000),
+      url,
+      authorName: pick(c, '.update-components-actor__title span[aria-hidden="true"], .update-components-actor__name span[aria-hidden="true"], .entity-result__title-text a span[aria-hidden="true"]').slice(0, 160),
+      authorHeadline: pick(c, '.update-components-actor__description span[aria-hidden="true"], .entity-result__primary-subtitle').slice(0, 300),
+      authorProfileUrl: profile && profile.href ? profile.href.split('?')[0] : '',
+      postedLabel: when.split('•')[0].trim().slice(0, 40),
+      links: Array.from(c.querySelectorAll('a[href]')).map((a) => a.href).filter((h) => h && h.indexOf('http') === 0).slice(0, 20),
+    });
+  });
+  return { posts: posts.slice(0, 150), href: location.href, containers: containers.length };
+}
+
+async function handleScanLinkedInPosts() {
+  if (state.postScanBusy) return;
+  const pt = state.locale === 'pt-BR';
+  state.postScanBusy = true;
+  state.postScanResult = null;
+  state.error = '';
+  render();
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const kind = tab && tab.url ? linkedInPostsPageKind(tab.url) : '';
+    if (!tab || !tab.id || !kind) {
+      throw new Error(pt ? 'Abra uma busca de posts do LinkedIn ou seus posts salvos e tente de novo.' : 'Open a LinkedIn posts search or your saved posts and retry.');
+    }
+    const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scanLinkedInPostsInTab, args: [kind === 'saved_posts' ? 10 : 6] });
+    const data = results && results[0] && results[0].result;
+    if (!data || !Array.isArray(data.posts) || data.posts.length === 0) {
+      throw new Error(pt ? 'Não encontrei posts na página. Espere carregar, role um pouco e clique de novo.' : 'No posts found on the page. Let it load, scroll a bit and click again.');
+    }
+    const cv = getActiveResume();
+    const windowDays = state.postScanWindow || (kind === 'saved_posts' ? 21 : 7);
+    const res = await apiPost('/api/linkedin/posts/triage', {
+      posts: data.posts,
+      source: kind,
+      windowDays,
+      dmWindowDays: kind === 'saved_posts' ? state.postScanDmWindow : windowDays,
+      candidate: cv && cv.basics ? { name: cv.basics.fullName, headline: cv.basics.headline } : undefined,
+    });
+    state.postScanResult = Object.assign({ read: data.posts.length }, (res && res.result) || {});
+  } catch (err) {
+    state.error = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.postScanBusy = false;
+    render();
+  }
+}
+
+function renderLinkedInPostsScanCard(kind) {
+  const pt = state.locale === 'pt-BR';
+  const saved = kind === 'saved_posts';
+  const win = state.postScanWindow || (saved ? 21 : 7);
+  const opt = (v, label, cur) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+  let html = '<div class="card" data-testid="posts-scan-card" style="margin-bottom:8px;">'
+    + '<strong style="font-size:1rem;">' + escapeHtml(saved ? (pt ? 'Posts salvos' : 'Saved posts') : (pt ? 'Busca de posts' : 'Posts search')) + '</strong>'
+    + '<div class="muted" style="margin:4px 0 8px;">' + escapeHtml(pt
+      ? 'Rola esta página devagar, abre o "ver mais" e separa as vagas por e-mail, formulário ou mensagem. Nada é enviado.'
+      : 'Scrolls this page slowly, opens "see more" and sorts jobs by email, form or message. Nothing is sent.') + '</div>'
+    + '<label class="muted" style="display:block;margin-bottom:6px;">' + escapeHtml(pt ? 'E-mail e formulário até' : 'Email and form up to') + ' '
+    + '<select id="posts-window-select">' + opt(1, pt ? '24 horas' : '24 hours', win) + opt(7, pt ? '7 dias' : '7 days', win) + opt(21, pt ? '3 semanas' : '3 weeks', win) + '</select></label>';
+  if (saved) {
+    html += '<label class="muted" style="display:block;margin-bottom:6px;">' + escapeHtml(pt ? 'Mensagem (DM) até' : 'DM up to') + ' '
+      + '<select id="posts-dm-window-select">' + opt(30, pt ? '1 mês' : '1 month', state.postScanDmWindow) + opt(90, pt ? '3 meses' : '3 months', state.postScanDmWindow) + '</select></label>';
+  }
+  html += '<button id="posts-scan-btn" class="btn-primary" type="button"' + (state.postScanBusy ? ' disabled' : '') + '>'
+    + escapeHtml(state.postScanBusy ? (pt ? 'Lendo posts…' : 'Reading posts…') : saved ? (pt ? 'Varrer salvos' : 'Scan saved posts') : (pt ? 'Varrer resultados' : 'Scan results'))
+    + '</button>';
+  const r = state.postScanResult;
+  if (r) {
+    const c = r.counts || {};
+    html += '<div class="alert alert-info" style="margin-top:8px;">' + escapeHtml(pt
+      ? r.read + ' posts lidos → ' + (r.kept || 0) + ' vagas: ' + (c.email || 0) + ' e-mail · ' + (c.form || 0) + ' formulário · ' + (c.dm || 0) + ' DM · ' + (c.review || 0) + ' revisar (' + (r.droppedTooOld || 0) + ' antigas, ' + (r.droppedNotJob || 0) + ' sem vaga)'
+      : r.read + ' posts read → ' + (r.kept || 0) + ' jobs: ' + (c.email || 0) + ' email · ' + (c.form || 0) + ' form · ' + (c.dm || 0) + ' DM · ' + (c.review || 0) + ' review (' + (r.droppedTooOld || 0) + ' old, ' + (r.droppedNotJob || 0) + ' not jobs)') + '</div>'
+      + '<button id="posts-open-radar-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Revisar em Vagas do Dia' : 'Review in Daily Jobs') + '</button>';
+  }
+  return html + '</div>';
+}
+
 async function handleSaveJobToTracker() {
   if (!state.pageJob) {
     try { await readActiveTabDom(); } catch { return; }
@@ -3063,6 +3202,10 @@ function render() {
   if (isLinkedInMessagingUrl(state.currentRawUrl)) {
     html += renderLinkedInThreadCard();
   }
+  const postsKind = linkedInPostsPageKind(state.currentRawUrl);
+  if (postsKind) {
+    html += renderLinkedInPostsScanCard(postsKind);
+  }
 
   if (state.statusMsg) {
     html += '<div class="alert alert-info">' + escapeHtml(state.statusMsg) + '</div>';
@@ -3398,6 +3541,14 @@ function render() {
     });
   });
 
+  const postsScanBtn = document.getElementById('posts-scan-btn');
+  if (postsScanBtn) postsScanBtn.addEventListener('click', handleScanLinkedInPosts);
+  const postsWindowSel = document.getElementById('posts-window-select');
+  if (postsWindowSel) postsWindowSel.addEventListener('change', (e) => { state.postScanWindow = Number(e.target.value) || 7; });
+  const postsDmWindowSel = document.getElementById('posts-dm-window-select');
+  if (postsDmWindowSel) postsDmWindowSel.addEventListener('change', (e) => { state.postScanDmWindow = Number(e.target.value) || 90; });
+  const postsOpenRadarBtn = document.getElementById('posts-open-radar-btn');
+  if (postsOpenRadarBtn) postsOpenRadarBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin.replace(/\\/+$/, '') + '/?tab=daily-radar' }));
   const dmDetectBtn = document.getElementById('dm-detect-btn');
   if (dmDetectBtn) dmDetectBtn.addEventListener('click', handleDetectInterviewInThread);
   const dmRetryBtn = document.getElementById('dm-retry-btn');

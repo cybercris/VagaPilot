@@ -36,6 +36,7 @@ const TEST_FILES = [
   'src/core/interviewSyncEngine.test.ts',
   'src/core/tailorGuards.test.ts',
   'src/core/linkedinConversation.test.ts',
+  'src/core/linkedinPostTriage.test.ts',
   'src/core/radarRanking.test.ts',
   'src/core/llm/claudeProvider.test.ts',
   'firestore.rules.test.ts',

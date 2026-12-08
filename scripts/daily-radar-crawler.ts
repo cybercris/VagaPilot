@@ -8,9 +8,14 @@
  * Does NOT require localhost:3000 to be running — writes directly to `data/daily-recommendations.json`
  * so fresh verified jobs are waiting in the "Vagas do Dia" tab as soon as you open VagaPilot.
  */
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import { GoogleGenAI } from '@google/genai';
 import { harvestRadarLeads } from '../src/core/dailyRadarHarvest';
+import { huntLinkedInPostsForTriage } from '../src/core/linkedinOrganicHunter';
+import { mergeLinkedInPosts, triagePosts } from '../src/core/linkedinPostTriage';
+import { loadLinkedInPostsStore, saveLinkedInPostsStore } from '../src/core/linkedinPostsStore';
 import {
   deriveCleanRadarQuery,
   loadDailyRadarStore,
@@ -94,6 +99,10 @@ async function runDailyCrawler(): Promise<void> {
 
   saveDailyRadarStore(nextStore);
 
+  // L3(a): recent LinkedIn hiring posts via grounded public search (no LinkedIn login).
+  // Costs a few Gemini flash-lite tokens, so it only runs when a key exists; --no-posts skips it.
+  const posts = await harvestLinkedInPosts(resume, [query, ...harvested.adjacentQueries]);
+
   const elapsedMs = Date.now() - startedAt;
   const topPending = nextStore.items
     .filter((i) => i.status === 'pending')
@@ -117,8 +126,9 @@ async function runDailyCrawler(): Promise<void> {
         query,
         windowHours,
         elapsedMs,
-        geminiTokensUsed: 0,
+        geminiTokensUsed: posts.ran ? 'see token-usage (linkedin_organic)' : 0,
         stats: nextStore.stats,
+        linkedinPosts: posts,
         adjacentQueries: harvested.adjacentQueries,
         topPending,
       },
@@ -126,6 +136,41 @@ async function runDailyCrawler(): Promise<void> {
       2
     )
   );
+}
+
+async function harvestLinkedInPosts(
+  resume: ResumeProfile,
+  queries: string[]
+): Promise<{ ran: boolean; reason?: string; errors?: string[]; scanned?: number; kept?: number; counts?: Record<string, number> }> {
+  if (process.argv.includes('--no-posts')) return { ran: false, reason: '--no-posts' };
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return { ran: false, reason: 'GEMINI_API_KEY ausente' };
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const errors: string[] = [];
+    const batches = await Promise.all(
+      queries.slice(0, 2).map((q) =>
+        huntLinkedInPostsForTriage({ ai, resume, query: q, maxDaysOld: 7, onError: (m) => errors.push(m) })
+      )
+    );
+    const raw = batches.flat();
+    const result = triagePosts(raw, {
+      source: 'automation',
+      maxAgeDays: 7,
+      maxDmAgeDays: 7,
+      candidate: { name: resume.basics?.fullName, headline: resume.basics?.headline },
+    });
+    saveLinkedInPostsStore(mergeLinkedInPosts(loadLinkedInPostsStore(), result.items, 'automation'));
+    return {
+      ran: errors.length < batches.length,
+      ...(errors.length ? { reason: 'busca pública falhou (cota/timeout)', errors: errors.map((e) => e.slice(0, 160)) } : {}),
+      scanned: raw.length,
+      kept: result.items.length,
+      counts: result.counts,
+    };
+  } catch (err) {
+    return { ran: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 runDailyCrawler().catch((err) => {

@@ -37,14 +37,18 @@ import {
 } from '../core/geminiService';
 import type { AppLocale } from '../core/i18n';
 import { ROLE_FAMILY_LABELS } from '../core/radarRanking';
+import type { TriagedPost } from '../core/linkedinPostTriage';
+import { LinkedInPostsPanel } from './LinkedInPostsPanel';
 
 interface DailyRadarProps {
   activeResume: ResumeProfile;
   settings: UserSettings;
-  trackedJobs?: Array<{ url?: string; title: string; company: string; stage: string }>;
+  trackedJobs?: Array<{ id?: string; url?: string; notes?: string; title: string; company: string; stage: string }>;
   locale?: AppLocale;
   onSaveLeadToTracker: (lead: ExploredJobLead, stage?: 'Bookmarked' | 'Applied') => void;
   onRouteToEmailApply?: (lead: ExploredJobLead) => void;
+  /** L4: email-bucket LinkedIn post -> "Candidatura por E-mail" with the post text. */
+  onRoutePostToEmailApply?: (post: TriagedPost) => void;
   onOpenExploreExpressQueue: () => void;
   onPendingCountChange?: (count: number) => void;
 }
@@ -115,6 +119,7 @@ export function DailyRadar({
   locale = 'pt-BR',
   onSaveLeadToTracker,
   onRouteToEmailApply,
+  onRoutePostToEmailApply,
   onOpenExploreExpressQueue,
   onPendingCountChange,
 }: DailyRadarProps) {
@@ -1139,6 +1144,34 @@ export function DailyRadar({
               </div>
             )}
           </div>
+        )}
+
+        {onRoutePostToEmailApply && (
+          <LinkedInPostsPanel
+            activeResume={activeResume}
+            locale={locale}
+            trackedJobs={trackedJobs}
+            onRouteToEmailApply={onRoutePostToEmailApply}
+            onSaveToTracker={(post) =>
+              onSaveLeadToTracker({
+                id: post.id,
+                title: post.roleTitle || (isPt ? 'Vaga em post do LinkedIn' : 'LinkedIn post job'),
+                company: post.authorName ? `via ${post.authorName}` : 'LinkedIn',
+                location: isPt ? 'A confirmar' : 'TBD',
+                salary: isPt ? 'Não informado' : 'Not specified',
+                atsType: 'LinkedIn',
+                language: post.language,
+                url: post.formUrls[0] || post.url || '',
+                summary: post.text.slice(0, 300),
+                fullDescription: post.text,
+                whyItFits: post.reasons.join(' · '),
+                matchedSkills: [],
+                recruiterEmail: post.emails[0],
+                publishedAt: post.postedAt,
+                sourceName: 'Post do LinkedIn',
+              })
+            }
+          />
         )}
       </div>
     </div>

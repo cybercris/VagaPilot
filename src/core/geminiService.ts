@@ -1,3 +1,4 @@
+import type { LinkedInPostsStore, PostBucket, PostSource, RawLinkedInPost } from './linkedinPostTriage';
 import { sanitizePiiPayload } from './piiSanitizer';
 import type {
   AtsAuditResult,
@@ -589,6 +590,53 @@ export async function detectInterviewFromConversationApi(params: {
   const data = await res.json().catch(() => ({ error: 'Falha ao analisar a conversa.' }));
   if (!res.ok) throw new Error(data?.error || `Falha ao analisar a conversa (${res.status})`);
   return data as ConversationInterviewResult;
+}
+
+export interface LinkedInPostsTriageSummary {
+  counts: Record<PostBucket, number>;
+  droppedTooOld: number;
+  droppedNotJob: number;
+  duplicates: number;
+  scanned: number;
+  kept: number;
+}
+
+export async function fetchLinkedInPostsApi(): Promise<LinkedInPostsStore> {
+  const res = await fetch('/api/linkedin/posts', { signal: AbortSignal.timeout(15_000) });
+  const data = await res.json().catch(() => ({ error: 'Falha ao carregar os posts.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao carregar os posts (${res.status})`);
+  return data as LinkedInPostsStore;
+}
+
+export async function triageLinkedInPostsApi(params: {
+  posts: RawLinkedInPost[];
+  source: PostSource;
+  windowDays?: number;
+  dmWindowDays?: number;
+  trackedJobs?: Array<{ id: string; url?: string; notes?: string; title: string; company: string }>;
+  candidate?: { name?: string; headline?: string };
+}): Promise<{ store: LinkedInPostsStore; result: LinkedInPostsTriageSummary }> {
+  const res = await fetch('/api/linkedin/posts/triage', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao analisar os posts.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao analisar os posts (${res.status})`);
+  return data as { store: LinkedInPostsStore; result: LinkedInPostsTriageSummary };
+}
+
+export async function dismissLinkedInPostApi(id: string): Promise<LinkedInPostsStore> {
+  const res = await fetch('/api/linkedin/posts/dismiss', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao ignorar o post.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao ignorar o post (${res.status})`);
+  return data as LinkedInPostsStore;
 }
 
 export async function decideInterviewSuggestionApi(params: {

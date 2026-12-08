@@ -10,6 +10,7 @@ import {
   type HarvestJobsResult,
 } from './liveJobHarvester';
 import { recordGeminiUsage } from './tokenTracker';
+import type { RawLinkedInPost } from './linkedinPostTriage';
 import type {
   AtsPlatform,
   ExploredJobLead,
@@ -35,6 +36,8 @@ interface RawOrganicLead {
   salary: string;
   url: string;
   applyUrl?: string;
+  /** Original LinkedIn post URL (Channel B), kept apart from the apply link. */
+  postUrl?: string;
   recruiterEmail?: string;
   description: string;
   publishedAt?: string;
@@ -251,6 +254,7 @@ async function fetchOrganicLinkedInRecruiterPosts(params: {
   market: 'Both' | 'International' | 'Brazil';
   coreSkills: string[];
   maxDaysOld: number;
+  onError?: (message: string) => void;
 }): Promise<RawOrganicLead[]> {
   const todayIso = new Date().toISOString().slice(0, 10);
   const marketText =
@@ -341,6 +345,7 @@ RULES:
           salary: String(l.salary || 'Not specified').trim() || 'Not specified',
           url: applyUrl || postUrl || 'https://www.linkedin.com/jobs/',
           applyUrl: applyUrl || undefined,
+          postUrl: postUrl || undefined,
           recruiterEmail: email || undefined,
           description: stripHtml(l.description || ''),
           publishedAt: l.publishedAt || todayIso,
@@ -348,9 +353,53 @@ RULES:
           sourceName: email ? 'Post Orgânico LinkedIn (E-mail)' : 'Post Orgânico LinkedIn (Link)',
         };
       });
-  } catch {
+  } catch (err) {
+    params.onError?.(err instanceof Error ? err.message.slice(0, 200) : String(err));
     return [];
   }
+}
+
+/**
+ * L3(a): grounded public search for recent LinkedIn hiring posts (no LinkedIn login), returned as
+ * raw posts for the deterministic triage in `linkedinPostTriage.ts`. Only posts with a real post URL,
+ * apply link or recruiter email survive (the model is told never to invent them).
+ */
+export async function huntLinkedInPostsForTriage(params: {
+  ai: GoogleGenAI;
+  resume: ResumeProfile;
+  query: string;
+  maxDaysOld?: number;
+  market?: 'Both' | 'International' | 'Brazil';
+  model?: string;
+  /** Called when the grounded search fails (quota, timeout), so callers can report it honestly. */
+  onError?: (message: string) => void;
+}): Promise<RawLinkedInPost[]> {
+  const archetype = analyzeCandidateProfile(params.resume);
+  const leads = await fetchOrganicLinkedInRecruiterPosts({
+    ai: params.ai,
+    model: params.model || 'gemini-3.1-flash-lite',
+    query: params.query,
+    market: params.market || 'Both',
+    coreSkills: archetype.coreSkills,
+    maxDaysOld: Math.max(1, Math.min(21, params.maxDaysOld || 7)),
+    onError: params.onError,
+  });
+  return leads
+    .filter((l) => l.postUrl || l.applyUrl || l.recruiterEmail)
+    .map((l) => ({
+      text: [
+        `${l.title} — ${l.company} (${l.location})`,
+        l.description,
+        l.recruiterEmail ? `E-mail: ${l.recruiterEmail}` : '',
+        l.applyUrl ? `Candidatura: ${l.applyUrl}` : '',
+        'Vaga encontrada via busca pública (hiring).',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      url: l.postUrl || l.applyUrl,
+      postedAt: l.publishedAt,
+      links: l.applyUrl ? [l.applyUrl] : [],
+    }));
 }
 
 export async function huntOrganicLinkedInJobs(
