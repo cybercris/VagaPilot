@@ -8,6 +8,7 @@ import type {
   CoverLetterTone,
   DailyRadarAction,
   DailyRadarStore,
+  InterviewSuggestion,
   InterviewSuggestionsStore,
   RawInterviewEmailInput,
   TrackedJobSnapshot,
@@ -557,6 +558,37 @@ export async function ingestInterviewEmailsApi(params: {
   const data = await res.json().catch(() => ({ error: 'Falha ao analisar e-mails.' }));
   if (!res.ok) throw new Error(data?.error || `Falha ao analisar e-mails (${res.status})`);
   return data as InterviewSuggestionsStore;
+}
+
+export interface ConversationInterviewResult {
+  store: InterviewSuggestionsStore;
+  suggestion: InterviewSuggestion | null;
+  alreadyDismissed: boolean;
+  summary: {
+    counterpartName: string | null;
+    company: string | null;
+    roleTitle: string | null;
+    recruiterAgency: string | null;
+    viaHunter: boolean;
+    messageCount: number;
+    proposalText: string | null;
+  };
+}
+
+export async function detectInterviewFromConversationApi(params: {
+  text: string;
+  sourceUrl?: string;
+  trackedJobs: TrackedJobSnapshot[];
+}): Promise<ConversationInterviewResult> {
+  const res = await fetch('/api/interviews/from-conversation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao analisar a conversa.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao analisar a conversa (${res.status})`);
+  return data as ConversationInterviewResult;
 }
 
 export async function decideInterviewSuggestionApi(params: {

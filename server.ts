@@ -78,6 +78,7 @@ import {
   mergeInterviewSuggestions,
   saveInterviewSuggestionsStore,
 } from './src/core/interviewSyncEngine.ts';
+import { buildConversationInterviewDraft } from './src/core/linkedinConversation.ts';
 import type {
   DailyRadarAction,
   ExpressQueueItemStatus,
@@ -1225,6 +1226,60 @@ async function createServer() {
         scannedCount: cleanMessages.length,
       });
       res.json(saveInterviewSuggestionsStore(next));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // v4.5 L2: one LinkedIn conversation (pasted, or read from the user's own open messaging tab
+  // after an explicit click in the Side Panel) -> deterministic interview suggestion. 0 LLM tokens.
+  app.post('/api/interviews/from-conversation', (req, res) => {
+    try {
+      const { text, sourceUrl, trackedJobs } = (req.body || {}) as {
+        text?: unknown;
+        sourceUrl?: unknown;
+        trackedJobs?: unknown;
+      };
+      const conversation = typeof text === 'string' ? text.slice(0, 20000) : '';
+      if (conversation.trim().length < 20) {
+        res.status(400).json({ error: 'Cole o texto da conversa (pelo menos algumas mensagens) para detectar a entrevista.' });
+        return;
+      }
+      const safeSourceUrl =
+        typeof sourceUrl === 'string' && /^https:\/\/(www\.)?linkedin\.com\/messaging\//i.test(sourceUrl)
+          ? sourceUrl.slice(0, 600)
+          : undefined;
+      const draft = buildConversationInterviewDraft(conversation, { sourceUrl: safeSourceUrl });
+      if (!draft) {
+        res.status(422).json({ error: 'Não encontramos mensagens nesse texto. Copie a conversa inteira e tente de novo.' });
+        return;
+      }
+      const existing = loadInterviewSuggestionsStore();
+      const alreadyDismissed = (existing.dismissedMessageIds || []).includes(draft.input.gmailMessageId);
+      const snapshot = sanitizeTrackedSnapshot(trackedJobs);
+      const next = mergeInterviewSuggestions({
+        existingStore: existing,
+        messages: [draft.input],
+        source: 'manual',
+        trackedJobs: snapshot.length > 0 ? snapshot : undefined,
+        scannedCount: 1,
+      });
+      const store = saveInterviewSuggestionsStore(next);
+      const suggestion = store.suggestions.find((s) => s.gmailMessageId === draft.input.gmailMessageId) || null;
+      res.json({
+        store,
+        suggestion,
+        alreadyDismissed,
+        summary: {
+          counterpartName: draft.recruiterName || null,
+          company: draft.company || null,
+          roleTitle: draft.roleTitle || null,
+          recruiterAgency: draft.recruiterAgency || null,
+          viaHunter: draft.viaHunter,
+          messageCount: draft.parsed.messages.length,
+          proposalText: draft.proposalMessage?.text.slice(0, 280) || null,
+        },
+      });
     } catch (err) {
       handleError(res, err);
     }

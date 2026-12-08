@@ -205,6 +205,11 @@ export interface TrackedJob {
   followUpDate?: string;
   notes: string;
   simulatorKey?: 'ashby' | 'gupy';
+  /** Recruiter or hunter who brought the opportunity (e.g. via LinkedIn DM). */
+  recruiterName?: string;
+  /** Agency / consultancy when the recruiter is an external hunter. */
+  recruiterAgency?: string;
+  viaHunter?: boolean;
 }
 
 export type CoverLetterTone =
@@ -592,7 +597,18 @@ export interface RawInterviewEmailInput {
   snippet?: string;
   bodyText?: string;
   calendarConflictWarning?: string;
+  /** Where the message came from. Absent = Gmail. */
+  channel?: InterviewChannel;
+  companyHint?: string;
+  roleHint?: string;
+  recruiterName?: string;
+  recruiterAgency?: string;
+  viaHunter?: boolean;
+  /** Conversation URL (LinkedIn DM) when known. */
+  sourceUrl?: string;
 }
+
+export type InterviewChannel = 'gmail' | 'linkedin_dm';
 
 export interface InterviewSuggestion {
   id: string;
@@ -618,6 +634,11 @@ export interface InterviewSuggestion {
   createdAt: string;
   decidedAt?: string;
   calendarEventLink?: string;
+  channel?: InterviewChannel;
+  recruiterName?: string;
+  recruiterAgency?: string;
+  viaHunter?: boolean;
+  sourceUrl?: string;
 }
 
 export interface InterviewSuggestionsStore {

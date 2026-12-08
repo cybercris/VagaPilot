@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Loader2,
   MailSearch,
+  MessageSquareText,
   RefreshCw,
   Video,
   X,
@@ -19,6 +20,7 @@ import type {
 } from '../core/types';
 import {
   decideInterviewSuggestionApi,
+  detectInterviewFromConversationApi,
   fetchInterviewSuggestionsApi,
   ingestInterviewEmailsApi,
 } from '../core/geminiService';
@@ -104,6 +106,9 @@ export function InterviewRadarPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [slotEdits, setSlotEdits] = useState<Record<string, string>>({});
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [pasteBusy, setPasteBusy] = useState(false);
 
   const loadStore = useCallback(async () => {
     try {
@@ -152,14 +157,63 @@ export function InterviewRadarPanel({
     }
   };
 
+  const handleDetectConversation = async () => {
+    setError(null);
+    setNotice(null);
+    if (pasteText.trim().length < 20) {
+      setError('Cole o texto da conversa do LinkedIn (pelo menos algumas mensagens).');
+      return;
+    }
+    setPasteBusy(true);
+    try {
+      const result = await detectInterviewFromConversationApi({
+        text: pasteText,
+        trackedJobs: buildTrackedSnapshot(jobs),
+      });
+      setStore(result.store);
+      const who = result.summary.counterpartName || 'o recrutador';
+      if (result.suggestion && result.suggestion.status === 'pending') {
+        setNotice(
+          `Entrevista detectada na conversa com ${who}${result.summary.company ? ` (${result.summary.company})` : ''}. Confira o horário abaixo e aprove.`
+        );
+        setPasteText('');
+        setPasteOpen(false);
+      } else if (result.suggestion) {
+        setNotice(`Essa conversa já foi tratada antes (${result.suggestion.status === 'approved' ? 'aprovada' : 'ignorada'}).`);
+      } else if (result.alreadyDismissed) {
+        setNotice('Você já ignorou essa conversa antes, então ela não volta para a lista.');
+      } else {
+        setError(
+          `Não encontramos uma proposta de horário ou link de reunião na conversa com ${who} (${result.summary.messageCount} mensagem(ns) lidas). Se já combinaram o horário, cole também a mensagem com o dia e a hora.`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao analisar a conversa.');
+    } finally {
+      setPasteBusy(false);
+    }
+  };
+
   const applyInterviewToTracker = (s: InterviewSuggestion, startIso?: string) => {
     const when = startIso ? formatPtDateTime(startIso) : 'data a confirmar';
+    const isDm = s.channel === 'linkedin_dm';
+    const recruiterLine = s.recruiterName
+      ? `Recrutador(a): ${s.recruiterName}${s.recruiterAgency ? ` · ${s.recruiterAgency}` : ''}${s.viaHunter ? ' (hunter)' : ''}`
+      : '';
     const noteLines = [
-      `📅 Entrevista detectada no Gmail (${s.interviewTypeLabel || 'Entrevista'}): ${when}`,
-      `De: ${s.fromName ? `${s.fromName} <${s.fromEmail}>` : s.fromEmail}`,
-      `Assunto: ${s.subject}`,
+      `📅 Entrevista detectada ${isDm ? 'em conversa do LinkedIn' : 'no Gmail'} (${s.interviewTypeLabel || 'Entrevista'}): ${when}`,
+      isDm ? recruiterLine : `De: ${s.fromName ? `${s.fromName} <${s.fromEmail}>` : s.fromEmail}`,
+      ...(isDm ? [] : [`Assunto: ${s.subject}`]),
       ...(s.meetingUrl ? [`Link da reunião: ${s.meetingUrl}`] : []),
-    ].join('\n');
+      ...(s.sourceUrl ? [`Conversa: ${s.sourceUrl}`] : []),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const recruiterFields = {
+      ...(s.recruiterName ? { recruiterName: s.recruiterName } : {}),
+      ...(s.recruiterAgency ? { recruiterAgency: s.recruiterAgency } : {}),
+      ...(s.viaHunter ? { viaHunter: true } : {}),
+    };
 
     const target = s.matchedTrackedJobId ? jobs.find((j) => j.id === s.matchedTrackedJobId) : undefined;
     if (target) {
@@ -169,23 +223,26 @@ export function InterviewRadarPanel({
         closedSubStatus: undefined,
         followUpDate: startIso || target.followUpDate,
         notes: target.notes ? `${target.notes}\n\n${noteLines}` : noteLines,
+        ...recruiterFields,
       });
       return target.company;
     }
     const nowIso = new Date().toISOString();
     onAddJob({
       id: `track-int-${Date.now()}`,
-      title: s.roleTitle || s.subject.slice(0, 120),
+      title: s.roleTitle || (isDm ? 'Vaga a confirmar' : s.subject.slice(0, 120)),
       company: s.company,
       location: 'A confirmar',
       salary: 'Não informado',
       atsType: 'Other',
       language: 'pt-BR',
+      url: s.sourceUrl,
       description: s.snippet || s.subject,
       stage: 'Interview',
       createdAt: nowIso,
       followUpDate: startIso,
       notes: noteLines,
+      ...recruiterFields,
     });
     return s.company;
   };
@@ -210,8 +267,10 @@ export function InterviewRadarPanel({
           endIso: range.endIso,
           description: [
             s.interviewTypeLabel || 'Entrevista',
-            `De: ${s.fromEmail}`,
-            `Assunto: ${s.subject}`,
+            s.channel === 'linkedin_dm'
+              ? `Combinado no LinkedIn com ${s.recruiterName || 'recrutador(a)'}${s.recruiterAgency ? ` (${s.recruiterAgency})` : ''}`
+              : `De: ${s.fromEmail}`,
+            s.channel === 'linkedin_dm' ? '' : `Assunto: ${s.subject}`,
             s.meetingUrl ? `Link: ${s.meetingUrl}` : '',
             '',
             'Criado pelo VagaPilot após sua aprovação.',
@@ -288,7 +347,7 @@ export function InterviewRadarPanel({
             className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2"
           >
             <CalendarCheck className="w-4 h-4 text-emerald-500" />
-            Radar de Entrevistas (Gmail → Agenda)
+            Radar de Entrevistas (Gmail e LinkedIn → Agenda)
             {pending.length > 0 && (
               <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
                 {pending.length} pendente{pending.length > 1 ? 's' : ''}
@@ -299,6 +358,16 @@ export function InterviewRadarPanel({
             Verificação automática diária às 23:00 · {lastScanLabel}. Nada é movido ou agendado sem a sua aprovação.
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-testid="paste-conversation-toggle-btn"
+          onClick={() => setPasteOpen((v) => !v)}
+          aria-expanded={pasteOpen}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          <MessageSquareText className="w-3.5 h-3.5" /> Colar conversa do LinkedIn
+        </button>
         <button
           type="button"
           data-testid="scan-gmail-interviews-btn"
@@ -309,7 +378,47 @@ export function InterviewRadarPanel({
           {scanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MailSearch className="w-3.5 h-3.5" />}
           {scanning ? 'Verificando…' : 'Verificar Gmail agora'}
         </button>
+        </div>
       </div>
+
+      {pasteOpen && (
+        <div data-testid="paste-conversation-box" className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2">
+          <label htmlFor="paste-conversation-text" className="text-xs font-medium text-zinc-700 dark:text-zinc-200">
+            Cole a conversa inteira (no LinkedIn: selecione as mensagens e copie). A leitura é local, sem IA.
+          </label>
+          <textarea
+            id="paste-conversation-text"
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            rows={6}
+            maxLength={20000}
+            placeholder={'Ex.: Fulana sent the following message at 4:18 PM\nVc tem disponibilidade para conversarmos amanhã às 15:30h?'}
+            className="w-full px-2 py-1.5 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-mono"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="detect-conversation-btn"
+              onClick={handleDetectConversation}
+              disabled={pasteBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {pasteBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarCheck className="w-3.5 h-3.5" />}
+              {pasteBusy ? 'Analisando…' : 'Detectar entrevista'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPasteOpen(false);
+                setPasteText('');
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div
@@ -363,8 +472,26 @@ export function InterviewRadarPanel({
                     </p>
                     <p className="text-xs text-zinc-700 dark:text-zinc-300 break-words">{s.subject}</p>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {s.fromName ? `${s.fromName} · ` : ''}
-                      {s.fromEmail} · recebido em {formatPtDateTime(s.receivedAt)}
+                      {s.channel === 'linkedin_dm' ? (
+                        <>
+                          LinkedIn · {s.recruiterName || 'recrutador(a)'}
+                          {s.recruiterAgency ? ` (${s.recruiterAgency})` : ''}
+                          {s.viaHunter ? ' · hunter' : ''} · proposta em {formatPtDateTime(s.receivedAt)}
+                          {s.sourceUrl && (
+                            <>
+                              {' · '}
+                              <a href={s.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">
+                                abrir conversa
+                              </a>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {s.fromName ? `${s.fromName} · ` : ''}
+                          {s.fromEmail} · recebido em {formatPtDateTime(s.receivedAt)}
+                        </>
+                      )}
                     </p>
                   </div>
                   <span
@@ -395,7 +522,7 @@ export function InterviewRadarPanel({
                   </label>
                   {!slotValue && (
                     <span className="text-[11px] text-amber-600 dark:text-amber-400">
-                      Horário não encontrado no e-mail. Preencha para agendar.
+                      Horário não encontrado na mensagem. Preencha para agendar.
                     </span>
                   )}
                   {s.meetingUrl && (

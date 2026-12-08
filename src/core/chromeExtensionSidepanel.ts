@@ -293,6 +293,8 @@ const state = {
   activeTab: 'match',
   currentNormalizedUrl: '',
   currentRawUrl: '',
+  dmDetectBusy: false,
+  dmDetectResult: null,
   currentTabTitle: '',
   isCurrentUrlJob: false,
   pageJob: null,
@@ -1259,7 +1261,7 @@ async function relayViaVagaPilotTab(endpoint, reqBody) {
     args: [endpoint, reqBody],
     func: async (ep, body) => {
       try {
-        const response = await fetch('/api/ai/' + ep, {
+        const response = await fetch(ep.indexOf('/api/') === 0 ? ep : '/api/ai/' + ep, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
@@ -1300,7 +1302,7 @@ async function apiPost(endpoint, payload) {
     return relayViaVagaPilotTab(endpoint, reqBody);
   }
 
-  const url = state.apiOrigin.replace(/\\/+$/, '') + '/api/ai/' + endpoint;
+  const url = state.apiOrigin.replace(/\\/+$/, '') + (endpoint.indexOf('/api/') === 0 ? endpoint : '/api/ai/' + endpoint);
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -2386,6 +2388,105 @@ async function syncFromOpenVagaPilotTab() {
   }
 }
 
+function isLinkedInMessagingUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return /(^|\\.)linkedin\\.com$/i.test(u.hostname) && u.pathname.indexOf('/messaging') === 0;
+  } catch {
+    return false;
+  }
+}
+
+// Runs inside the user's own LinkedIn tab, only after an explicit click. Reads ONLY the open
+// conversation pane and rebuilds it in the same plain-text shape LinkedIn uses when copied.
+function extractOpenLinkedInThread() {
+  const out = [];
+  const titleEl = document.querySelector('.msg-entity-lockup__entity-title, #thread-detail-jump-target, .msg-thread__link-to-profile h2');
+  if (titleEl && titleEl.textContent) out.push(titleEl.textContent.trim());
+  const list = document.querySelector('.msg-s-message-list-content, .msg-s-message-list');
+  if (!list) return { text: '', href: location.href, found: false };
+  const items = list.querySelectorAll('li.msg-s-message-list__event');
+  let lastSender = '';
+  let lastTime = '';
+  items.forEach((li) => {
+    const day = li.querySelector('time.msg-s-message-list__time-heading');
+    if (day && day.textContent) out.push(day.textContent.trim());
+    const name = li.querySelector('.msg-s-message-group__name');
+    const time = li.querySelector('time.msg-s-message-group__timestamp');
+    if (name && name.textContent) lastSender = name.textContent.trim();
+    if (time && time.textContent) lastTime = time.textContent.trim();
+    const bodies = li.querySelectorAll('.msg-s-event-listitem__body');
+    if (!bodies.length) return;
+    if (name || time) out.push((lastSender || 'Mensagem') + ' sent the following message at ' + (lastTime || ''));
+    bodies.forEach((b) => out.push((b.innerText || b.textContent || '').trim()));
+    out.push('');
+  });
+  let text = out.join('\\n').trim();
+  if (text.length < 40) text = (list.innerText || '').trim();
+  return { text: text.slice(0, 20000), href: location.href, found: true };
+}
+
+async function handleDetectInterviewInThread() {
+  if (state.dmDetectBusy) return;
+  state.dmDetectBusy = true;
+  state.dmDetectResult = null;
+  state.error = '';
+  render();
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id || !tab.url || !isLinkedInMessagingUrl(tab.url)) {
+      throw new Error(state.locale === 'pt-BR' ? 'Abra uma conversa em linkedin.com/messaging e tente de novo.' : 'Open a conversation on linkedin.com/messaging and retry.');
+    }
+    const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extractOpenLinkedInThread });
+    const data = results && results[0] && results[0].result;
+    if (!data || !data.found || !data.text || data.text.length < 20) {
+      throw new Error(state.locale === 'pt-BR' ? 'Não consegui ler a conversa aberta. Role até as mensagens mais recentes e tente de novo.' : 'Could not read the open conversation. Scroll to the latest messages and retry.');
+    }
+    const res = await apiPost('/api/interviews/from-conversation', { text: data.text, sourceUrl: data.href });
+    state.dmDetectResult = {
+      ok: Boolean(res && res.suggestion && res.suggestion.status === 'pending'),
+      company: (res && res.summary && res.summary.company) || (res && res.suggestion && res.suggestion.company) || '',
+      who: (res && res.summary && res.summary.counterpartName) || '',
+      start: (res && res.suggestion && res.suggestion.proposedStartIso) || '',
+      handled: Boolean(res && res.suggestion && res.suggestion.status !== 'pending') || Boolean(res && res.alreadyDismissed),
+      messages: (res && res.summary && res.summary.messageCount) || 0,
+    };
+  } catch (err) {
+    state.error = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.dmDetectBusy = false;
+    render();
+  }
+}
+
+function renderLinkedInThreadCard() {
+  const pt = state.locale === 'pt-BR';
+  let html = '<div class="card" data-testid="dm-interview-card" style="margin-bottom:8px;">'
+    + '<strong style="font-size:1rem;">' + (pt ? 'Conversa do LinkedIn' : 'LinkedIn conversation') + '</strong>'
+    + '<div class="muted" style="margin:4px 0 8px;">' + (pt
+      ? 'Lê só esta conversa, quando você clica, para achar uma entrevista combinada. Nada é enviado ao recrutador.'
+      : 'Reads only this conversation, when you click, to find an agreed interview. Nothing is sent to the recruiter.') + '</div>'
+    + '<button id="dm-detect-btn" class="btn-primary" type="button"' + (state.dmDetectBusy ? ' disabled' : '') + '>'
+    + escapeHtml(state.dmDetectBusy ? (pt ? 'Lendo conversa…' : 'Reading conversation…') : (pt ? 'Detectar entrevista nesta conversa' : 'Detect interview in this conversation'))
+    + '</button>';
+  const r = state.dmDetectResult;
+  if (r) {
+    if (r.ok) {
+      const when = r.start ? new Date(r.start).toLocaleString(pt ? 'pt-BR' : 'en-US', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : (pt ? 'horário a confirmar' : 'time to confirm');
+      html += '<div class="alert alert-info" style="margin-top:8px;">' + escapeHtml((pt ? 'Entrevista detectada' : 'Interview detected') + (r.company ? ' · ' + r.company : '') + ' · ' + when) + '</div>'
+        + '<button id="dm-open-tracker-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Aprovar em Minhas Candidaturas' : 'Approve in My Applications') + '</button>';
+    } else if (r.handled) {
+      html += '<div class="alert alert-info" style="margin-top:8px;">' + escapeHtml(pt ? 'Essa conversa já foi tratada no Radar de Entrevistas.' : 'This conversation was already handled in the Interview Radar.') + '</div>';
+    } else {
+      html += '<div class="alert alert-error" style="margin-top:8px;">' + escapeHtml(pt
+        ? 'Nenhuma proposta de dia/horário ou link de reunião nas ' + r.messages + ' mensagens lidas.'
+        : 'No proposed day/time or meeting link in the ' + r.messages + ' messages read.') + '</div>'
+        + '<button id="dm-retry-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Ler de novo' : 'Read again') + '</button>';
+    }
+  }
+  return html + '</div>';
+}
+
 async function handleSaveJobToTracker() {
   if (!state.pageJob) {
     try { await readActiveTabDom(); } catch { return; }
@@ -2959,6 +3060,10 @@ function render() {
     html += '</div>';
   }
 
+  if (isLinkedInMessagingUrl(state.currentRawUrl)) {
+    html += renderLinkedInThreadCard();
+  }
+
   if (state.statusMsg) {
     html += '<div class="alert alert-info">' + escapeHtml(state.statusMsg) + '</div>';
   }
@@ -3292,6 +3397,13 @@ function render() {
       if (u && /^https?:\\/\\//i.test(u)) chrome.tabs.create({ url: u });
     });
   });
+
+  const dmDetectBtn = document.getElementById('dm-detect-btn');
+  if (dmDetectBtn) dmDetectBtn.addEventListener('click', handleDetectInterviewInThread);
+  const dmRetryBtn = document.getElementById('dm-retry-btn');
+  if (dmRetryBtn) dmRetryBtn.addEventListener('click', handleDetectInterviewInThread);
+  const dmOpenTrackerBtn = document.getElementById('dm-open-tracker-btn');
+  if (dmOpenTrackerBtn) dmOpenTrackerBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin.replace(/\\/+$/, '') + '/?tab=tracker' }));
 
   const reauthBtn = document.getElementById('reauth-open-btn');
   if (reauthBtn) reauthBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin }));

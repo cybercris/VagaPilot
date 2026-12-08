@@ -515,6 +515,13 @@ export function JobTracker({
                             <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
                               {job.company} · {job.atsType}
                             </p>
+                            {job.recruiterName && (
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                                {job.viaHunter ? 'via hunter ' : isPt ? 'contato: ' : 'contact: '}
+                                {job.recruiterName}
+                                {job.recruiterAgency ? ` (${job.recruiterAgency})` : ''}
+                              </p>
+                            )}
                           </button>
 
                           <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
@@ -880,6 +887,47 @@ export function JobTracker({
                         })
                       }
                       className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3" data-testid="detail-recruiter-fields">
+                  <div>
+                    <label
+                      htmlFor="detail-recruiter-name"
+                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                    >
+                      {isPt ? 'Recrutador(a) / hunter' : 'Recruiter / hunter'}
+                    </label>
+                    <input
+                      id="detail-recruiter-name"
+                      type="text"
+                      maxLength={120}
+                      value={selectedJob.recruiterName || ''}
+                      onChange={(e) => onUpdateJob({ ...selectedJob, recruiterName: e.target.value || undefined })}
+                      className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="detail-recruiter-agency"
+                      className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                    >
+                      {isPt ? 'Consultoria (se hunter)' : 'Agency (if hunter)'}
+                    </label>
+                    <input
+                      id="detail-recruiter-agency"
+                      type="text"
+                      maxLength={120}
+                      value={selectedJob.recruiterAgency || ''}
+                      onChange={(e) =>
+                        onUpdateJob({
+                          ...selectedJob,
+                          recruiterAgency: e.target.value || undefined,
+                          viaHunter: e.target.value ? true : selectedJob.viaHunter,
+                        })
+                      }
+                      className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
                     />
                   </div>
                 </div>

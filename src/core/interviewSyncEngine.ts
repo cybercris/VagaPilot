@@ -271,23 +271,50 @@ export function extractProposedDateTime(
     }
   }
 
-  // 5. Relative "amanhã às 14h" / "tomorrow at 3:00 pm"
+  // 5. Relative "amanhã às 14h" / "amanha as 15:30h" / "hoje às 16h" / "tomorrow at 3:00 pm".
+  // Anchored on the reference date in the target offset (a message sent 22:00 -03:00 is still "today").
+  const offsetParts = tzOffset.match(/^([+-])(\d{2}):(\d{2})$/);
+  const offsetMin = offsetParts
+    ? (offsetParts[1] === '-' ? -1 : 1) * (Number(offsetParts[2]) * 60 + Number(offsetParts[3]))
+    : -180;
+  const localDay = (addDays: number) => {
+    const d = new Date(refDate.getTime() + offsetMin * 60_000 + addDays * 86_400_000);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), dow: d.getUTCDay() };
+  };
+  const TIME = String.raw`(\d{1,2})(?:[:h](\d{2})\s*h?|\s*h(?:rs?|oras?)?)?\s*(am|pm)?`;
+  const hasExplicitTime = (m: RegExpMatchArray, hourIdx: number) =>
+    Boolean(m[hourIdx + 1] || m[hourIdx + 2] || new RegExp(String.raw`\d\s*h`, 'i').test(m[0]));
+
   const relativeMatch = source.match(
-    /\b(amanh[ãa]|tomorrow)\s*(?:[àa]s|at|,|-)?\s*(\d{1,2})(?:[:h](\d{2})|h)?\s*(am|pm)?\b/i
+    new RegExp(String.raw`\b(amanh[ãa]|tomorrow|hoje|today)(?![a-z])\s*(?:[àa]s|at|,|-|por volta d[ae]s?)?\s*` + TIME + String.raw`(?![\d/])`, 'i')
   );
-  if (relativeMatch) {
-    const tomorrow = new Date(refDate.getTime() + 24 * 60 * 60 * 1000);
+  if (relativeMatch && hasExplicitTime(relativeMatch, 2)) {
+    const isTomorrow = /amanh|tomorrow/i.test(relativeMatch[1]);
+    const day = localDay(isTomorrow ? 1 : 0);
     const { hour, minute } = parseTimePart(relativeMatch[2], relativeMatch[3], relativeMatch[4]);
-    if (relativeMatch[3] || relativeMatch[4] || /\d+h/i.test(relativeMatch[0])) {
-      return buildIsoRange(
-        tomorrow.getUTCFullYear(),
-        tomorrow.getUTCMonth() + 1,
-        tomorrow.getUTCDate(),
-        hour,
-        minute,
-        45,
-        tzOffset
-      );
+    return buildIsoRange(day.y, day.m, day.d, hour, minute, 45, tzOffset);
+  }
+
+  // 6. Weekday "quinta às 14h" / "na sexta-feira, 10h30" / "on Thursday at 3pm" -> next such day.
+  const WEEKDAY_INDEX: Record<string, number> = {
+    domingo: 0, segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6,
+    sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
+  };
+  const weekdayMatch = source.match(
+    new RegExp(
+      String.raw`\b(domingo|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|sunday|monday|tuesday|wednesday|thursday|friday|saturday)(?:-feira)?\b\s*(?:[àa]s|at|,|-)?\s*` +
+        TIME +
+        String.raw`(?![\d/])`,
+      'i'
+    )
+  );
+  if (weekdayMatch && hasExplicitTime(weekdayMatch, 2)) {
+    const target = WEEKDAY_INDEX[normalizeLower(weekdayMatch[1])];
+    if (target !== undefined) {
+      const ahead = (target - localDay(0).dow + 7) % 7 || 7;
+      const day = localDay(ahead);
+      const { hour, minute } = parseTimePart(weekdayMatch[2], weekdayMatch[3], weekdayMatch[4]);
+      return buildIsoRange(day.y, day.m, day.d, hour, minute, 45, tzOffset);
     }
   }
 
@@ -467,20 +494,35 @@ export function classifyInterviewEmail(
   }
 
   // Qualification rule: prevent false positives
+  // LinkedIn DMs are conversational ("tem disponibilidade para conversarmos amanhã às 15h?"):
+  // an invite verb plus a concrete slot or a meeting link is enough.
+  const isDm = input.channel === 'linkedin_dm';
+  const dmInvite =
+    isDm &&
+    /\b(conversar(?:mos)?|bater um papo|papo|call|chamada|ligacao|invite|convite|link enviado|agendar|disponibilidade|available|availability|chat)\b/.test(
+      normCombined
+    );
+  if (dmInvite) matchedSignals.push('convite em conversa do LinkedIn');
+
   const qualified =
     (hasInterviewTerm && (hasSchedulingTerm || Boolean(meetingUrl) || Boolean(proposedStartIso) || Boolean(matchedJob))) ||
-    (Boolean(matchedJob) && (Boolean(meetingUrl) || (hasSchedulingTerm && Boolean(proposedStartIso))));
+    (Boolean(matchedJob) && (Boolean(meetingUrl) || (hasSchedulingTerm && Boolean(proposedStartIso)))) ||
+    (dmInvite && (Boolean(proposedStartIso) || Boolean(meetingUrl)));
 
   if (!qualified) return null;
 
   const confidence: 'high' | 'medium' =
+    (dmInvite && Boolean(proposedStartIso)) ||
     (matchedJob && hasInterviewTerm) ||
     (Boolean(meetingUrl) && hasInterviewTerm) ||
     (hasInterviewTerm && hasSchedulingTerm && Boolean(proposedStartIso))
       ? 'high'
       : 'medium';
 
-  const company = inferCompanyName(fromEmail, fromName, subject, matchedJob);
+  const company =
+    matchedJob?.company ||
+    input.companyHint?.trim() ||
+    (isDm ? (input.recruiterAgency?.trim() || fromName || 'Empresa (via LinkedIn)') : inferCompanyName(fromEmail, fromName, subject, matchedJob));
   const snippet = (input.snippet || body).replace(/\s+/g, ' ').trim().slice(0, 260);
 
   return {
@@ -493,7 +535,7 @@ export function classifyInterviewEmail(
     subject: subject || `Entrevista — ${company}`,
     snippet,
     company,
-    roleTitle: matchedJob?.title,
+    roleTitle: matchedJob?.title || input.roleHint?.trim() || undefined,
     matchedTrackedJobId: matchedJob?.id,
     proposedStartIso,
     proposedEndIso,
@@ -503,6 +545,11 @@ export function classifyInterviewEmail(
     confidence,
     matchedSignals,
     calendarConflictWarning: input.calendarConflictWarning?.trim() || undefined,
+    channel: input.channel,
+    recruiterName: input.recruiterName?.trim() || undefined,
+    recruiterAgency: input.recruiterAgency?.trim() || undefined,
+    viaHunter: input.viaHunter || undefined,
+    sourceUrl: input.sourceUrl || undefined,
     status: 'pending',
     createdAt: new Date().toISOString(),
   };

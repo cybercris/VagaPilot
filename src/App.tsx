@@ -513,6 +513,12 @@ export default function App() {
   // Support Chrome Side Panel deep link (?jobUrl=..., ?explore=...) AND Android PWA Web Share Target (?shared=1&shareUrl=...&shareText=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    // Side Panel "Approve in My Applications" deep link (?tab=tracker)
+    if (params.get('tab') === 'tracker') {
+      setActiveTab('tracker');
+      setDrawerOpen(false);
+      return;
+    }
     const exploreParam = params.get('explore');
     if (exploreParam && exploreParam.trim()) {
       setExploreSeedQuery(exploreParam.trim());
