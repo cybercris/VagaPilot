@@ -33,6 +33,7 @@ import {
 } from '../core/geminiService';
 
 import { getUiCopy, type AppLocale } from '../core/i18n';
+import { InterviewRadarPanel } from './InterviewRadarPanel';
 
 interface JobTrackerProps {
   jobs: TrackedJob[];
@@ -45,6 +46,8 @@ interface JobTrackerProps {
   onUpdateJob: (job: TrackedJob) => void;
   onDeleteJobs: (ids: string[]) => void;
   geminiOptions: GeminiClientOptions;
+  gmailAccessToken?: string | null;
+  onConnectGoogle?: () => Promise<string | null>;
 }
 
 const STAGES: JobStage[] = ['Bookmarked', 'Applied', 'Interview', 'Offer', 'Closed'];
@@ -70,6 +73,8 @@ export function JobTracker({
   onUpdateJob,
   onDeleteJobs,
   geminiOptions,
+  gmailAccessToken,
+  onConnectGoogle,
 }: JobTrackerProps) {
   const copy = getUiCopy(locale);
   const isPt = locale === 'pt-BR';
@@ -401,6 +406,15 @@ export function JobTracker({
 
       {/* Main Tracker Viewport */}
       <div className="flex-1 overflow-auto p-6">
+        <div className="max-w-7xl mx-auto mb-5">
+          <InterviewRadarPanel
+            jobs={jobs}
+            gmailAccessToken={gmailAccessToken}
+            onConnectGoogle={onConnectGoogle}
+            onAddJob={onAddJob}
+            onUpdateJob={onUpdateJob}
+          />
+        </div>
         {jobs.length === 0 ? (
           <div className="max-w-xl mx-auto my-12 p-7 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 space-y-5">
             <div className="text-center space-y-1.5">

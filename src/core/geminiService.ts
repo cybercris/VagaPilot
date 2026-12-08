@@ -8,6 +8,9 @@ import type {
   CoverLetterTone,
   DailyRadarAction,
   DailyRadarStore,
+  InterviewSuggestionsStore,
+  RawInterviewEmailInput,
+  TrackedJobSnapshot,
   ExploredJobLead,
   ExploreJobsResult,
   ExpressQueueItemStatus,
@@ -508,6 +511,55 @@ export async function actOnDailyRecommendationApi(params: {
   const data = await res.json().catch(() => ({ error: 'Falha ao registrar ação na vaga.' }));
   if (!res.ok) throw new Error(data?.error || `Falha ao registrar ação (${res.status})`);
   return data as DailyRadarStore;
+}
+
+export async function fetchInterviewSuggestionsApi(): Promise<InterviewSuggestionsStore> {
+  const res = await fetch('/api/interviews/suggestions');
+  if (!res.ok) throw new Error(`Falha ao carregar Radar de Entrevistas (${res.status})`);
+  return (await res.json()) as InterviewSuggestionsStore;
+}
+
+export async function syncInterviewTrackerSnapshotApi(trackedJobs: TrackedJobSnapshot[]): Promise<void> {
+  try {
+    await fetch('/api/interviews/sync-tracker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackedJobs }),
+    });
+  } catch {
+    // Silent background sync
+  }
+}
+
+export async function ingestInterviewEmailsApi(params: {
+  messages: RawInterviewEmailInput[];
+  trackedJobs: TrackedJobSnapshot[];
+}): Promise<InterviewSuggestionsStore> {
+  const res = await fetch('/api/interviews/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...params, source: 'manual' }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao analisar e-mails.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao analisar e-mails (${res.status})`);
+  return data as InterviewSuggestionsStore;
+}
+
+export async function decideInterviewSuggestionApi(params: {
+  id: string;
+  decision: 'approved' | 'dismissed';
+  calendarEventLink?: string;
+  proposedStartIso?: string;
+  proposedEndIso?: string;
+}): Promise<InterviewSuggestionsStore> {
+  const res = await fetch('/api/interviews/decide', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({ error: 'Falha ao registrar decisão.' }));
+  if (!res.ok) throw new Error(data?.error || `Falha ao registrar decisão (${res.status})`);
+  return data as InterviewSuggestionsStore;
 }
 
 

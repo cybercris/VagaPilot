@@ -20,7 +20,7 @@
 ## Persistência e Dados
 - **Cloud Firestore (`firestore.rules`):** `users/{uid}`, `resumes/{id}`, `trackedJobs/{id}`, `interviewReports/{id}` — `default-deny`, `email_verified`, isolamento por `ownerUid`, `hasOnly`/`hasAll` e `serverUpdatedAt == request.time`.
 - **Estado Local do Navegador / Extensão:** `localStorage` (`vagapilot_v1_*`, incluindo `vagapilot_v1_express_queue`) e `chrome.storage.local` (`vp_scan_cache_v5`, `vp_express_queue`, `vp_resumes`, `vp_settings`, `vp_locale`).
-- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v8::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json`, `data/express-queue.json` e `data/daily-recommendations.json`.
+- **Cache/Telemetria em Disco (`data/`, ignorado no Git):** `data/match-cache.json` (TTL 7 dias, chave SHA-256 `hydrogen-v8::`), `data/token-usage.json` (cotas Diária/Semanal/Mensal), `data/autopilot-history.json`, `data/express-queue.json`, `data/daily-recommendations.json` e `data/interview-suggestions.json` (Radar de Entrevistas v4.4.0).
 
 ## APIs (resumo)
 - `GET  /api/health` — status do servidor e modelos ativos (única rota pública sem token em produção).
@@ -30,6 +30,7 @@
 - `POST /api/autopilot/run | stop` & `GET /api/autopilot/status` — automação Playwright controlada com verificação pós-envio honesta.
 - `POST /api/express-queue/prepare | advance` & `GET /api/express-queue/current` — Fila Expressa Assistida v4.x (roteamento inteligente de canal + pré-cálculo `<5ms` zero-invenção).
 - `GET  /api/recommendations/daily` & `POST /api/recommendations/refresh | action | sync-profile` — Radar Matinal (`Vagas do Dia`) integrado à Automation diária do Antigravity (`07:00 America/Fortaleza`, `0` tokens Gemini).
+- `GET  /api/interviews/suggestions` & `POST /api/interviews/sync-tracker | ingest | decide` — Radar de Entrevistas v4.4.0 (classificador determinístico `src/core/interviewSyncEngine.ts`, `0` tokens; ingestão standalone `npm run interviews:ingest` para a Automation `23:00`). Gmail/Agenda no cliente via `src/core/googleWorkspaceService.ts` (escopos `gmail.readonly` + `calendar.events`, token só em memória, `AbortSignal.timeout(15s)`, eventos sem convidados).
 - `GET  /api/agents/stream` & `POST /api/agents/live-inspect` — HUD de QA + UX em tempo real (`?qa-live=1`).
 - `GET  /api/tokens/usage` & `POST /api/tokens/budget` — telemetria e cotas de tokens.
 - `GET  /api/metrics` — métricas operacionais zero-PII.
