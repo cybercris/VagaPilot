@@ -54,7 +54,7 @@ See `docs/ADR_CLAUDE_PROVIDER.md`. Provider abstraction (Gemini | Claude), Claud
 Honest gaps: (1) the 07:00 grounded search was not verified live: the Gemini key returned 429 (quota) on 2026-12-08; (2) LinkedIn rewrites external links to `lnkd.in`, so those posts land in "Revisar" instead of "Formulário"; (3) ambiguous posts go to "Revisar" for the user, no LLM call yet; (4) e-mail posts are sent one at a time through the existing preview pipeline, no batch "Enviar selecionados (N)" yet. |
 
 Also carried over:
-- ✅ Ready: 07:00 Daily Radar via Windows Task Scheduler (`scripts/windows/register-daily-radar-task.ps1`) and the 23:00 interview sync prompt, both in [`AUTOMATIONS.md`](./AUTOMATIONS.md). The classifier now reads LinkedIn message-notification e-mails (`messages-noreply@linkedin.com`) as DMs instead of discarding them as digests. Registering the tasks waits for Cris's OK.
+- ✅ Ready: 07:00 Daily Radar via Windows Task Scheduler (`scripts/windows/register-daily-radar-task.ps1`) and the 23:00 interview sync prompt, both in [`AUTOMATIONS.md`](./AUTOMATIONS.md). The classifier now reads LinkedIn message-notification e-mails (`messages-noreply@linkedin.com`) as DMs instead of discarding them as digests. Both registered on 2026-12-08 (the 23:00 run still needs a Gmail connector in the Claude app).
 - ✅ Partially closed: `resumePdfGenerator.ts` 19% → 96% and `googleWorkspaceService.ts` 61% → 93% lines (mocked `fetch`, fictional data). Still open: `liveJobHarvester.ts` (42%) and `storage.ts` (50%); both need network/Firestore fakes.
 
 ## Also found while triaging (not reported)

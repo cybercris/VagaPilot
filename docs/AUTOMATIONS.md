@@ -4,6 +4,8 @@ Both automations only **read** and **suggest**. Nothing is sent, applied for or 
 
 ## 1. 07:00 — Vagas do Dia (Windows Task Scheduler)
 
+> Status (2026-12-08): **registered** as `VagaPilot Daily Radar` (next run 07:00).
+
 - Script: `scripts/windows/register-daily-radar-task.ps1` (current user, no admin, no stored password; runs only while logged on).
 - Runs `npm.cmd run harvest:daily -- --hours=48 --source=automation` in the repo; output appended to `data/daily-radar.log`.
 - Ranking is 0 tokens. The LinkedIn posts step (L3a, grounded public search, no LinkedIn login) spends a few Gemini flash-lite tokens and only runs when `GEMINI_API_KEY` exists; `-NoPosts` disables it. Failures (quota, timeout) are written to the log, not hidden.
@@ -22,6 +24,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\register-dai
 After switching, disable the Antigravity sidecar `vagapilot-daily-radar` so the radar does not run twice.
 
 ## 2. 23:00 — Interview sync from Gmail (L1)
+
+> Status (2026-12-08): **registered** as the Claude scheduled task `vagapilot-interview-sync` (daily 23:00, Auto mode). It needs a Gmail connector in the Claude app; without one, each run stops and reports that in one line.
 
 Why Gmail and not LinkedIn: LinkedIn e-mails every new direct message (`messages-noreply@linkedin.com`, "Fulana enviou uma mensagem") with the text, and calendar invites arrive by e-mail too. Reading LinkedIn itself unattended would break its User Agreement. Since v4.5 the classifier treats those notification e-mails as LinkedIn DMs (hunter, company, role, relative dates anchored on the e-mail date) instead of discarding them as digests.
 
