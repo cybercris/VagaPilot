@@ -162,7 +162,7 @@ test('mergeDailyRadarBatch filters high-risk scams, suppresses dismissed & appli
     nowMs,
   });
 
-  assert.equal(batch1.version, '4.5.0');
+  assert.equal(batch1.version, '4.5.1');
   assert.equal(batch1.items.length, 2, 'Should exclude high_risk scam and already-applied URL');
   assert.equal(batch1.stats.pendingCount, 2);
   assert.equal(batch1.stats.skippedAlreadyApplied, 1);

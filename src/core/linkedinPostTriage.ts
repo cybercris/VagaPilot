@@ -172,6 +172,24 @@ export function detectPostRole(text: string): string | undefined {
   return m ? m[1].replace(/\s+/g, ' ').trim().slice(0, 80) : undefined;
 }
 
+/**
+ * LinkedIn post/activity ids are snowflake-style: the top bits are the creation time in epoch ms
+ * (`id >> 22`). Decoding them gives the real post date without trusting a model or page label.
+ */
+export function linkedInActivityDate(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const m = url.match(/(?:activity|ugcPost|share)[-:](\d{18,20})/i);
+  if (!m) return undefined;
+  try {
+    const ms = Number(BigInt(m[1]) >> 22n);
+    // Sanity window: LinkedIn activity ids started ~2013; reject anything in the future.
+    if (!Number.isFinite(ms) || ms < Date.UTC(2013, 0, 1) || ms > Date.now() + 86_400_000) return undefined;
+    return new Date(ms).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
 /** LinkedIn relative age ("13h", "2d", "1w", "3 sem", "2mo", "2 m", "1yr", "1 a") -> ISO, anchored on now. */
 export function parseRelativePostAge(label: string | undefined, nowIso: string): string | undefined {
   if (!label) return undefined;
@@ -274,9 +292,12 @@ export function triagePost(raw: RawLinkedInPost, opts: TriageOptions): TriagedPo
   const language = detectPostLanguage(text);
   const roleTitle = detectPostRole(text);
   const roleFamily = detectRoleFamily(roleTitle || '', text);
-  const postedAt = raw.postedAt && Number.isFinite(Date.parse(raw.postedAt))
-    ? new Date(Date.parse(raw.postedAt)).toISOString()
-    : parseRelativePostAge(raw.postedLabel, nowIso);
+  // The date encoded in the post URL is ground truth; then an explicit date; then the relative label.
+  const postedAt =
+    linkedInActivityDate(raw.url) ||
+    (raw.postedAt && Number.isFinite(Date.parse(raw.postedAt))
+      ? new Date(Date.parse(raw.postedAt)).toISOString()
+      : parseRelativePostAge(raw.postedLabel, nowIso));
   const ageDays = postedAt ? Math.max(0, Math.floor((Date.parse(nowIso) - Date.parse(postedAt)) / DAY_MS)) : undefined;
 
   const reasons: string[] = [];

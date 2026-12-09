@@ -1,6 +1,7 @@
 # ADR — Claude as a second LLM provider in VagaPilot (v4.6.0)
 
 - **Status:** Implemented for `match.deep` (2026-12-08), opt-in. Enable with `LLM_PROVIDER_MATCH=claude` in `.env` plus credentials (`ant auth login` or `ANTHROPIC_API_KEY`). Default stays Gemini until the eval in §7.3 runs. Monthly cap: `CLAUDE_MONTHLY_USD_CAP` (default US$ 5; env wins over the UI value). Other routes (`tailor`, …) are not migrated yet.
+- **Update (2026-12-09, v4.5.1):** live web search can run on Claude (`web_search_20260209`, Sonnet 5.5) for Explorar Vagas, the LinkedIn organic hunter and the 07:00 posts step. Per-feature choice + auto-fallback are saved from the UI (`data/llm-preferences.json`); links not returned by the search are dropped. Measured: ~US$ 0.13 per query (5 searches), ~23 s.
 - **Context:** Everything was built on Gemini (`@google/genai`), with Gemini types leaking into `server.ts` (`Type`, `ThinkingLevel`, `generateWithRetry`, `recordGeminiUsage`). Cris wants Claude for match analysis (Sonnet), Claude token tracking, and cost control ("tokens first").
 
 ## 1. Access & credentials (important)

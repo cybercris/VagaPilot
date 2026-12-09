@@ -41,6 +41,7 @@ const TEST_FILES = [
   'src/core/googleWorkspaceService.test.ts',
   'src/core/radarRanking.test.ts',
   'src/core/llm/claudeProvider.test.ts',
+  'src/core/llm/webSearchRouting.test.ts',
   'firestore.rules.test.ts',
 ];
 

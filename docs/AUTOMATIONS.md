@@ -8,7 +8,7 @@ Both automations only **read** and **suggest**. Nothing is sent, applied for or 
 
 - Script: `scripts/windows/register-daily-radar-task.ps1` (current user, no admin, no stored password; runs only while logged on).
 - Runs `npm.cmd run harvest:daily -- --hours=48 --source=automation` in the repo; output appended to `data/daily-radar.log`.
-- Ranking is 0 tokens. The LinkedIn posts step (L3a, grounded public search, no LinkedIn login) spends a few Gemini flash-lite tokens and only runs when `GEMINI_API_KEY` exists; `-NoPosts` disables it. Failures (quota, timeout) are written to the log, not hidden.
+- Ranking is 0 tokens. The LinkedIn posts step (L3a, public web search, no LinkedIn login) uses the provider chosen in the app's token budget card: Claude web search (1 query, up to 3 searches, ~US$ 0.10 per run, counted in the Claude monthly cap) or Gemini Google grounding (needs Google billing for grounding quota). `-NoPosts` disables it. Failures (quota, timeout, cap reached) are written to the log, not hidden. Public search indexes few fresh LinkedIn posts; old posts are dropped by the date encoded in the post URL.
 - Prerequisite: open "Vagas do Dia" once with the active CV (the crawler never ranks against a sample CV).
 
 ```powershell

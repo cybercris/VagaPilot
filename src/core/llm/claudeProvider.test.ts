@@ -104,8 +104,9 @@ test('pricing, credentials detection and provider flag', () => {
   assert.equal(isClaudeConfigured({} as NodeJS.ProcessEnv), false);
   assert.equal(isClaudeConfigured({ ANTHROPIC_API_KEY: 'x' } as NodeJS.ProcessEnv), true);
   assert.equal(isClaudeConfigured({ CLAUDE_USE_ANT_PROFILE: '1' } as NodeJS.ProcessEnv), true);
-  assert.equal(resolveMatchProvider({} as NodeJS.ProcessEnv), 'gemini');
-  assert.equal(resolveMatchProvider({ LLM_PROVIDER_MATCH: 'Claude' } as NodeJS.ProcessEnv), 'claude');
+  const noPrefs = path.join(os.tmpdir(), `vp-no-prefs-${process.pid}.json`);
+  assert.equal(resolveMatchProvider({} as NodeJS.ProcessEnv, noPrefs), 'gemini');
+  assert.equal(resolveMatchProvider({ LLM_PROVIDER_MATCH: 'Claude' } as NodeJS.ProcessEnv, noPrefs), 'claude');
 });
 
 test('monthly budget ledger accumulates per month and trips the cap', () => {

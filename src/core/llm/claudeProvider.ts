@@ -147,3 +147,120 @@ export async function claudeGenerateJson<T>(req: ClaudeJsonRequest): Promise<Cla
   }
   return { data, model: response.model || req.model, usage };
 }
+
+/** Anthropic web search price: US$ 10 per 1,000 searches (tokens billed separately). */
+export const CLAUDE_WEB_SEARCH_USD_PER_REQUEST = 0.01;
+
+export interface ClaudeWebSearchRequest {
+  model: ClaudeModel;
+  effort: ClaudeEffort;
+  system: string;
+  input: string;
+  /** Upper bound on searches per request (cost guard). */
+  maxSearches: number;
+  maxTokens: number;
+  timeoutMs: number;
+  /** `pause_turn` resumes; each counts as one more request. */
+  maxContinuations?: number;
+  client?: ClaudeMessagesClient;
+}
+
+export interface ClaudeWebSearchResult {
+  text: string;
+  model: string;
+  usage: ClaudeUsage & { webSearches: number };
+  /** Every URL Claude actually received from web_search results (used to verify cited links). */
+  sourceUrls: string[];
+}
+
+function collectSearchResultUrls(content: unknown[], into: Set<string>): void {
+  for (const block of content) {
+    const b = block as { type?: string; content?: unknown };
+    if (b?.type !== 'web_search_tool_result' || !Array.isArray(b.content)) continue;
+    for (const item of b.content as Array<{ type?: string; url?: unknown }>) {
+      if (item?.type === 'web_search_result' && typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) {
+        into.add(item.url);
+      }
+    }
+  }
+}
+
+/**
+ * Live web search through Claude's server-side `web_search` tool (no Google billing needed).
+ * Returns the final text plus the URLs the search really returned, so callers can drop any link
+ * the model did not get from a search result (anti-fabrication).
+ */
+export async function claudeWebSearch(req: ClaudeWebSearchRequest): Promise<ClaudeWebSearchResult> {
+  const client = req.client || defaultClient();
+  const deadline = Date.now() + req.timeoutMs;
+  const sources = new Set<string>();
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, webSearches: 0 };
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: req.input }];
+  let response: Anthropic.Message | null = null;
+  let model: string = req.model;
+
+  for (let attempt = 0; attempt <= Math.max(0, req.maxContinuations ?? 2); attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 1_000) break;
+    response = await client.messages.create(
+      {
+        model: req.model,
+        max_tokens: req.maxTokens,
+        system: [{ type: 'text', text: req.system }],
+        messages,
+        tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: req.maxSearches }],
+        output_config: { effort: req.effort },
+      },
+      { signal: AbortSignal.timeout(remaining), maxRetries: 1 }
+    );
+    model = response.model || model;
+    const u = response.usage;
+    totals.input += Math.max(0, Number(u?.input_tokens || 0));
+    totals.output += Math.max(0, Number(u?.output_tokens || 0));
+    totals.cacheRead += Math.max(0, Number(u?.cache_read_input_tokens || 0));
+    totals.cacheWrite += Math.max(0, Number(u?.cache_creation_input_tokens || 0));
+    totals.webSearches += Math.max(0, Number(u?.server_tool_use?.web_search_requests || 0));
+    collectSearchResultUrls(response.content as unknown[], sources);
+    if (response.stop_reason !== 'pause_turn') break;
+    // Server-side loop hit its iteration limit: send the turn back so the server resumes it.
+    messages.splice(1, messages.length - 1, { role: 'assistant', content: response.content });
+  }
+
+  const tokenUsd = computeClaudeUsd(model, totals);
+  const usage = {
+    ...totals,
+    usd: Number((tokenUsd + totals.webSearches * CLAUDE_WEB_SEARCH_USD_PER_REQUEST).toFixed(6)),
+  };
+  if (!response || response.stop_reason === 'refusal' || response.stop_reason === 'pause_turn') {
+    const err = new ClaudeUnusableResponseError(
+      `Claude web search ended with ${response?.stop_reason ?? 'timeout'}`,
+      response?.stop_reason ?? null
+    );
+    (err as ClaudeUnusableResponseError & { usage?: ClaudeUsage }).usage = usage;
+    throw err;
+  }
+  const text = response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+    .map((b) => b.text)
+    .join('');
+  return { text, model, usage, sourceUrls: [...sources] };
+}
+
+/** Normalizes a URL for "did this link come from a search result?" checks. */
+export function normalizeSourceUrl(url: string): string {
+  try {
+    const u = new URL(url.trim());
+    return `${u.hostname.replace(/^www\./i, '').toLowerCase()}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return '';
+  }
+}
+
+/** True when `url` matches (same host + path) a URL returned by the web search. */
+export function isUrlFromSources(url: string | undefined, sourceUrls: Iterable<string>): boolean {
+  if (!url) return false;
+  const target = normalizeSourceUrl(url);
+  if (!target) return false;
+  for (const s of sourceUrls) if (normalizeSourceUrl(s) === target) return true;
+  return false;
+}

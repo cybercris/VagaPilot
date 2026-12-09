@@ -65,11 +65,13 @@ import {
   toClientRadarView,
 } from './src/core/dailyRadarEngine.ts';
 import { harvestRadarLeads } from './src/core/dailyRadarHarvest.ts';
-import { claudeGenerateJson, isClaudeConfigured } from './src/core/llm/claudeProvider.ts';
+import { claudeGenerateJson, isClaudeConfigured, isUrlFromSources } from './src/core/llm/claudeProvider.ts';
+import { buildWebSearchRouting } from './src/core/llm/webSearchRouting.ts';
 import {
   getClaudeBudgetSnapshot,
   recordClaudeSpend,
   resolveMatchProvider,
+  saveProviderPreferences,
   setClaudeCapUsd,
 } from './src/core/llm/claudeBudget.ts';
 import {
@@ -757,15 +759,30 @@ async function createServer() {
     tokenContext.run(ctx, () => next());
   });
 
+  // Claude web-search spend also shows up in the shared token tracker (USD cap is enforced in claudeBudget).
+  const recordClaudeTokens = (usage: { input: number; output: number; cacheRead: number; cacheWrite: number; usd: number }, model: string) =>
+    recordLlmUsage({
+      model,
+      usageMetadata: {
+        promptTokenCount: usage.input + usage.cacheRead + usage.cacheWrite,
+        candidatesTokenCount: usage.output,
+      },
+      costUsd: usage.usd,
+    });
+
   // Live Gemini AI Token Usage & Quota Budget endpoints
   app.get('/api/tokens/usage', (_req, res) => {
     res.json({ ...getTokenUsageSnapshot(), claude: getClaudeBudgetSnapshot({ configured: isClaudeConfigured() }) });
   });
 
   app.post('/api/tokens/budget', (req, res) => {
-    const { dailyTokenLimit, weeklyTokenLimit, monthlyTokenLimit, resetStats, claudeMonthlyCapUsd } = req.body ?? {};
+    const { dailyTokenLimit, weeklyTokenLimit, monthlyTokenLimit, resetStats, claudeMonthlyCapUsd, providers } = req.body ?? {};
     if (typeof claudeMonthlyCapUsd === 'number' && Number.isFinite(claudeMonthlyCapUsd)) {
       setClaudeCapUsd(claudeMonthlyCapUsd);
+    }
+    if (providers && typeof providers === 'object' && !Array.isArray(providers)) {
+      const p = providers as Record<string, unknown>;
+      saveProviderPreferences({ deepAudit: p.deepAudit, webSearch: p.webSearch, autoFallback: p.autoFallback });
     }
     const snapshot = updateTokenBudget({
       dailyTokenLimit: typeof dailyTokenLimit === 'number' ? dailyTokenLimit : undefined,
@@ -905,6 +922,7 @@ async function createServer() {
             includeRecruiterPosts: includeRecruiterPosts !== false,
             ai,
             fastModel: FAST_MATCH_MODEL,
+            webSearch: buildWebSearchRouting({ onClaudeUsage: recordClaudeTokens }),
           })
       );
       res.json(result);
@@ -2771,7 +2789,13 @@ RULES:
           ? 'Hybrid or Remote'
           : 'Any work arrangement';
 
-      const ai = getAiClient(req.header('x-gemini-api-key'));
+      const webSearch = buildWebSearchRouting({ onClaudeUsage: recordClaudeTokens });
+      let ai: GoogleGenAI | undefined;
+      try {
+        ai = getAiClient(req.header('x-gemini-api-key'));
+      } catch (keyErr) {
+        if (!webSearch.claude) throw keyErr;
+      }
       const explorePrompt = `Use Google Search to find 5 to 6 real, currently open tech job postings matching this candidate's resume and search query.
 Search Query: "${safeQuery}"
 Target Market: ${marketLabel}
@@ -2806,99 +2830,143 @@ CRITICAL RULES:
 - Include ONLY real companies and URLs surfaced via Google Search results. Never invent fake URLs.
 - Prefer direct ATS pages (jobs.ashbyhq.com, boards.greenhouse.io, jobs.lever.co, *.breezy.hr, *.gupy.io, company careers pages).`;
 
-      let response: GenerateContentResponse;
-      try {
-        response = await generateWithRetry(ai, {
-          model: FAST_MATCH_MODEL,
-          contents: explorePrompt,
-          config: {
-            tools: [{ googleSearch: {} }],
-          },
-        });
-      } catch (searchErr) {
-        const msg = searchErr instanceof Error ? searchErr.message : String(searchErr);
-        // Fallback when Search grounding quota is exhausted: generate matched ATS board discovery leads via structured JSON
-        if (/429|quota|RESOURCE_EXHAUSTED|rate/i.test(msg)) {
-          response = await generateWithRetry(ai, {
+      // Live search engine: Gemini Google grounding or Claude web_search (user choice + auto-fallback).
+      let responseText = '';
+      const sources: Array<{ title: string; uri: string }> = [];
+      const seenUris = new Set<string>();
+      const addSource = (uri: string, title?: string) => {
+        if (typeof uri !== 'string' || !/^https?:\/\//i.test(uri) || seenUris.has(uri)) return;
+        seenUris.add(uri);
+        let host = uri;
+        try {
+          host = new URL(uri).hostname;
+        } catch {
+          // keep raw uri as title
+        }
+        sources.push({ title: title || host, uri });
+      };
+      let claudeSourceUrls: string[] | null = null;
+      let servedBy = 'gemini';
+      const runClaudeExplore = async () => {
+        const r = await webSearch.claude!(
+          explorePrompt.replace('Use Google Search', 'Use web search').replace('surfaced via Google Search results', 'surfaced in your web search results')
+        );
+        responseText = r.text;
+        claudeSourceUrls = r.sourceUrls;
+        for (const uri of r.sourceUrls) addSource(uri);
+        servedBy = r.model;
+      };
+
+      let done = false;
+      const preferClaude = webSearch.provider === 'claude' && Boolean(webSearch.claude);
+      if (preferClaude || !ai) {
+        try {
+          await runClaudeExplore();
+          done = true;
+        } catch (claudeErr) {
+          if (!ai || !webSearch.autoFallback) throw claudeErr;
+          console.warn('[explore] Claude web search failed; trying Gemini:', claudeErr instanceof Error ? claudeErr.message : String(claudeErr));
+        }
+      }
+      if (!done) {
+        const geminiClient = ai as GoogleGenAI;
+        let response: GenerateContentResponse | null = null;
+        try {
+          response = await generateWithRetry(geminiClient, {
             model: FAST_MATCH_MODEL,
-            contents: `Generate 5 high-fit real-world tech job board leads tailored to this candidate's real skills for "${safeQuery}" (${marketLabel}, ${modeLabel}).
+            contents: explorePrompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          });
+        } catch (searchErr) {
+          const msg = searchErr instanceof Error ? searchErr.message : String(searchErr);
+          if (!/429|quota|RESOURCE_EXHAUSTED|rate/i.test(msg)) throw searchErr;
+          // Grounding quota exhausted: prefer a real Claude web search when allowed.
+          if (webSearch.autoFallback && webSearch.claude && !preferClaude) {
+            try {
+              await runClaudeExplore();
+              done = true;
+            } catch (claudeErr) {
+              console.warn('[explore] Claude fallback failed:', claudeErr instanceof Error ? claudeErr.message : String(claudeErr));
+            }
+          }
+          if (!done) {
+            // Last resort: AI-matched board recommendations (labelled as such in searchNote).
+              response = await generateWithRetry(geminiClient, {
+                model: FAST_MATCH_MODEL,
+                contents: `Generate 5 high-fit real-world tech job board leads tailored to this candidate's real skills for "${safeQuery}" (${marketLabel}, ${modeLabel}).
 CANDIDATE PROFILE:
 Headline: ${resume.basics?.headline || ''}
 Skills: ${JSON.stringify((resume.skills || []).slice(0, 25))}
 Summary: ${(resume.summary || '').slice(0, 600)}
 
 Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://jobs.ashbyhq.com/, https://boards.greenhouse.io/, https://portal.gupy.io/) and realistic role descriptions matching the candidate's stack so they can immediately score and tailor their CV. Set searchNote to explain these are AI-matched board recommendations while live Google Search quota resets.`,
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                required: ['searchNote', 'jobs'],
-                properties: {
-                  searchNote: { type: Type.STRING },
-                  jobs: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      required: [
-                        'id',
-                        'title',
-                        'company',
-                        'location',
-                        'salary',
-                        'atsType',
-                        'language',
-                        'url',
-                        'summary',
-                        'whyItFits',
-                        'matchedSkills',
-                      ],
-                      properties: {
-                        id: { type: Type.STRING },
-                        title: { type: Type.STRING },
-                        company: { type: Type.STRING },
-                        location: { type: Type.STRING },
-                        salary: { type: Type.STRING },
-                        atsType: { type: Type.STRING },
-                        language: { type: Type.STRING },
-                        url: { type: Type.STRING },
-                        summary: { type: Type.STRING },
-                        whyItFits: { type: Type.STRING },
-                        matchedSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    required: ['searchNote', 'jobs'],
+                    properties: {
+                      searchNote: { type: Type.STRING },
+                      jobs: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          required: [
+                            'id',
+                            'title',
+                            'company',
+                            'location',
+                            'salary',
+                            'atsType',
+                            'language',
+                            'url',
+                            'summary',
+                            'whyItFits',
+                            'matchedSkills',
+                          ],
+                          properties: {
+                            id: { type: Type.STRING },
+                            title: { type: Type.STRING },
+                            company: { type: Type.STRING },
+                            location: { type: Type.STRING },
+                            salary: { type: Type.STRING },
+                            atsType: { type: Type.STRING },
+                            language: { type: Type.STRING },
+                            url: { type: Type.STRING },
+                            summary: { type: Type.STRING },
+                            whyItFits: { type: Type.STRING },
+                            matchedSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+                          },
+                        },
                       },
                     },
                   },
                 },
-              },
-            },
-          });
-        } else {
-          throw searchErr;
+              });
+          }
+        }
+        if (!done && response) {
+          responseText = response.text || '';
+          for (const chunk of response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? []) {
+            if (chunk?.web?.uri) addSource(chunk.web.uri, chunk.web.title);
+          }
         }
       }
 
       const parsed = parseJsonSafe<{
         searchNote?: string;
         jobs?: Array<Record<string, unknown>>;
-      }>(response.text, 'Failed to parse discovered job leads.');
-
-      const rawChunks =
-        response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-      const sources: Array<{ title: string; uri: string }> = [];
-      const seenUris = new Set<string>();
-      for (const chunk of rawChunks) {
-        const uri = chunk?.web?.uri;
-        if (typeof uri === 'string' && /^https?:\/\//i.test(uri) && !seenUris.has(uri)) {
-          seenUris.add(uri);
-          sources.push({
-            title: chunk?.web?.title || new URL(uri).hostname,
-            uri,
-          });
-        }
-      }
+      }>(responseText, 'Failed to parse discovered job leads.');
+      // Claude: only keep jobs whose link really came back from a web_search result (anti-fabrication).
+      const verifiedJobs = claudeSourceUrls
+        ? (parsed.jobs || []).filter((j) => typeof j.url === 'string' && isUrlFromSources(j.url, claudeSourceUrls as string[]))
+        : parsed.jobs || [];
 
       const validAts = ['Ashby', 'Greenhouse', 'Lever', 'LinkedIn', 'Workday', 'Gupy', 'Other'];
-      const jobs = (parsed.jobs || []).slice(0, 8).map((j, idx) => {
+      const jobs = verifiedJobs.slice(0, 8).map((j, idx) => {
         const title = typeof j.title === 'string' && j.title.trim() ? j.title.trim() : 'Open Engineering Role';
         const company = typeof j.company === 'string' && j.company.trim() ? j.company.trim() : 'Tech Company';
         const location = typeof j.location === 'string' ? j.location : 'Remote';
@@ -2906,6 +2974,8 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
         const url =
           typeof j.url === 'string' && /^https?:\/\//i.test(j.url)
             ? j.url
+            : claudeSourceUrls
+            ? ''
             : sources[idx]?.uri || '';
         const summary = typeof j.summary === 'string' ? j.summary : '';
         const trust = evaluateJobTrust({ title, company, location, salary, url, description: summary });
@@ -2933,9 +3003,12 @@ Use real public ATS board URLs (such as https://hiringcafe.com/classic, https://
       });
 
       res.json({
-        searchNote: parsed.searchNote || 'Live web results grounded via Google Search.',
+        searchNote:
+          parsed.searchNote ||
+          (claudeSourceUrls ? 'Live web results via Claude web search.' : 'Live web results grounded via Google Search.'),
         jobs,
         sources,
+        servedBy,
       });
     } catch (err) {
       handleError(res, err);

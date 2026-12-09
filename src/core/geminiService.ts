@@ -397,6 +397,7 @@ export async function updateTokenBudgetApi(payload: {
   monthlyTokenLimit?: number;
   resetStats?: boolean;
   claudeMonthlyCapUsd?: number;
+  providers?: { deepAudit?: 'gemini' | 'claude'; webSearch?: 'gemini' | 'claude'; autoFallback?: boolean };
 }) {
   const res = await fetch('/api/tokens/budget', {
     method: 'POST',

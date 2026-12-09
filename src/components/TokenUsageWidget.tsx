@@ -84,6 +84,21 @@ export const TokenUsageWidget: React.FC<TokenUsageWidgetProps> = ({ locale }) =>
   const [weeklyInput, setWeeklyInput] = useState('5000000');
   const [monthlyInput, setMonthlyInput] = useState('15000000');
   const ref = useRef<HTMLDivElement>(null);
+  const [savingProviders, setSavingProviders] = useState(false);
+  const [providerError, setProviderError] = useState('');
+
+  const saveProviders = async (patch: { deepAudit?: 'gemini' | 'claude'; webSearch?: 'gemini' | 'claude'; autoFallback?: boolean }) => {
+    setSavingProviders(true);
+    setProviderError('');
+    try {
+      const snap = (await updateTokenBudgetApi({ providers: patch })) as TokenUsageSnapshot;
+      setData(snap);
+    } catch {
+      setProviderError(isPt ? 'Não foi possível salvar a escolha da IA.' : 'Could not save the AI choice.');
+    } finally {
+      setSavingProviders(false);
+    }
+  };
 
   const loadUsage = async () => {
     setLoading(true);
@@ -272,15 +287,66 @@ export const TokenUsageWidget: React.FC<TokenUsageWidgetProps> = ({ locale }) =>
                       style={{ width: `${Math.min(100, data.claude.capUsd > 0 ? (data.claude.monthUsd / data.claude.capUsd) * 100 : 100)}%` }}
                     />
                   </div>
-                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                    {data.claude.matchProvider === 'claude'
-                      ? isPt
-                        ? `Auditoria profunda no Claude Sonnet · ${data.claude.calls} chamada(s) no mês`
-                        : `Deep audit on Claude Sonnet · ${data.claude.calls} call(s) this month`
-                      : isPt
-                        ? 'Claude configurado, mas a auditoria profunda segue no Gemini (LLM_PROVIDER_MATCH=claude para ativar).'
-                        : 'Claude configured; deep audit still runs on Gemini (set LLM_PROVIDER_MATCH=claude).'}
-                  </p>
+                  <fieldset data-testid="llm-provider-picker" className="pt-1 space-y-1.5">
+                    <legend className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">
+                      {isPt ? 'Qual IA usar em cada função' : 'Which AI runs each feature'}
+                    </legend>
+                    {(
+                      [
+                        {
+                          key: 'deepAudit' as const,
+                          label: isPt ? 'Auditoria profunda' : 'Deep audit',
+                        },
+                        {
+                          key: 'webSearch' as const,
+                          label: isPt ? 'Busca na web (posts e vagas)' : 'Web search (posts & jobs)',
+                        },
+                      ]
+                    ).map((row) => (
+                      <label key={row.key} className="flex items-center justify-between gap-2 text-[10.5px] text-zinc-700 dark:text-zinc-300">
+                        <span>{row.label}</span>
+                        <select
+                          data-testid={`provider-select-${row.key}`}
+                          value={data.claude?.providers?.[row.key] ?? 'gemini'}
+                          disabled={savingProviders}
+                          onChange={(e) => void saveProviders({ [row.key]: e.target.value as 'gemini' | 'claude' })}
+                          className="h-6 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 text-[10.5px]"
+                        >
+                          <option value="gemini">{row.key === 'webSearch' ? 'Gemini (Google)' : 'Gemini'}</option>
+                          <option value="claude">Claude Sonnet</option>
+                        </select>
+                      </label>
+                    ))}
+                    <label className="flex items-center gap-1.5 text-[10.5px] text-zinc-700 dark:text-zinc-300">
+                      <input
+                        type="checkbox"
+                        data-testid="provider-auto-fallback"
+                        checked={data.claude?.providers?.autoFallback ?? true}
+                        disabled={savingProviders}
+                        onChange={(e) => void saveProviders({ autoFallback: e.target.checked })}
+                      />
+                      {isPt
+                        ? 'Se uma IA falhar por cota ou demora, tentar a outra'
+                        : 'If one AI fails on quota or timeout, try the other'}
+                    </label>
+                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                      {isPt
+                        ? `${data.claude.calls} chamada(s) ao Claude no mês · busca na web custa ~US$ 0,01 por pesquisa + tokens`
+                        : `${data.claude.calls} Claude call(s) this month · web search costs ~US$ 0.01 per search + tokens`}
+                    </p>
+                    {providerError && (
+                      <div role="alert" className="flex items-center justify-between gap-2 text-[10px] text-rose-700 dark:text-rose-300">
+                        <span>{providerError}</span>
+                        <button
+                          type="button"
+                          onClick={() => void loadUsage()}
+                          className="h-6 px-2 rounded border border-rose-500/40 font-semibold"
+                        >
+                          {isPt ? 'Tentar de novo' : 'Retry'}
+                        </button>
+                      </div>
+                    )}
+                  </fieldset>
                   {data.claude.capReached && (
                     <div role="alert" className="flex items-center justify-between gap-2 text-[10px] text-amber-800 dark:text-amber-300">
                       <span>{isPt ? 'Limite mensal do Claude atingido — usando Gemini.' : 'Claude monthly cap reached — using Gemini.'}</span>

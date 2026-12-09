@@ -10,7 +10,8 @@ import {
   type HarvestJobsResult,
 } from './liveJobHarvester';
 import { recordGeminiUsage } from './tokenTracker';
-import type { RawLinkedInPost } from './linkedinPostTriage';
+import { isUrlFromSources } from './llm/claudeProvider';
+import { linkedInActivityDate, type RawLinkedInPost } from './linkedinPostTriage';
 import type {
   AtsPlatform,
   ExploredJobLead,
@@ -18,6 +19,23 @@ import type {
   LinkedInApplicationChannel,
   ResumeProfile,
 } from './types';
+
+/**
+ * Which engine runs the live web search (Gemini Google grounding or Claude web_search).
+ * Built server-side (`src/core/llm/webSearchRouting.ts`); the Claude runner already enforces the
+ * monthly USD cap and records spend.
+ */
+export interface WebSearchRouting {
+  provider: 'gemini' | 'claude';
+  autoFallback: boolean;
+  claude?: (prompt: string) => Promise<{ text: string; sourceUrls: string[]; model: string }>;
+}
+
+/** Quota / rate-limit / timeout errors are the ones worth retrying on the other provider. */
+export function isRetryableProviderError(err: unknown): boolean {
+  const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+  return /429|quota|RESOURCE_EXHAUSTED|rate.?limit|overloaded|529|timeout|timed out|AbortError|503/i.test(msg);
+}
 
 export interface HuntOrganicLinkedInOptions {
   resume: ResumeProfile;
@@ -27,6 +45,7 @@ export interface HuntOrganicLinkedInOptions {
   includeRecruiterPosts?: boolean;
   ai?: GoogleGenAI;
   fastModel?: string;
+  webSearch?: WebSearchRouting;
 }
 
 interface RawOrganicLead {
@@ -244,17 +263,18 @@ async function fetchLinkedInGuestRecentJobs(
 }
 
 /**
- * Channel B (Gemini Search Grounding): Hunts organic LinkedIn hiring posts from the past 7 days
+ * Channel B (live web search: Gemini Google grounding or Claude web_search): Hunts organic LinkedIn hiring posts from the past 7 days
  * where recruiters/hiring managers directly share an application email or ATS form link.
  */
 async function fetchOrganicLinkedInRecruiterPosts(params: {
-  ai: GoogleGenAI;
+  ai?: GoogleGenAI;
   model: string;
   query: string;
   market: 'Both' | 'International' | 'Brazil';
   coreSkills: string[];
   maxDaysOld: number;
   onError?: (message: string) => void;
+  webSearch?: WebSearchRouting;
 }): Promise<RawOrganicLead[]> {
   const todayIso = new Date().toISOString().slice(0, 10);
   const marketText =
@@ -290,28 +310,7 @@ RULES:
 }
 \`\`\``;
 
-  try {
-    // Note: Gemini googleSearch tool cannot be combined with responseMimeType: 'application/json'; parse JSON fence safely.
-    const resp = await params.ai.models.generateContent({
-      model: params.model,
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-        tools: [{ googleSearch: {} }],
-        abortSignal: AbortSignal.timeout(8_500),
-      },
-    });
-
-    recordGeminiUsage({
-      model: params.model,
-      usageMetadata: resp.usageMetadata,
-      fallbackAction: {
-        actionKey: 'linkedin_organic',
-        actionLabel: 'Caçador LinkedIn Orgânico (≤7 dias)',
-      },
-    });
-
-    const rawText = (resp.text || '').trim();
+  const parseLeads = (rawText: string): RawOrganicLead[] => {
     const fence = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
     const candidate = fence ? fence[1].trim() : rawText;
     const startObj = candidate.indexOf('{');
@@ -334,7 +333,7 @@ RULES:
 
     return (parsed.leads || [])
       .filter((l) => l.title && (l.postUrl || l.applyUrl || l.recruiterEmail))
-      .map((l) => {
+      .map((l): RawOrganicLead => {
         const email = extractRecruiterEmail(l.recruiterEmail || l.description || '');
         const applyUrl = l.applyUrl && /^https?:\/\//i.test(l.applyUrl) ? l.applyUrl.trim() : '';
         const postUrl = l.postUrl && /^https?:\/\//i.test(l.postUrl) ? l.postUrl.trim() : '';
@@ -348,15 +347,81 @@ RULES:
           postUrl: postUrl || undefined,
           recruiterEmail: email || undefined,
           description: stripHtml(l.description || ''),
-          publishedAt: l.publishedAt || todayIso,
+          // Prefer the date encoded in the LinkedIn URL over the model's claim.
+          publishedAt: (linkedInActivityDate(postUrl) || '').slice(0, 10) || l.publishedAt || todayIso,
           language: l.language === 'pt-BR' ? 'pt-BR' : 'en',
           sourceName: email ? 'Post Orgânico LinkedIn (E-mail)' : 'Post Orgânico LinkedIn (Link)',
         };
+      })
+      .filter((lead) => {
+        const t = Date.parse(lead.publishedAt || '');
+        return !Number.isFinite(t) || Date.now() - t <= (params.maxDaysOld + 1) * 86_400_000;
       });
-  } catch (err) {
-    params.onError?.(err instanceof Error ? err.message.slice(0, 200) : String(err));
-    return [];
+  };
+
+  const runGemini = async (): Promise<RawOrganicLead[]> => {
+    if (!params.ai) throw new Error('Gemini indisponível (sem chave).');
+    // Note: Gemini googleSearch tool cannot be combined with responseMimeType: 'application/json'; parse JSON fence safely.
+    const resp = await params.ai.models.generateContent({
+      model: params.model,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        tools: [{ googleSearch: {} }],
+        abortSignal: AbortSignal.timeout(8_500),
+      },
+    });
+
+    recordGeminiUsage({
+      model: params.model,
+      usageMetadata: resp.usageMetadata,
+      fallbackAction: {
+        actionKey: 'linkedin_organic',
+        actionLabel: 'Caçador LinkedIn Orgânico (≤7 dias)',
+      },
+    });
+    return parseLeads((resp.text || '').trim());
+  };
+
+  const runClaude = async (): Promise<RawOrganicLead[]> => {
+    const claude = params.webSearch?.claude;
+    if (!claude) throw new Error('Claude indisponível (sem chave ou limite mensal atingido).');
+    const result = await claude(prompt);
+    // Anti-fabrication: keep only links Claude actually received from a web_search result.
+    return parseLeads(result.text.trim())
+      .map((lead): RawOrganicLead | null => {
+        const postOk = isUrlFromSources(lead.postUrl, result.sourceUrls);
+        const applyOk = isUrlFromSources(lead.applyUrl, result.sourceUrls);
+        if (!postOk && !applyOk) return null;
+        const postUrl = postOk ? lead.postUrl : undefined;
+        const applyUrl = applyOk ? lead.applyUrl : undefined;
+        return { ...lead, postUrl, applyUrl, url: applyUrl || postUrl || lead.url };
+      })
+      .filter((lead): lead is RawOrganicLead => lead !== null);
+  };
+
+  const routing = params.webSearch;
+  const claudeAvailable = Boolean(routing?.claude);
+  const order: Array<'gemini' | 'claude'> =
+    routing?.provider === 'claude' && claudeAvailable ? ['claude', 'gemini'] : ['gemini', 'claude'];
+  const errors: string[] = [];
+  for (let i = 0; i < order.length; i += 1) {
+    const engine = order[i];
+    if (engine === 'gemini' && !params.ai) continue;
+    if (engine === 'claude' && !claudeAvailable) continue;
+    // The second engine only runs when allowed: auto-fallback on, and either the first failed with
+    // a retryable error or the first engine was unavailable.
+    if (errors.length > 0 && !routing?.autoFallback) break;
+    try {
+      return engine === 'claude' ? await runClaude() : await runGemini();
+    } catch (err) {
+      const message = `${engine}: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`;
+      errors.push(message);
+      if (!isRetryableProviderError(err)) break;
+    }
   }
+  if (errors.length) params.onError?.(errors.join(' | '));
+  return [];
 }
 
 /**
@@ -365,7 +430,8 @@ RULES:
  * apply link or recruiter email survive (the model is told never to invent them).
  */
 export async function huntLinkedInPostsForTriage(params: {
-  ai: GoogleGenAI;
+  ai?: GoogleGenAI;
+  webSearch?: WebSearchRouting;
   resume: ResumeProfile;
   query: string;
   maxDaysOld?: number;
@@ -383,6 +449,7 @@ export async function huntLinkedInPostsForTriage(params: {
     coreSkills: archetype.coreSkills,
     maxDaysOld: Math.max(1, Math.min(21, params.maxDaysOld || 7)),
     onError: params.onError,
+    webSearch: params.webSearch,
   });
   return leads
     .filter((l) => l.postUrl || l.applyUrl || l.recruiterEmail)
@@ -418,7 +485,7 @@ export async function huntOrganicLinkedInJobs(
   const tasks: Array<Promise<RawOrganicLead[]>> = [
     fetchLinkedInGuestRecentJobs(query, market, maxDaysOld),
   ];
-  if (opts.includeRecruiterPosts !== false && opts.ai) {
+  if (opts.includeRecruiterPosts !== false && (opts.ai || opts.webSearch?.claude)) {
     tasks.push(
       fetchOrganicLinkedInRecruiterPosts({
         ai: opts.ai,
@@ -427,6 +494,7 @@ export async function huntOrganicLinkedInJobs(
         market,
         coreSkills: archetype.coreSkills,
         maxDaysOld,
+        webSearch: opts.webSearch,
       })
     );
   }

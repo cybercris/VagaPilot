@@ -14,6 +14,7 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { harvestRadarLeads } from '../src/core/dailyRadarHarvest';
 import { huntLinkedInPostsForTriage } from '../src/core/linkedinOrganicHunter';
+import { buildWebSearchRouting } from '../src/core/llm/webSearchRouting';
 import { mergeLinkedInPosts, triagePosts } from '../src/core/linkedinPostTriage';
 import { loadLinkedInPostsStore, saveLinkedInPostsStore } from '../src/core/linkedinPostsStore';
 import {
@@ -141,18 +142,27 @@ async function runDailyCrawler(): Promise<void> {
 async function harvestLinkedInPosts(
   resume: ResumeProfile,
   queries: string[]
-): Promise<{ ran: boolean; reason?: string; errors?: string[]; scanned?: number; kept?: number; counts?: Record<string, number> }> {
+): Promise<{ ran: boolean; provider?: string; reason?: string; errors?: string[]; scanned?: number; kept?: number; counts?: Record<string, number> }> {
   if (process.argv.includes('--no-posts')) return { ran: false, reason: '--no-posts' };
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return { ran: false, reason: 'GEMINI_API_KEY ausente' };
+  const hasGemini = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+  // Cost guard: a Claude web-search query costs ~US$ 0.10 (searches + result tokens), so the daily run
+  // does one query with at most 3 searches when Claude leads; Gemini grounding keeps two queries.
+  const webSearch = buildWebSearchRouting({ maxSearches: 3 });
+  const maxQueries = webSearch.provider === 'claude' && webSearch.claude ? 1 : 2;
+  if (!hasGemini && !webSearch.claude) {
+    return { ran: false, reason: 'sem provedor de busca (GEMINI_API_KEY ou Claude configurado)' };
+  }
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = hasGemini ? new GoogleGenAI({ apiKey: apiKey as string }) : undefined;
     const errors: string[] = [];
-    const batches = await Promise.all(
-      queries.slice(0, 2).map((q) =>
-        huntLinkedInPostsForTriage({ ai, resume, query: q, maxDaysOld: 7, onError: (m) => errors.push(m) })
-      )
-    );
+    // Sequential on purpose: keeps Claude web-search spend predictable (max 2 queries per run).
+    const batches: Awaited<ReturnType<typeof huntLinkedInPostsForTriage>>[] = [];
+    for (const q of queries.slice(0, maxQueries)) {
+      batches.push(
+        await huntLinkedInPostsForTriage({ ai, webSearch, resume, query: q, maxDaysOld: 7, onError: (m) => errors.push(m) })
+      );
+    }
     const raw = batches.flat();
     const result = triagePosts(raw, {
       source: 'automation',
@@ -163,7 +173,8 @@ async function harvestLinkedInPosts(
     saveLinkedInPostsStore(mergeLinkedInPosts(loadLinkedInPostsStore(), result.items, 'automation'));
     return {
       ran: errors.length < batches.length,
-      ...(errors.length ? { reason: 'busca pública falhou (cota/timeout)', errors: errors.map((e) => e.slice(0, 160)) } : {}),
+      provider: webSearch.provider,
+      ...(errors.length ? { reason: 'busca pública falhou (cota/timeout)', errors: errors.map((e) => e.slice(0, 220)) } : {}),
       scanned: raw.length,
       kept: result.items.length,
       counts: result.counts,

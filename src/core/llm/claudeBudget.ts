@@ -9,6 +9,19 @@ import type { ClaudeUsage } from './claudeProvider';
 
 export const DEFAULT_CLAUDE_MONTHLY_CAP_USD = 5;
 const DEFAULT_FILE = path.resolve(process.cwd(), 'data', 'claude-usage.json');
+const DEFAULT_PREFS_FILE = path.resolve(process.cwd(), 'data', 'llm-preferences.json');
+
+export type LlmProviderId = 'gemini' | 'claude';
+
+/**
+ * Per-feature provider choice, set by the user in the budget card (persisted server-side; keys never
+ * leave the BFF). `autoFallback` lets a quota/timeout failure on one provider retry on the other.
+ */
+export interface LlmProviderPreferences {
+  deepAudit: LlmProviderId;
+  webSearch: LlmProviderId;
+  autoFallback: boolean;
+}
 
 interface MonthBucket {
   usd: number;
@@ -27,6 +40,7 @@ interface ClaudeLedger {
 export interface ClaudeBudgetSnapshot {
   configured: boolean;
   matchProvider: 'claude' | 'gemini';
+  providers: LlmProviderPreferences;
   monthKey: string;
   capUsd: number;
   monthUsd: number;
@@ -97,21 +111,69 @@ export function setClaudeCapUsd(capUsd: number, filePath = DEFAULT_FILE): void {
   saveLedger(ledger, filePath);
 }
 
-export function resolveMatchProvider(env: NodeJS.ProcessEnv = process.env): 'claude' | 'gemini' {
-  return String(env.LLM_PROVIDER_MATCH || '').trim().toLowerCase() === 'claude' ? 'claude' : 'gemini';
+function asProvider(value: unknown): LlmProviderId | null {
+  const v = String(value ?? '').trim().toLowerCase();
+  return v === 'claude' || v === 'gemini' ? v : null;
+}
+
+/** Saved choice wins; otherwise env (`LLM_PROVIDER_MATCH`, `LLM_PROVIDER_WEB_SEARCH`); otherwise Gemini. */
+export function loadProviderPreferences(
+  env: NodeJS.ProcessEnv = process.env,
+  filePath = DEFAULT_PREFS_FILE
+): LlmProviderPreferences {
+  let saved: Partial<Record<keyof LlmProviderPreferences, unknown>> = {};
+  try {
+    if (fs.existsSync(filePath)) saved = JSON.parse(fs.readFileSync(filePath, 'utf8')) || {};
+  } catch {
+    saved = {};
+  }
+  return {
+    deepAudit: asProvider(saved.deepAudit) || asProvider(env.LLM_PROVIDER_MATCH) || 'gemini',
+    webSearch: asProvider(saved.webSearch) || asProvider(env.LLM_PROVIDER_WEB_SEARCH) || 'gemini',
+    autoFallback: typeof saved.autoFallback === 'boolean' ? saved.autoFallback : true,
+  };
+}
+
+export function saveProviderPreferences(
+  patch: Partial<Record<keyof LlmProviderPreferences, unknown>>,
+  env: NodeJS.ProcessEnv = process.env,
+  filePath = DEFAULT_PREFS_FILE
+): LlmProviderPreferences {
+  const current = loadProviderPreferences(env, filePath);
+  const next: LlmProviderPreferences = {
+    deepAudit: asProvider(patch.deepAudit) || current.deepAudit,
+    webSearch: asProvider(patch.webSearch) || current.webSearch,
+    autoFallback: typeof patch.autoFallback === 'boolean' ? patch.autoFallback : current.autoFallback,
+  };
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    // Non-fatal: the choice still applies to this response.
+  }
+  return next;
+}
+
+export function resolveMatchProvider(
+  env: NodeJS.ProcessEnv = process.env,
+  prefsFile = DEFAULT_PREFS_FILE
+): 'claude' | 'gemini' {
+  return loadProviderPreferences(env, prefsFile).deepAudit;
 }
 
 export function getClaudeBudgetSnapshot(
-  opts: { nowMs?: number; filePath?: string; env?: NodeJS.ProcessEnv; configured?: boolean } = {}
+  opts: { nowMs?: number; filePath?: string; prefsFile?: string; env?: NodeJS.ProcessEnv; configured?: boolean } = {}
 ): ClaudeBudgetSnapshot {
   const env = opts.env || process.env;
+  const providers = loadProviderPreferences(env, opts.prefsFile || DEFAULT_PREFS_FILE);
   const ledger = loadClaudeLedger(opts.filePath || DEFAULT_FILE);
   const key = monthKeyOf(opts.nowMs ?? Date.now());
   const b = ledger.byMonth[key] || emptyBucket();
   const capUsd = resolveCapUsd(env, ledger.capUsd);
   return {
     configured: Boolean(opts.configured),
-    matchProvider: resolveMatchProvider(env),
+    matchProvider: providers.deepAudit,
+    providers,
     monthKey: key,
     capUsd,
     monthUsd: b.usd,

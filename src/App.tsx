@@ -682,13 +682,13 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-chrome-extension-v4.5.0.zip';
+    a.download = 'vagapilot-chrome-extension-v4.5.1.zip';
     a.click();
     URL.revokeObjectURL(url);
     showToast(
       locale === 'pt-BR'
-        ? 'Extensão Chrome v4.5.0 baixada! Descompacte e carregue em chrome://extensions.'
-        : 'Chrome Extension v4.5.0 downloaded! Unzip and load in chrome://extensions.'
+        ? 'Extensão Chrome v4.5.1 baixada! Descompacte e carregue em chrome://extensions.'
+        : 'Chrome Extension v4.5.1 downloaded! Unzip and load in chrome://extensions.'
     );
   };
 
