@@ -16,6 +16,7 @@
 | `v4.2.0` | OwlApply-calibrated **Match Engine**: verbatim 0-token HTML extractor (`jobPageExtractor.ts`), 3-tier criticality (2.0x/1.5x/1.0x), graded skills strong/partial/missing, `<10ms` deterministic 503 fallback |
 | `v4.3.0` | **Zero mock data** (+ Firestore purge of `track-seed-*`), inline PDF preview before Gmail send, auto PT/EN CV, dual attach, concise filenames, ATS Audit cache by CV fingerprint, tracker shows job URL + `appliedAt` |
 | `v4.4.0` | **Interview Radar** (Gmail → Minhas Candidaturas → Google Agenda), human-in-the-loop 1-click approval — details below |
+| `v4.5.3` | Application Journal (what was sent in each application, reviewable in the job detail) + Application Profile (current salary / range / motivations used by autofill); QA `dryRun` for Express Queue — see `docs/BACKLOG_V4_5.md` |
 | `v4.5.2` | LinkedIn safe mode (no script/scroll/click/autofill on linkedin.com) + salary/comment signals from pasted posts — see `docs/BACKLOG_V4_5.md` |
 | `v4.5.0` | Backlog phases 2–5: radar ranking, LinkedIn posts triage (search scan / saved / 07:00), DM interview detection, opt-in Claude Deep Audit, automation kit — see `docs/BACKLOG_V4_5.md` |
 

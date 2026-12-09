@@ -121,3 +121,10 @@ Cenário: Radar de Entrevistas exige aprovação humana antes de mover etapa ou 
   E ao clicar em "Ignorar" o e-mail é suprimido permanentemente nas próximas varreduras
   E ao aprovar com Agenda o evento é criado sem convidados ou, sem permissão OAuth, abre o Google Agenda pré-preenchido
 ```
+
+## 8. Diário da Candidatura & Perfil de Candidatura (v4.5.3)
+- **Dado** que registrei uma vaga em Minhas Candidaturas com o Diário preenchido (texto `P:`/`R:` ou JSON), **quando** abro o detalhe da vaga, **então** vejo cada pergunta com a resposta enviada, a apresentação, as habilidades destacadas e o link da candidatura.
+- **Dado** que edito as Notas de uma vaga com Diário, **então** o Diário continua intacto (teste `applicationJournal.test.ts`).
+- **Dado** que preenchi Remuneração atual = `8500`, Faixa = `9000-11000` e Motivações = `Crescimento profissional, ...`, **quando** o autofill encontra "Qual a sua última / atual remuneração?", "Qual a sua expectativa salarial?" e "fatores que influenciaram a candidatura", **então** responde `R$ 8.500,00 por mês`, `Entre R$ 9.000,00 e R$ 11.000,00 por mês` e a opção "Crescimento profissional" (teste em `autofillEngine.test.ts`).
+- **Dado** que a frota `agents:all` roda, **então** `data/express-queue.json` do usuário não recebe dados sintéticos (`dryRun`).
+

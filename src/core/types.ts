@@ -309,6 +309,15 @@ export interface UserSettings {
   redactedCount: number;
   theme: 'dark' | 'light';
   copilotSide: 'right' | 'left';
+  /**
+   * Application profile (device-local; not synced to Firestore until the rules
+   * whitelist these keys). Answers screening questions so the user is never asked twice.
+   */
+  currentSalaryBrlMonthly?: string;
+  /** Free text range, e.g. "12000-14000" or "R$ 12.000 a R$ 14.000". */
+  expectedSalaryRangeBrl?: string;
+  /** Comma-separated motivations, e.g. "Crescimento profissional, cultura, inovação". */
+  applicationMotivations?: string;
 }
 
 export type FollowUpChannel = 'Email' | 'LinkedIn DM' | 'WhatsApp';

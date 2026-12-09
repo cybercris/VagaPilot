@@ -19,6 +19,7 @@
 - **R3 — Human-in-the-Loop & Respeito a CAPTCHAs:** a extensão e o modo `dry_run` nunca submetem formulários automaticamente; em `auto_submit` armado pelo usuário, qualquer CAPTCHA pausa a vaga em `needs_human_captcha` (nunca tenta burlar).
 - **R4 — Privacidade LGPD First:** redação automática opcional de CPF/RG antes do envio ao Gemini; tokens OAuth (Gmail/Drive) existem apenas em memória; `GEMINI_API_KEY` nunca sai do servidor.
 - **R5 — Idempotência de Auditoria:** múltiplos cliques rápidos em *Analisar / Auditoria Profunda* devem travar o botão e coalescer em 1 única chamada (4 camadas: UI, Extensão, Service Worker, Servidor).
+- **R7 — Rastreabilidade do que foi enviado (v4.5.3):** toda candidatura registrada guarda o que foi enviado (respostas, apresentação, habilidades destacadas, id da candidatura) no Diário da candidatura, e a tela de detalhe exibe isso para revisão. Perguntas recorrentes (remuneração atual, pretensão, motivação) vêm do Perfil de candidatura; o usuário não deve precisar informar duas vezes.
 - **R6 — Isolamento da Extensão por Contexto:** o Side Panel nunca ativa em `localhost`, `127.0.0.1`, WhatsApp, Gmail ou sites que não sejam páginas de vaga.
 
 ## Perfis e permissões

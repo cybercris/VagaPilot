@@ -969,7 +969,7 @@ async function createServer() {
   app.post('/api/express-queue/prepare', (req, res) => {
     try {
       const body = sanitizeIfRequested(req.body);
-      const { jobs, resume, settings } = body ?? {};
+      const { jobs, resume, settings, dryRun } = body ?? {};
       if (!resume || !Array.isArray(jobs) || jobs.length === 0) {
         res.status(400).json({ error: 'Selecione ao menos 1 vaga e um currículo ativo para preparar a Fila Expressa.' });
         return;
@@ -979,7 +979,8 @@ async function createServer() {
         resume,
         settings,
       });
-      saveExpressQueueStore(prepared);
+      // QA probes send dryRun so synthetic fixtures never overwrite the user's real queue.
+      if (dryRun !== true) saveExpressQueueStore(prepared);
       res.json(prepared);
     } catch (err) {
       handleError(res, err);

@@ -448,6 +448,61 @@ export function TopNav({
                   </div>
                 </div>
 
+                {/* Application profile: answers recurring screening questions */}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                    {locale === 'pt-BR' ? 'Perfil de candidatura' : 'Application profile'}
+                  </p>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                    {locale === 'pt-BR'
+                      ? 'Usado para responder perguntas recorrentes (remuneração atual, pretensão, motivação). Fica salvo neste dispositivo.'
+                      : 'Answers recurring screening questions (current pay, expected range, motivation). Saved on this device.'}
+                  </p>
+                  <label htmlFor="account-current-salary" className="sr-only">
+                    {locale === 'pt-BR' ? 'Remuneração atual (R$/mês)' : 'Current salary (BRL/month)'}
+                  </label>
+                  <input
+                    id="account-current-salary"
+                    type="text"
+                    value={settings.currentSalaryBrlMonthly || ''}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, currentSalaryBrlMonthly: e.target.value })
+                    }
+                    placeholder={locale === 'pt-BR' ? 'Remuneração atual (ex.: 8500)' : 'Current salary (e.g. 8500)'}
+                    className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px] font-mono"
+                  />
+                  <label htmlFor="account-expected-range" className="sr-only">
+                    {locale === 'pt-BR' ? 'Faixa de pretensão (R$/mês)' : 'Expected range (BRL/month)'}
+                  </label>
+                  <input
+                    id="account-expected-range"
+                    type="text"
+                    value={settings.expectedSalaryRangeBrl || ''}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, expectedSalaryRangeBrl: e.target.value })
+                    }
+                    placeholder={locale === 'pt-BR' ? 'Faixa de pretensão (ex.: 9000-11000)' : 'Expected range (e.g. 9000-11000)'}
+                    className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px] font-mono"
+                  />
+                  <label htmlFor="account-motivations" className="sr-only">
+                    {locale === 'pt-BR' ? 'Motivações' : 'Motivations'}
+                  </label>
+                  <input
+                    id="account-motivations"
+                    type="text"
+                    value={settings.applicationMotivations || ''}
+                    onChange={(e) =>
+                      onUpdateSettings({ ...settings, applicationMotivations: e.target.value })
+                    }
+                    placeholder={
+                      locale === 'pt-BR'
+                        ? 'Motivações (ex.: Crescimento profissional, cultura, inovação)'
+                        : 'Motivations (e.g. growth, culture, innovation)'
+                    }
+                    className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 text-[11px]"
+                  />
+                </div>
+
                 {/* LGPD Toggle */}
                 <label className="flex items-start justify-between gap-2 text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer">
                   <span className="flex items-start gap-1.5">

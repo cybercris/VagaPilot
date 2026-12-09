@@ -411,6 +411,7 @@ async function runCleanRoomQa() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          dryRun: true,
           resume: {
             id: 'cv-outcome-probe',
             label: 'Outcome Probe CV',

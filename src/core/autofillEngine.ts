@@ -388,6 +388,77 @@ export function matchEnglishLevelOption(
   return eng?.proficiency || (isPortuguese ? 'Avançado' : 'C1');
 }
 
+// JS \b is ASCII-only, so accented words ("última") are matched without word boundaries.
+const CURRENT_HINT = /(\batual|[uú]ltim[ao]\b|\bcurrent|\blast\b|\bpresent\b)/;
+const PAY_HINT = /remunera[cç][aã]o|sal[aá]ri|salary|compensation|ganha/;
+
+/** "Qual a sua última / atual remuneração?" → true. Expectation questions → false. */
+export function isCurrentSalaryQuestion(keyText: string): boolean {
+  const t = keyText.toLowerCase();
+  if (/pretens|expectativa|expect|desired|target/.test(t)) return false;
+  return PAY_HINT.test(t) && CURRENT_HINT.test(t);
+}
+
+export function isMotivationQuestion(keyText: string): boolean {
+  return /motiva|fatores|influenciaram|por\s*que\s*(voc[eê]|quer|deseja)|why\s+(do\s+you\s+want|are\s+you\s+interested)|what\s+attracts/.test(
+    keyText.toLowerCase()
+  );
+}
+
+function parseBrlNumbers(raw: string): number[] {
+  const out: number[] = [];
+  const re = /(\d[\d.,]*)\s*(k\b|mil\b)?/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    // "12.000,00" → 12000 ; "12,000" → 12000 ; "12k" / "12 mil" → 12000
+    const cleaned = m[1]
+      .replace(/\.(?=\d{3}(\D|$))/g, '')
+      .replace(/,\d{1,2}$/, '')
+      .replace(/[.,]/g, '');
+    let v = Number(cleaned);
+    if (m[2]) v *= 1000;
+    if (Number.isFinite(v) && v >= 500) out.push(v);
+  }
+  return out;
+}
+
+const brl = (v: number) =>
+  `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** "8500" → "R$ 8.500,00 por mês"; keeps free text when no number is found. */
+export function formatBrlAmount(raw: string): string {
+  const nums = parseBrlNumbers(raw || '');
+  if (nums.length === 0) return (raw || '').trim();
+  return `${brl(nums[0])} por mês`;
+}
+
+/** "9000-11000" → "Entre R$ 9.000,00 e R$ 11.000,00 por mês"; '' when not a range/number. */
+export function formatBrlRange(raw: string | undefined): string {
+  const nums = parseBrlNumbers(raw || '');
+  if (nums.length === 0) return '';
+  if (nums.length === 1) return `${brl(nums[0])} por mês`;
+  const [a, b] = [Math.min(nums[0], nums[1]), Math.max(nums[0], nums[1])];
+  return `Entre ${brl(a)} e ${brl(b)} por mês`;
+}
+
+/** Picks the option that best matches the stated motivations; free text when no options. */
+export function pickMotivationAnswer(options: string[] | undefined, motivations: string): string {
+  const wanted = motivations
+    .split(/[,;\n]/)
+    .map((m) => m.trim())
+    .filter(Boolean);
+  if (wanted.length === 0) return '';
+  if (!options || options.length === 0) return wanted.join(', ');
+  const norm = (s: string) =>
+    s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const w of wanted) {
+    const key = norm(w).split(/\s+/)[0];
+    const hit = options.find((o) => norm(o).includes(key));
+    if (hit) return hit;
+  }
+  return '';
+}
+
 export function formatSalaryForField(
   keyText: string,
   settings: UserSettings,
@@ -434,6 +505,15 @@ export function formatSalaryForField(
     return {
       value: settings.salaryUsdYearly,
       reasoning: 'Matched from your custom Settings -> USD target',
+      isMarketCalibrated: false,
+    };
+  }
+
+  const range = formatBrlRange(settings.expectedSalaryRangeBrl);
+  if (range && (wantsBrl || isPortuguese) && !wantsUsd) {
+    return {
+      value: range,
+      reasoning: 'Matched expected salary range from your application profile (Settings)',
       isMarketCalibrated: false,
     };
   }
@@ -528,6 +608,33 @@ export function runHeuristicAutofill(
 
     const hint = (field.semanticHint || '').toLowerCase();
     const keyText = `${field.id} ${field.name} ${field.label} ${field.placeholder || ''}`.toLowerCase();
+
+    // Application-profile answers run first: Gupy asks these as open textareas.
+    if (isCurrentSalaryQuestion(keyText) && settings.currentSalaryBrlMonthly?.trim()) {
+      resolved.push({
+        fieldId: field.id,
+        label: field.label,
+        value: formatBrlAmount(settings.currentSalaryBrlMonthly),
+        source: 'heuristic',
+        reasoning: 'Matched current salary from your application profile (Settings)',
+      });
+      continue;
+    }
+
+    if (isMotivationQuestion(keyText) && settings.applicationMotivations?.trim()) {
+      const value = pickMotivationAnswer(field.options, settings.applicationMotivations);
+      if (value) {
+        resolved.push({
+          fieldId: field.id,
+          label: field.label,
+          value,
+          source: 'heuristic',
+          reasoning: 'Matched your stated motivations from your application profile (Settings)',
+        });
+        continue;
+      }
+    }
+
 
     // Open-ended screening questions (textarea) always go to Stage 2 AI unless explicitly hinted
     if (field.type === 'textarea' && !hint) {
@@ -819,7 +926,7 @@ export function runHeuristicAutofill(
 
     if (
       hint === 'salaryexpectation' ||
-      /salary|compensation|pretens[aã]o\s*salarial|remunera[cç][aã]o/.test(keyText)
+      /salary|compensation|pretens[aã]o\s*salarial|expectativa\s*salarial|remunera[cç][aã]o/.test(keyText)
     ) {
       const { value, reasoning, isMarketCalibrated } = formatSalaryForField(
         keyText,

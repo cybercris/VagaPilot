@@ -34,6 +34,13 @@ import {
 
 import { getUiCopy, type AppLocale } from '../core/i18n';
 import { InterviewRadarPanel } from './InterviewRadarPanel';
+import {
+  formatJournalText,
+  mergeJournalIntoNotes,
+  parseApplicationRecord,
+  parseJournalText,
+  splitNotesAndJournal,
+} from '../core/applicationJournal';
 
 interface JobTrackerProps {
   jobs: TrackedJob[];
@@ -92,6 +99,10 @@ export function JobTracker({
     () => jobs.find((j) => j.id === activeJobId) || null,
     [jobs, activeJobId]
   );
+  const selectedSplit = useMemo(
+    () => splitNotesAndJournal(selectedJob?.notes),
+    [selectedJob?.notes]
+  );
 
   // Follow-up generator state
   const [followUpChannel, setFollowUpChannel] = useState<FollowUpChannel>('Email');
@@ -112,6 +123,8 @@ export function JobTracker({
   const [newAts, setNewAts] = useState<AtsPlatform>('Ashby');
   const [newLang, setNewLang] = useState<JobLanguage>('en');
   const [newStage, setNewStage] = useState<JobStage>('Bookmarked');
+  const [newJournalText, setNewJournalText] = useState('');
+  const [journalDraft, setJournalDraft] = useState<{ jobId: string; text: string } | null>(null);
   const [extractingNew, setExtractingNew] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -234,27 +247,35 @@ export function JobTracker({
   const handleCreateJob = (e: React.FormEvent) => {
     e.preventDefault();
     setModalError(null);
-    if (!newTitle.trim() || !newCompany.trim()) {
-      setModalError('Role Title and Company are required.');
+    const record = parseApplicationRecord(newJournalText);
+    const title = newTitle.trim() || record.job.title || '';
+    const company = newCompany.trim() || record.job.company || '';
+    if (!title || !company) {
+      setModalError(
+        isPt ? 'Cargo e empresa são obrigatórios.' : 'Role Title and Company are required.'
+      );
       return;
     }
     const nowIso = new Date().toISOString();
+    const journal = record.journal;
+    if (journal && !journal.submittedAt && newStage !== 'Bookmarked') journal.submittedAt = nowIso;
     const created: TrackedJob = {
       id: `track-${Date.now()}`,
-      title: newTitle.trim(),
-      company: newCompany.trim(),
-      location: newLocation.trim() || 'Remote',
-      salary: newSalary.trim() || 'Not specified',
+      title,
+      company,
+      location: newLocation.trim() || record.job.location || 'Remote',
+      salary: newSalary.trim() || record.job.salary || 'Not specified',
       atsType: newAts,
       language: newLang,
-      url: newUrl.trim() || undefined,
-      description: rawPaste.trim() || `${newTitle.trim()} at ${newCompany.trim()}`,
+      url: newUrl.trim() || record.job.url || undefined,
+      description: rawPaste.trim() || `${title} at ${company}`,
       stage: newStage,
-      appliedAt: newStage === 'Applied' ? nowIso : undefined,
+      appliedAt:
+        newStage === 'Applied' ? journal?.submittedAt || nowIso : undefined,
       resumeIdUsed: activeResume.id,
       resumeLabelUsed: activeResume.label,
       createdAt: nowIso,
-      notes: '',
+      notes: mergeJournalIntoNotes('', journal),
     };
     onAddJob(created);
     setAddModalOpen(false);
@@ -264,6 +285,7 @@ export function JobTracker({
     setNewCompany('');
     setNewLocation('');
     setNewSalary('');
+    setNewJournalText('');
   };
 
   const handleGenerateFollowUp = async () => {
@@ -562,9 +584,12 @@ export function JobTracker({
                                   type="button"
                                   onClick={() => moveJobStage(job, nextStage)}
                                   title={`Move ${job.title} to ${nextStage}`}
+                                  aria-label={`${isPt ? 'Mover' : 'Move'} ${job.title} ${isPt ? 'para' : 'to'} ${isPt ? STAGE_LABELS_PT[nextStage] : nextStage}`}
                                   className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5"
                                 >
-                                  <span>{nextStage}</span>
+                                  <span>
+                                    {isPt ? `Mover p/ ${STAGE_LABELS_PT[nextStage]}` : `Move to ${nextStage}`}
+                                  </span>
                                   <ChevronRight className="w-3 h-3" />
                                 </button>
                               )
@@ -1023,12 +1048,141 @@ export function JobTracker({
                   <textarea
                     id="detail-notes"
                     rows={3}
-                    value={selectedJob.notes}
-                    onChange={(e) => onUpdateJob({ ...selectedJob, notes: e.target.value })}
+                    value={selectedSplit.freeNotes}
+                    onChange={(e) =>
+                      onUpdateJob({
+                        ...selectedJob,
+                        notes: mergeJournalIntoNotes(e.target.value, selectedSplit.journal),
+                      })
+                    }
                     placeholder="Recruiter name, interview feedback, salary band notes..."
                     className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-2.5 text-xs text-zinc-900 dark:text-zinc-100"
                   />
                 </div>
+
+                {/* Application journal: exactly what was submitted */}
+                <section
+                  aria-labelledby="detail-journal-title"
+                  className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4
+                      id="detail-journal-title"
+                      className="text-xs font-semibold text-zinc-800 dark:text-zinc-200"
+                    >
+                      {isPt ? 'Diário da candidatura' : 'Application journal'}
+                    </h4>
+                    {journalDraft?.jobId === selectedJob.id ? null : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJournalDraft({
+                            jobId: selectedJob.id,
+                            text: selectedSplit.journal ? formatJournalText(selectedSplit.journal) : '',
+                          })
+                        }
+                        className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+                      >
+                        {selectedSplit.journal
+                          ? isPt ? 'Editar' : 'Edit'
+                          : isPt ? 'Adicionar respostas enviadas' : 'Add submitted answers'}
+                      </button>
+                    )}
+                  </div>
+
+                  {journalDraft?.jobId === selectedJob.id ? (
+                    <div className="space-y-2">
+                      <label htmlFor="detail-journal-edit" className="sr-only">
+                        {isPt ? 'Editar diário da candidatura' : 'Edit application journal'}
+                      </label>
+                      <textarea
+                        id="detail-journal-edit"
+                        rows={10}
+                        value={journalDraft.text}
+                        onChange={(e) => setJournalDraft({ jobId: selectedJob.id, text: e.target.value })}
+                        placeholder={'Candidatura: 123\nHabilidades destacadas: React, Java\nP: Pergunta\nR: Resposta\nApresentação:\nTexto'}
+                        className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-2.5 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setJournalDraft(null)}
+                          className="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 text-[11px]"
+                        >
+                          {isPt ? 'Cancelar' : 'Cancel'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateJob({
+                              ...selectedJob,
+                              notes: mergeJournalIntoNotes(
+                                selectedSplit.freeNotes,
+                                parseJournalText(journalDraft.text)
+                              ),
+                            });
+                            setJournalDraft(null);
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-[11px] font-semibold"
+                        >
+                          {isPt ? 'Salvar diário' : 'Save journal'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : selectedSplit.journal ? (
+                    <div className="space-y-2 text-xs text-zinc-700 dark:text-zinc-300">
+                      {(selectedSplit.journal.applicationId || selectedSplit.journal.applicationUrl) && (
+                        <p>
+                          <span className="text-zinc-500">{isPt ? 'Candidatura: ' : 'Application: '}</span>
+                          {selectedSplit.journal.applicationUrl &&
+                          /^https?:\/\//i.test(selectedSplit.journal.applicationUrl) ? (
+                            <a
+                              href={selectedSplit.journal.applicationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-emerald-600 dark:text-emerald-400 hover:underline"
+                            >
+                              {selectedSplit.journal.applicationId || selectedSplit.journal.applicationUrl}
+                            </a>
+                          ) : (
+                            selectedSplit.journal.applicationId
+                          )}
+                          {selectedSplit.journal.submittedVia ? ` · ${selectedSplit.journal.submittedVia}` : ''}
+                        </p>
+                      )}
+                      {selectedSplit.journal.highlightedSkills.length > 0 && (
+                        <p>
+                          <span className="text-zinc-500">
+                            {isPt ? 'Habilidades destacadas: ' : 'Highlighted skills: '}
+                          </span>
+                          {selectedSplit.journal.highlightedSkills.join(', ')}
+                        </p>
+                      )}
+                      {selectedSplit.journal.answers.length > 0 && (
+                        <ol className="space-y-1.5 list-decimal pl-4">
+                          {selectedSplit.journal.answers.map((a, i) => (
+                            <li key={`${i}-${a.question.slice(0, 20)}`}>
+                              <p className="font-medium text-zinc-800 dark:text-zinc-200">{a.question}</p>
+                              <p className="whitespace-pre-wrap">{a.answer || '—'}</p>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                      {selectedSplit.journal.introText && (
+                        <div>
+                          <p className="text-zinc-500">{isPt ? 'Apresentação enviada:' : 'Intro sent:'}</p>
+                          <p className="whitespace-pre-wrap">{selectedSplit.journal.introText}</p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {isPt
+                        ? 'Nenhuma resposta registrada. Adicione o que foi enviado para revisar depois.'
+                        : 'No answers recorded yet. Add what was submitted to review it later.'}
+                    </p>
+                  )}
+                </section>
               </div>
 
               {/* 1-Click Follow-Up Message Generator */}
@@ -1235,7 +1389,6 @@ export function JobTracker({
                   <input
                     id="modal-title"
                     type="text"
-                    required
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-sm text-zinc-900 dark:text-zinc-100"
@@ -1251,7 +1404,6 @@ export function JobTracker({
                   <input
                     id="modal-company"
                     type="text"
-                    required
                     value={newCompany}
                     onChange={(e) => setNewCompany(e.target.value)}
                     className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-sm text-zinc-900 dark:text-zinc-100"
@@ -1331,6 +1483,49 @@ export function JobTracker({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="modal-url"
+                  className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                >
+                  {isPt ? 'Link da vaga' : 'Job URL'}
+                </label>
+                <input
+                  id="modal-url"
+                  type="url"
+                  value={newUrl}
+                  onChange={(e) => setNewUrl(e.target.value)}
+                  placeholder="https://empresa.gupy.io/job/..."
+                  className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-sm text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="modal-journal"
+                  className="block text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1"
+                >
+                  {isPt
+                    ? 'Diário da candidatura (opcional) — o que foi enviado'
+                    : 'Application journal (optional) — what was submitted'}
+                </label>
+                <textarea
+                  id="modal-journal"
+                  rows={6}
+                  value={newJournalText}
+                  onChange={(e) => setNewJournalText(e.target.value)}
+                  placeholder={
+                    'Candidatura: 123456\nLink da candidatura: https://...\nHabilidades destacadas: React, Java, AWS\nP: Pergunta da empresa\nR: Resposta enviada\nApresentação:\nTexto de apresentação enviado\n\n(ou cole um JSON com title, company, url e journal)'
+                  }
+                  className="w-full rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-2.5 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                />
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                  {isPt
+                    ? 'Fica salvo junto da vaga para você revisar depois cada resposta e texto enviados.'
+                    : 'Saved with the job so you can review every answer and text you sent.'}
+                </p>
               </div>
             </div>
 

@@ -17,6 +17,7 @@
 - **Authentic Short Cover Note Generator:** Strictly 95–135 words, 2 direct paragraphs citing 1–2 real resume projects, cliché-free.
 - **Live Multi-ATS Verified Job Harvester (`POST /api/jobs/harvest`):** Queries 7 official public job APIs in parallel (**Greenhouse, Ashby, Lever, Workable, Gupy Brasil, Remotive, Jobicy**) with 5-minute caching, deterministic CV ranking, and real non-expired apply URLs.
 - **Anti-Scam & Brazil/LATAM Eligibility Shield (`src/core/scamDetector.ts`):** Scores every job and recruiter email `0–100` (`verified`, `caution`, `high_risk`), flags upfront fees, Telegram/WhatsApp-only interviews, URL shorteners, free webmail recruiters (`@gmail.com`), and ghost jobs (>60 days), while auto-hiding `US/EU-Only` residency traps so Brazil/LATAM-eligible remote USD/EUR roles rise to the top.
+- **v4.5.3 Application Journal + Application Profile:** every tracked application can store exactly what was submitted — ATS application id/link, screening questions and answers, intro/cover text, and highlighted skills — and shows it in the job detail (**Minhas Candidaturas → Diário da candidatura**) for later review. Paste plain text (`P:` / `R:` lines) or a JSON record emitted by an agent such as Claude in Chrome. **Conta & Preferências → Perfil de candidatura** stores current salary, expected range and motivations so autofill answers *"Qual a sua última/atual remuneração?"*, *"expectativa salarial"* and *"fatores que influenciaram a candidatura"* without asking twice (device-local).
 - **v4.5 LinkedIn Posts + DM Interviews + Opt-in Claude:** Off-stack-aware Daily Radar ranking (primary-language gate, explainable `rankReasons`), **Posts do LinkedIn** triage in Vagas do Dia (deterministic 0-token buckets: e-mail / form / DM / review, from the 1-click LinkedIn search scan, saved posts, paste, or the 07:00 public Google-grounded search), LinkedIn conversation interview detection (paste box, Side Panel on `linkedin.com/messaging`, and LinkedIn message-notification e-mails), recruiter/agency fields in the tracker, opt-in Claude Sonnet provider for Deep Audit (`LLM_PROVIDER_MATCH=claude`, monthly USD cap), and a Windows Task Scheduler kit for the 07:00 radar (`docs/AUTOMATIONS.md`). Nothing is sent or submitted automatically.
 - **v4.4 Interview Radar (`Gmail → My Applications → Google Calendar` + Antigravity `23:00` Automation):** Read-only Gmail scan (`gmail.readonly`) with a deterministic zero-token classifier (`src/core/interviewSyncEngine.ts`) that rejects rejections, job-alert digests, plain ACKs and VagaPilot receipts, extracts PT-BR/EN date-times plus Meet/Zoom/Teams/Calendly links, and queues human-in-the-loop cards in **My Applications** (`Approve: Interview + Google Calendar` · `Move to Interview only` · `Dismiss`). Calendar events are created with zero attendees (`sendUpdates=none`) only after explicit approval, with a pre-filled Google Calendar template fallback.
 - **v4.1 Daily Morning Job Radar (`Vagas do Dia` + Antigravity `07:00` Scheduled Automation):** Standalone zero-token crawler (`npm run harvest:daily` → `data/daily-recommendations.json`) scheduled daily at `07:00 America/Fortaleza` (`48h` freshness window, permanent dismissal memory, zero skill fabrication) feeding a hybrid **Focus (Tinder-style `←`/`→`/`S`/`Z`) + Quick List** triage workspace wired 1-click into the Express Queue.
@@ -121,7 +122,7 @@ docker run -p 3000:3000 -e GEMINI_API_KEY=your_key vagapilot
 
 ## Version Timeline (Changelog Summary)
 
-> Note: AI Studio's cloud container does not expose a `.git` repository, so project history is tracked by semantic milestones (`v1.0` → `v2.3`). When moving to local Antigravity, initialize Git (`git init && git add . && git commit -m "chore: import VagaPilot v2.3 from AI Studio"`) to begin commit-linked tracking.
+> Releases are tagged in Git (`vX.Y.Z`). Early milestones (`v1.0`–`v2.3`) predate the repository and are summarized here.
 
 | Version | Milestone | Highlights |
 | --- | --- | --- |
@@ -143,12 +144,20 @@ docker run -p 3000:3000 -e GEMINI_API_KEY=your_key vagapilot
 | **v3.6.0** | GitHub Branch Protection Ruleset, CodeQL SARIF Scanning & LCOV Coverage Gate (`>= 75%`) | Protected `main` via active GitHub Ruleset (`Repository admin` bypass, deletion/force-push lock, PR gate + Copilot Code Review). Added `.github/workflows/codeql.yml` (`security-extended` + `security-and-quality` SARIF scan) and zero-dependency Node V8 LCOV coverage gate (`npm run test:coverage` + `coverage-gate` job in `multi-agent-ci.yml`, baseline **85.7% lines**). |
 | **v3.7.0** | Production Auth Guard, DNS-Resolved SSRF Defense, Bundled `dist/server.mjs`, Non-Root Docker & Bundle Splitting | Hardened all external audit findings: fail-closed `APP_ACCESS_TOKEN` (`timingSafeEqual`) API auth + `/api/qa/*` disabled in prod, `validatePublicJobUrlWithDns` blocking DNS SSRF (`localtest.me`), `esbuild` `dist/server.mjs` fixing `npm start`, non-root `node:24-alpine` `Dockerfile` (no `npx`), expanded rate limiting + `trust proxy` + `ALLOWED_EXTENSION_IDS`, MIT `LICENSE`, removed `bun.lock`/`dev-dist/` from Git, cleaned `package.json`, and Vite vendor chunk splitting (`1.79 MB -> 592 kB` main chunk). |
 | **v3.8.0** | Live Browser Bug-Sweep, 4x Faster PDF Parse, Bulletproof 503/Quota Failover, Strict Geo-Filter & Tracker Auto-Applied | Fixed 6 real bugs found via live visible-browser E2E + UX Critic (`92/100`): TopNav overlap/clipping, 22s timeout + 2x `flash-lite` failover on `gemini-4-hydrogen` 503/Free-Tier quota spikes, `ThinkingLevel.MINIMAL` PDF parse (`60s -> 12.8s`) + PUA glyph stripping, PcD *laudo*/accessibility/Education-repeater autofill guards (`v2.8.0` extension), multi-country US/EU/APAC geo-filter, PT-BR `CopilotDrawer`, and URL-deduplicated automatic `Applied` tracking. |
+| **v4.0.0** | Express Queue | Pre-computed assisted Express Queue, Side Panel sync (`vp_express_queue`), anti-theater QA probe. |
+| **v4.1.0** | Vagas do Dia | Zero-token Daily Radar crawler (`npm run harvest:daily`) + Focus/List triage UI. |
+| **v4.2.0** | Match Engine calibration | Verbatim 0-token HTML extractor, 3-tier criticality, graded skills, deterministic fallback. |
+| **v4.3.0** | Zero mock data | Firestore seed purge, inline PDF preview before Gmail send, auto PT/EN CV, ATS audit cache. |
+| **v4.4.0** | Interview Radar | Gmail → Minhas Candidaturas → Google Agenda with 1-click human approval. |
+| **v4.5.0–4.5.2** | LinkedIn posts, DM interviews, opt-in Claude, LinkedIn safe mode | See [`docs/BACKLOG_V4_5.md`](docs/BACKLOG_V4_5.md). The extension never scripts `linkedin.com`. |
+| **v4.5.3** | Application Journal + Application Profile | Reviewable record of every answer sent; current salary / range / motivation autofill; QA probes no longer overwrite the real Express Queue (`dryRun`). Validated by applying to real jobs with Claude in Chrome. |
 
 ---
 
 ## Documentation & Agent Skills Index
 
-- **Agent Operating Manual:** [`AGENTS.md`](AGENTS.md) · [`GEMINI.md`](GEMINI.md) · [`docs/README.md`](docs/README.md)
+- **Agent Operating Manual:** [`AGENTS.md`](AGENTS.md) · [`CLAUDE.md`](CLAUDE.md) (Claude Code) · [`GEMINI.md`](GEMINI.md) · [`docs/README.md`](docs/README.md) · [`docs/HANDOFF_CLAUDE_CODE.md`](docs/HANDOFF_CLAUDE_CODE.md)
+- **Claude Code skills (`.claude/skills/`):** same skills as `.agent/skills/` plus `vagapilot-assisted-apply-runbook` (applying with Claude in Chrome and logging the Application Journal).
 - **Canonical Engineering Specs ("Do Prompt à Produção"):**
   - [`docs/01-spec-funcional.md`](docs/01-spec-funcional.md) — Functional Spec & Business Rules (`R1–R6`)
   - [`docs/02-spec-tecnica.md`](docs/02-spec-tecnica.md) — Technical Spec, APIs & Security Controls

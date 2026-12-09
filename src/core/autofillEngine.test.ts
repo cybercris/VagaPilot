@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   estimateRealisticMarketSalary,
+  formatBrlAmount,
+  formatBrlRange,
+  isCurrentSalaryQuestion,
+  isMotivationQuestion,
+  pickMotivationAnswer,
   extractCountryFromLocation,
   isUneditedTemplateSalary,
   normalizeValidProfileUrl,
@@ -237,4 +242,49 @@ test('parseResumeDateParts and Education/Experience repeater mappers resolve Wor
   const summary = resolveExperienceRepeaterField(exp, { keyText: 'summary description', inputType: 'textarea' });
   assert.equal(typeof summary, 'string');
   assert.ok((summary as string).includes(exp.bullets[0].slice(0, 20)));
+});
+
+test('application profile answers current salary, salary range and motivation (Gupy-style questions)', () => {
+  const resume = createSampleSeniorFullStackResume();
+  const job = SIMULATOR_JOBS.gupy;
+  const fields: SimulatorFormField[] = [
+    { id: 'q_current', name: 'q_current', label: 'Qual a sua última / atual remuneração?', type: 'text', required: true },
+    { id: 'q_expect', name: 'q_expect', label: 'Qual a sua expectativa salarial?', type: 'text', required: true },
+    {
+      id: 'q_motiv',
+      name: 'q_motiv',
+      label: 'Quais foram os principais fatores que influenciaram a sua candidatura nesta vaga?',
+      type: 'select',
+      required: true,
+      options: ['Remuneração / benefícios', 'Crescimento profissional', 'Outros'],
+    },
+  ];
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    salaryBrlMonthly: '',
+    currentSalaryBrlMonthly: '8500',
+    expectedSalaryRangeBrl: '9.000 a 11k',
+    applicationMotivations: 'Crescimento profissional, cultura, inovação',
+  };
+  const { resolved } = runHeuristicAutofill(fields, resume, settings, job);
+  const byId = new Map(resolved.map((m) => [m.fieldId, m]));
+  assert.equal(byId.get('q_current')?.value, 'R$ 8.500,00 por mês');
+  assert.equal(byId.get('q_expect')?.value, 'Entre R$ 9.000,00 e R$ 11.000,00 por mês');
+  assert.equal(byId.get('q_motiv')?.value, 'Crescimento profissional');
+});
+
+test('profile helpers: question detection, BRL formatting, motivation picking', () => {
+  assert.equal(isCurrentSalaryQuestion('qual a sua última remuneração'), true);
+  assert.equal(isCurrentSalaryQuestion('what is your current salary?'), true);
+  assert.equal(isCurrentSalaryQuestion('pretensão salarial atual'), false);
+  assert.equal(isCurrentSalaryQuestion('nome completo'), false);
+  assert.equal(isMotivationQuestion('why do you want to join us?'), true);
+  assert.equal(formatBrlAmount('R$ 8.500,00'), 'R$ 8.500,00 por mês');
+  assert.equal(formatBrlAmount('a combinar'), 'a combinar');
+  assert.equal(formatBrlRange('9000-11000'), 'Entre R$ 9.000,00 e R$ 11.000,00 por mês');
+  assert.equal(formatBrlRange('13 mil'), 'R$ 13.000,00 por mês');
+  assert.equal(formatBrlRange(''), '');
+  assert.equal(pickMotivationAnswer(undefined, 'Crescimento, inovação'), 'Crescimento, inovação');
+  assert.equal(pickMotivationAnswer(['A', 'B'], 'Crescimento'), '');
+  assert.equal(pickMotivationAnswer(['x'], ' , '), '');
 });

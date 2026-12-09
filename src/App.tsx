@@ -424,7 +424,8 @@ export default function App() {
     const unsubSettings = subscribeUserSettings(
       uid,
       (cloudSettings, cloudActiveResumeId) => {
-        setSettings(cloudSettings);
+        // Merge: device-local application-profile keys are not stored in Firestore yet.
+        setSettings((prev) => ({ ...prev, ...cloudSettings }));
         if (cloudActiveResumeId) {
           setActiveResumeId(cloudActiveResumeId);
         }
@@ -682,13 +683,13 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vagapilot-chrome-extension-v4.5.2.zip';
+    a.download = 'vagapilot-chrome-extension-v4.5.3.zip';
     a.click();
     URL.revokeObjectURL(url);
     showToast(
       locale === 'pt-BR'
-        ? 'Extensão Chrome v4.5.2 baixada! Descompacte e carregue em chrome://extensions.'
-        : 'Chrome Extension v4.5.2 downloaded! Unzip and load in chrome://extensions.'
+        ? 'Extensão Chrome v4.5.3 baixada! Descompacte e carregue em chrome://extensions.'
+        : 'Chrome Extension v4.5.3 downloaded! Unzip and load in chrome://extensions.'
     );
   };
 
