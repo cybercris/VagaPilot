@@ -160,6 +160,8 @@ async function runCleanRoomQa() {
             },
             tabs: {
               query: async () => [{ id: 1, active: true, url: 'https://job-boards.greenhouse.io/vtex/jobs/5224072004', title: 'Senior Frontend @ VTEX' }],
+              // Used by the LinkedIn safe-mode guard (safeExecuteScript) before any script injection.
+              get: async (id) => ({ id, active: true, url: 'https://job-boards.greenhouse.io/vtex/jobs/5224072004', title: 'Senior Frontend @ VTEX' }),
               onActivated: { addListener: () => {} },
               onUpdated: { addListener: () => {} },
               create: async () => ({ id: 2 }),

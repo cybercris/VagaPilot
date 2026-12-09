@@ -57,5 +57,6 @@ After switching, disable the Antigravity sidecar `vagapilot-interview-sync`.
 
 ## Manual fallbacks (always available)
 
-- Interview in a LinkedIn conversation: Side Panel → "Detectar entrevista nesta conversa", or Minhas Candidaturas → "Colar conversa do LinkedIn".
-- LinkedIn posts: Vagas do Dia → Posts do LinkedIn → open a search → Side Panel "Varrer resultados" (or "Varrer salvos").
+- Interview in a LinkedIn conversation: copy the chat text → Minhas Candidaturas → "Colar conversa do LinkedIn".
+- LinkedIn posts: Vagas do Dia → Posts do LinkedIn → open a search on LinkedIn → copy the post (comments included, optional) → "Colar posts".
+- **LinkedIn safe mode (v4.5.2):** the extension never runs scripts, scrolls, clicks or autofills on `linkedin.com`; it shows a card with the two paste shortcuts instead. LinkedIn content enters VagaPilot only by copy & paste.

@@ -6,6 +6,7 @@ import type {
   UserSettings,
 } from './types';
 import { computeInstantLocalPreScan } from './scoring';
+import { BRL_MONTHLY_BANDS, USD_MONTHLY_BANDS } from './salaryBands';
 
 const LEGACY_TEMPLATE_SALARIES = new Set([
   '',
@@ -255,9 +256,7 @@ export function estimateRealisticMarketSalary(
 
   if (currency === 'BRL') {
     const isPj = settings.contractType === 'PJ' || /\bpj\b/i.test(key);
-    const brlBands: Record<'junior' | 'mid' | 'senior' | 'lead', [number, number]> = isPj
-      ? { junior: [7000, 9500], mid: [12000, 16500], senior: [18500, 24500], lead: [23000, 29500] }
-      : { junior: [5500, 7500], mid: [9500, 13000], senior: [14500, 19500], lead: [18500, 24500] };
+    const brlBands = BRL_MONTHLY_BANDS[isPj ? 'PJ' : 'CLT'];
     const [bMin, bMax] = brlBands[seniority];
     const monthly = Math.round((bMin + (bMax - bMin) * bandPosition) / 500) * 500;
     const val = cadence === 'yearly' ? monthly * 12 : monthly;
@@ -275,9 +274,7 @@ export function estimateRealisticMarketSalary(
 
   // International USD / EUR bands (monthly base)
   const isNearshore = NEARSHORE_EMPLOYER_PATTERN.test(jobContext) || (isLatamGeo && candidateInLatam);
-  const monthlyUsdBands: Record<'junior' | 'mid' | 'senior' | 'lead', [number, number]> = isNearshore
-    ? { junior: [2200, 3200], mid: [3500, 4800], senior: [5000, 6600], lead: [6000, 7600] }
-    : { junior: [2800, 4000], mid: [4500, 6200], senior: [6500, 8800], lead: [7800, 10200] };
+  const monthlyUsdBands = USD_MONTHLY_BANDS[isNearshore ? 'nearshore' : 'direct'];
 
   const [mMin, mMax] = monthlyUsdBands[seniority];
   const monthlyTarget = Math.round((mMin + (mMax - mMin) * bandPosition) / 100) * 100;

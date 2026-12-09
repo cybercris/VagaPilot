@@ -293,12 +293,6 @@ const state = {
   activeTab: 'match',
   currentNormalizedUrl: '',
   currentRawUrl: '',
-  dmDetectBusy: false,
-  dmDetectResult: null,
-  postScanBusy: false,
-  postScanResult: null,
-  postScanWindow: 0,
-  postScanDmWindow: 90,
   currentTabTitle: '',
   isCurrentUrlJob: false,
   pageJob: null,
@@ -1260,7 +1254,7 @@ async function relayViaVagaPilotTab(endpoint, reqBody) {
     throw new Error('Could not find an authenticated VagaPilot tab. Open VagaPilot Web App and retry.');
   }
 
-  const results = await chrome.scripting.executeScript({
+  const results = await safeExecuteScript({
     target: { tabId: vpTab.id },
     args: [endpoint, reqBody],
     func: async (ep, body) => {
@@ -2257,7 +2251,7 @@ async function readActiveTabDom() {
     throw new Error('Abra uma página real de vaga primeiro (Ashby, Workable, Greenhouse, Lever, Breezy, SmartRecruiters ou Gupy).');
   }
 
-  const results = await chrome.scripting.executeScript({
+  const results = await safeExecuteScript({
     target: { tabId: tab.id },
     func: extractLivePageDom,
   });
@@ -2323,7 +2317,7 @@ async function fillFieldsOnActiveTab(mappings, cv, includeRepeaters = true) {
   const hasFileMapping = mappings.some((m) => m.source === 'file' || m.fieldType === 'file');
   const pdfByteArray = hasFileMapping && cv ? buildMinimalResumePdfBytes(cv) : null;
 
-  const results = await chrome.scripting.executeScript({
+  const results = await safeExecuteScript({
     target: { tabId: tab.id },
     args: [mappings, pdfByteArray, includeRepeaters ? cv : null],
     func: injectFieldsAndRepeaters,
@@ -2343,7 +2337,7 @@ async function syncFromOpenVagaPilotTab() {
       throw new Error('Abra a aba do VagaPilot primeiro e clique em Sync.');
     }
 
-    const res = await chrome.scripting.executeScript({
+    const res = await safeExecuteScript({
       target: { tabId: vpTab.id },
       func: () => ({
         resumes: localStorage.getItem('vagapilot_v1_resumes'),
@@ -2392,238 +2386,43 @@ async function syncFromOpenVagaPilotTab() {
   }
 }
 
-function isLinkedInMessagingUrl(rawUrl) {
+// LinkedIn safe mode (v4.5.2): the extension NEVER runs scripts, scrolls, clicks or autofills on
+// linkedin.com. The LinkedIn User Agreement forbids plugins that scrape or automate the site, and the
+// account must not be put at risk. LinkedIn content enters VagaPilot only by copy & paste.
+function isLinkedInHost(rawUrl) {
   try {
-    const u = new URL(rawUrl);
-    return /(^|\\.)linkedin\\.com$/i.test(u.hostname) && u.pathname.indexOf('/messaging') === 0;
+    return /(^|\\.)linkedin\\.com$/i.test(new URL(rawUrl).hostname);
   } catch {
     return false;
   }
 }
 
-// Runs inside the user's own LinkedIn tab, only after an explicit click. Reads ONLY the open
-// conversation pane and rebuilds it in the same plain-text shape LinkedIn uses when copied.
-function extractOpenLinkedInThread() {
-  const out = [];
-  const titleEl = document.querySelector('.msg-entity-lockup__entity-title, #thread-detail-jump-target, .msg-thread__link-to-profile h2');
-  if (titleEl && titleEl.textContent) out.push(titleEl.textContent.trim());
-  const list = document.querySelector('.msg-s-message-list-content, .msg-s-message-list');
-  if (!list) return { text: '', href: location.href, found: false };
-  const items = list.querySelectorAll('li.msg-s-message-list__event');
-  let lastSender = '';
-  let lastTime = '';
-  items.forEach((li) => {
-    const day = li.querySelector('time.msg-s-message-list__time-heading');
-    if (day && day.textContent) out.push(day.textContent.trim());
-    const name = li.querySelector('.msg-s-message-group__name');
-    const time = li.querySelector('time.msg-s-message-group__timestamp');
-    if (name && name.textContent) lastSender = name.textContent.trim();
-    if (time && time.textContent) lastTime = time.textContent.trim();
-    const bodies = li.querySelectorAll('.msg-s-event-listitem__body');
-    if (!bodies.length) return;
-    if (name || time) out.push((lastSender || 'Mensagem') + ' sent the following message at ' + (lastTime || ''));
-    bodies.forEach((b) => out.push((b.innerText || b.textContent || '').trim()));
-    out.push('');
-  });
-  let text = out.join('\\n').trim();
-  if (text.length < 40) text = (list.innerText || '').trim();
-  return { text: text.slice(0, 20000), href: location.href, found: true };
+function linkedInSafeModeMessage() {
+  return state.locale === 'pt-BR'
+    ? 'Modo seguro do LinkedIn: a extensão não lê nem mexe em páginas do LinkedIn. Copie o texto e cole no VagaPilot.'
+    : 'LinkedIn safe mode: the extension never reads or touches LinkedIn pages. Copy the text and paste it into VagaPilot.';
 }
 
-async function handleDetectInterviewInThread() {
-  if (state.dmDetectBusy) return;
-  state.dmDetectBusy = true;
-  state.dmDetectResult = null;
-  state.error = '';
-  render();
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.id || !tab.url || !isLinkedInMessagingUrl(tab.url)) {
-      throw new Error(state.locale === 'pt-BR' ? 'Abra uma conversa em linkedin.com/messaging e tente de novo.' : 'Open a conversation on linkedin.com/messaging and retry.');
-    }
-    const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extractOpenLinkedInThread });
-    const data = results && results[0] && results[0].result;
-    if (!data || !data.found || !data.text || data.text.length < 20) {
-      throw new Error(state.locale === 'pt-BR' ? 'Não consegui ler a conversa aberta. Role até as mensagens mais recentes e tente de novo.' : 'Could not read the open conversation. Scroll to the latest messages and retry.');
-    }
-    const res = await apiPost('/api/interviews/from-conversation', { text: data.text, sourceUrl: data.href });
-    state.dmDetectResult = {
-      ok: Boolean(res && res.suggestion && res.suggestion.status === 'pending'),
-      company: (res && res.summary && res.summary.company) || (res && res.suggestion && res.suggestion.company) || '',
-      who: (res && res.summary && res.summary.counterpartName) || '',
-      start: (res && res.suggestion && res.suggestion.proposedStartIso) || '',
-      handled: Boolean(res && res.suggestion && res.suggestion.status !== 'pending') || Boolean(res && res.alreadyDismissed),
-      messages: (res && res.summary && res.summary.messageCount) || 0,
-    };
-  } catch (err) {
-    state.error = err instanceof Error ? err.message : String(err);
-  } finally {
-    state.dmDetectBusy = false;
-    render();
+// Single choke point for every chrome.scripting call: refuses LinkedIn tabs before any script runs.
+async function safeExecuteScript(options) {
+  const tabId = options && options.target && options.target.tabId;
+  const tab = typeof tabId === 'number' ? await chrome.tabs.get(tabId) : null;
+  if (!tab || isLinkedInHost(tab.url || tab.pendingUrl || '')) {
+    throw new Error(linkedInSafeModeMessage());
   }
+  return chrome.scripting.executeScript(options);
 }
 
-function renderLinkedInThreadCard() {
+function renderLinkedInSafeModeCard() {
   const pt = state.locale === 'pt-BR';
-  let html = '<div class="card" data-testid="dm-interview-card" style="margin-bottom:8px;">'
-    + '<strong style="font-size:1rem;">' + (pt ? 'Conversa do LinkedIn' : 'LinkedIn conversation') + '</strong>'
-    + '<div class="muted" style="margin:4px 0 8px;">' + (pt
-      ? 'Lê só esta conversa, quando você clica, para achar uma entrevista combinada. Nada é enviado ao recrutador.'
-      : 'Reads only this conversation, when you click, to find an agreed interview. Nothing is sent to the recruiter.') + '</div>'
-    + '<button id="dm-detect-btn" class="btn-primary" type="button"' + (state.dmDetectBusy ? ' disabled' : '') + '>'
-    + escapeHtml(state.dmDetectBusy ? (pt ? 'Lendo conversa…' : 'Reading conversation…') : (pt ? 'Detectar entrevista nesta conversa' : 'Detect interview in this conversation'))
-    + '</button>';
-  const r = state.dmDetectResult;
-  if (r) {
-    if (r.ok) {
-      const when = r.start ? new Date(r.start).toLocaleString(pt ? 'pt-BR' : 'en-US', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : (pt ? 'horário a confirmar' : 'time to confirm');
-      html += '<div class="alert alert-info" style="margin-top:8px;">' + escapeHtml((pt ? 'Entrevista detectada' : 'Interview detected') + (r.company ? ' · ' + r.company : '') + ' · ' + when) + '</div>'
-        + '<button id="dm-open-tracker-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Aprovar em Minhas Candidaturas' : 'Approve in My Applications') + '</button>';
-    } else if (r.handled) {
-      html += '<div class="alert alert-info" style="margin-top:8px;">' + escapeHtml(pt ? 'Essa conversa já foi tratada no Radar de Entrevistas.' : 'This conversation was already handled in the Interview Radar.') + '</div>';
-    } else {
-      html += '<div class="alert alert-error" style="margin-top:8px;">' + escapeHtml(pt
-        ? 'Nenhuma proposta de dia/horário ou link de reunião nas ' + r.messages + ' mensagens lidas.'
-        : 'No proposed day/time or meeting link in the ' + r.messages + ' messages read.') + '</div>'
-        + '<button id="dm-retry-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Ler de novo' : 'Read again') + '</button>';
-    }
-  }
-  return html + '</div>';
-}
-
-function linkedInPostsPageKind(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    if (!/(^|\\.)linkedin\\.com$/i.test(u.hostname)) return '';
-    if (u.pathname.indexOf('/search/results/content') === 0) return 'search_tab';
-    if (u.pathname.indexOf('/my-items/saved-posts') === 0) return 'saved_posts';
-    return '';
-  } catch {
-    return '';
-  }
-}
-
-// Runs in the user's own LinkedIn tab after an explicit click: gentle paced scroll, expands
-// "see more", then reads the visible posts. No background crawling, no login automation.
-async function scanLinkedInPostsInTab(maxScrolls) {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const expand = () => {
-    document.querySelectorAll('button.feed-shared-inline-show-more-text__see-more-less-toggle, button.see-more, .entity-result__content-see-more button, button.update-components-text__see-more').forEach((b) => {
-      const label = (b.innerText || b.getAttribute('aria-label') || '').toLowerCase();
-      if ((label.indexOf('more') >= 0 || label.indexOf('mais') >= 0) && b.getAttribute('aria-expanded') !== 'true') {
-        try { b.click(); } catch (e) { /* ignore */ }
-      }
-    });
-  };
-  const steps = Math.max(1, Math.min(12, Number(maxScrolls) || 6));
-  for (let i = 0; i < steps; i++) {
-    expand();
-    window.scrollBy(0, Math.round(window.innerHeight * 0.85));
-    await sleep(1300 + Math.round(Math.random() * 700));
-  }
-  expand();
-  await sleep(700);
-  const pick = (root, sel) => {
-    const el = root.querySelector(sel);
-    return el ? (el.innerText || el.textContent || '').trim() : '';
-  };
-  const containers = document.querySelectorAll('div.feed-shared-update-v2, li.reusable-search__result-container, div[data-chameleon-result-urn]');
-  const posts = [];
-  const seen = new Set();
-  containers.forEach((c) => {
-    const urnHost = c.matches('[data-urn]') ? c : c.querySelector('[data-urn]');
-    const urn = (urnHost && urnHost.getAttribute('data-urn')) || c.getAttribute('data-chameleon-result-urn') || '';
-    const text = pick(c, '.update-components-text, .feed-shared-inline-show-more-text, .entity-result__content-summary, .feed-shared-text');
-    if (text.length < 30) return;
-    const key = urn || text.slice(0, 160);
-    if (seen.has(key)) return;
-    seen.add(key);
-    let url = '';
-    if (urn.indexOf('urn:li:') === 0) {
-      url = 'https://www.linkedin.com/feed/update/' + urn + '/';
-    } else {
-      const a = c.querySelector('a[href*="/feed/update/"], a[href*="/posts/"]');
-      if (a) url = a.href.split('?')[0];
-    }
-    const profile = c.querySelector('a.update-components-actor__meta-link, a.update-components-actor__image, .entity-result__title-text a');
-    const when = pick(c, '.update-components-actor__sub-description span[aria-hidden="true"], .update-components-actor__sub-description, .entity-result__simple-insight-text');
-    posts.push({
-      text: text.slice(0, 6000),
-      url,
-      authorName: pick(c, '.update-components-actor__title span[aria-hidden="true"], .update-components-actor__name span[aria-hidden="true"], .entity-result__title-text a span[aria-hidden="true"]').slice(0, 160),
-      authorHeadline: pick(c, '.update-components-actor__description span[aria-hidden="true"], .entity-result__primary-subtitle').slice(0, 300),
-      authorProfileUrl: profile && profile.href ? profile.href.split('?')[0] : '',
-      postedLabel: when.split('•')[0].trim().slice(0, 40),
-      links: Array.from(c.querySelectorAll('a[href]')).map((a) => a.href).filter((h) => h && h.indexOf('http') === 0).slice(0, 20),
-    });
-  });
-  return { posts: posts.slice(0, 150), href: location.href, containers: containers.length };
-}
-
-async function handleScanLinkedInPosts() {
-  if (state.postScanBusy) return;
-  const pt = state.locale === 'pt-BR';
-  state.postScanBusy = true;
-  state.postScanResult = null;
-  state.error = '';
-  render();
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const kind = tab && tab.url ? linkedInPostsPageKind(tab.url) : '';
-    if (!tab || !tab.id || !kind) {
-      throw new Error(pt ? 'Abra uma busca de posts do LinkedIn ou seus posts salvos e tente de novo.' : 'Open a LinkedIn posts search or your saved posts and retry.');
-    }
-    const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: scanLinkedInPostsInTab, args: [kind === 'saved_posts' ? 10 : 6] });
-    const data = results && results[0] && results[0].result;
-    if (!data || !Array.isArray(data.posts) || data.posts.length === 0) {
-      throw new Error(pt ? 'Não encontrei posts na página. Espere carregar, role um pouco e clique de novo.' : 'No posts found on the page. Let it load, scroll a bit and click again.');
-    }
-    const cv = getActiveResume();
-    const windowDays = state.postScanWindow || (kind === 'saved_posts' ? 21 : 7);
-    const res = await apiPost('/api/linkedin/posts/triage', {
-      posts: data.posts,
-      source: kind,
-      windowDays,
-      dmWindowDays: kind === 'saved_posts' ? state.postScanDmWindow : windowDays,
-      candidate: cv && cv.basics ? { name: cv.basics.fullName, headline: cv.basics.headline } : undefined,
-    });
-    state.postScanResult = Object.assign({ read: data.posts.length }, (res && res.result) || {});
-  } catch (err) {
-    state.error = err instanceof Error ? err.message : String(err);
-  } finally {
-    state.postScanBusy = false;
-    render();
-  }
-}
-
-function renderLinkedInPostsScanCard(kind) {
-  const pt = state.locale === 'pt-BR';
-  const saved = kind === 'saved_posts';
-  const win = state.postScanWindow || (saved ? 21 : 7);
-  const opt = (v, label, cur) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
-  let html = '<div class="card" data-testid="posts-scan-card" style="margin-bottom:8px;">'
-    + '<strong style="font-size:1rem;">' + escapeHtml(saved ? (pt ? 'Posts salvos' : 'Saved posts') : (pt ? 'Busca de posts' : 'Posts search')) + '</strong>'
+  return '<div class="card" data-testid="linkedin-safe-mode-card" style="margin-bottom:8px;">'
+    + '<strong style="font-size:1rem;">' + escapeHtml(pt ? 'Modo seguro do LinkedIn' : 'LinkedIn safe mode') + '</strong>'
     + '<div class="muted" style="margin:4px 0 8px;">' + escapeHtml(pt
-      ? 'Rola esta página devagar, abre o "ver mais" e separa as vagas por e-mail, formulário ou mensagem. Nada é enviado.'
-      : 'Scrolls this page slowly, opens "see more" and sorts jobs by email, form or message. Nothing is sent.') + '</div>'
-    + '<label class="muted" style="display:block;margin-bottom:6px;">' + escapeHtml(pt ? 'E-mail e formulário até' : 'Email and form up to') + ' '
-    + '<select id="posts-window-select">' + opt(1, pt ? '24 horas' : '24 hours', win) + opt(7, pt ? '7 dias' : '7 days', win) + opt(21, pt ? '3 semanas' : '3 weeks', win) + '</select></label>';
-  if (saved) {
-    html += '<label class="muted" style="display:block;margin-bottom:6px;">' + escapeHtml(pt ? 'Mensagem (DM) até' : 'DM up to') + ' '
-      + '<select id="posts-dm-window-select">' + opt(30, pt ? '1 mês' : '1 month', state.postScanDmWindow) + opt(90, pt ? '3 meses' : '3 months', state.postScanDmWindow) + '</select></label>';
-  }
-  html += '<button id="posts-scan-btn" class="btn-primary" type="button"' + (state.postScanBusy ? ' disabled' : '') + '>'
-    + escapeHtml(state.postScanBusy ? (pt ? 'Lendo posts…' : 'Reading posts…') : saved ? (pt ? 'Varrer salvos' : 'Scan saved posts') : (pt ? 'Varrer resultados' : 'Scan results'))
-    + '</button>';
-  const r = state.postScanResult;
-  if (r) {
-    const c = r.counts || {};
-    html += '<div class="alert alert-info" style="margin-top:8px;">' + escapeHtml(pt
-      ? r.read + ' posts lidos → ' + (r.kept || 0) + ' vagas: ' + (c.email || 0) + ' e-mail · ' + (c.form || 0) + ' formulário · ' + (c.dm || 0) + ' DM · ' + (c.review || 0) + ' revisar (' + (r.droppedTooOld || 0) + ' antigas, ' + (r.droppedNotJob || 0) + ' sem vaga)'
-      : r.read + ' posts read → ' + (r.kept || 0) + ' jobs: ' + (c.email || 0) + ' email · ' + (c.form || 0) + ' form · ' + (c.dm || 0) + ' DM · ' + (c.review || 0) + ' review (' + (r.droppedTooOld || 0) + ' old, ' + (r.droppedNotJob || 0) + ' not jobs)') + '</div>'
-      + '<button id="posts-open-radar-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Revisar em Vagas do Dia' : 'Review in Daily Jobs') + '</button>';
-  }
-  return html + '</div>';
+      ? 'Para proteger sua conta, a extensão não lê, não rola, não clica e não preenche nada no LinkedIn. Selecione o texto do post ou da conversa (Ctrl+A, Ctrl+C) e cole no VagaPilot.'
+      : 'To protect your account, the extension never reads, scrolls, clicks or fills anything on LinkedIn. Select the post or conversation text (Ctrl+A, Ctrl+C) and paste it into VagaPilot.') + '</div>'
+    + '<button id="li-paste-post-btn" class="btn-primary" type="button">' + escapeHtml(pt ? 'Colar post de vaga' : 'Paste a job post') + '</button>'
+    + '<button id="li-paste-dm-btn" class="btn-secondary" type="button" style="margin-top:6px;">' + escapeHtml(pt ? 'Colar conversa (entrevista)' : 'Paste a conversation (interview)') + '</button>'
+    + '</div>';
 }
 
 async function handleSaveJobToTracker() {
@@ -2669,7 +2468,7 @@ async function handleSaveJobToTracker() {
         notes: 'Salva pelo VagaPilot Side Panel' + (score.overallScore ? ' (' + score.overallScore + '% match).' : '.'),
         matchEvidence: state.matchEvidence || undefined,
       };
-      await chrome.scripting.executeScript({
+      await safeExecuteScript({
         target: { tabId: vpTab.id },
         args: [trackedJob],
         func: (newJob) => {
@@ -3199,12 +2998,8 @@ function render() {
     html += '</div>';
   }
 
-  if (isLinkedInMessagingUrl(state.currentRawUrl)) {
-    html += renderLinkedInThreadCard();
-  }
-  const postsKind = linkedInPostsPageKind(state.currentRawUrl);
-  if (postsKind) {
-    html += renderLinkedInPostsScanCard(postsKind);
+  if (isLinkedInHost(state.currentRawUrl)) {
+    html += renderLinkedInSafeModeCard();
   }
 
   if (state.statusMsg) {
@@ -3541,20 +3336,10 @@ function render() {
     });
   });
 
-  const postsScanBtn = document.getElementById('posts-scan-btn');
-  if (postsScanBtn) postsScanBtn.addEventListener('click', handleScanLinkedInPosts);
-  const postsWindowSel = document.getElementById('posts-window-select');
-  if (postsWindowSel) postsWindowSel.addEventListener('change', (e) => { state.postScanWindow = Number(e.target.value) || 7; });
-  const postsDmWindowSel = document.getElementById('posts-dm-window-select');
-  if (postsDmWindowSel) postsDmWindowSel.addEventListener('change', (e) => { state.postScanDmWindow = Number(e.target.value) || 90; });
-  const postsOpenRadarBtn = document.getElementById('posts-open-radar-btn');
-  if (postsOpenRadarBtn) postsOpenRadarBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin.replace(/\\/+$/, '') + '/?tab=daily-radar' }));
-  const dmDetectBtn = document.getElementById('dm-detect-btn');
-  if (dmDetectBtn) dmDetectBtn.addEventListener('click', handleDetectInterviewInThread);
-  const dmRetryBtn = document.getElementById('dm-retry-btn');
-  if (dmRetryBtn) dmRetryBtn.addEventListener('click', handleDetectInterviewInThread);
-  const dmOpenTrackerBtn = document.getElementById('dm-open-tracker-btn');
-  if (dmOpenTrackerBtn) dmOpenTrackerBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin.replace(/\\/+$/, '') + '/?tab=tracker' }));
+  const liPastePostBtn = document.getElementById('li-paste-post-btn');
+  if (liPastePostBtn) liPastePostBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin.replace(/\\/+$/, '') + '/?tab=daily-radar#linkedin-posts-paste' }));
+  const liPasteDmBtn = document.getElementById('li-paste-dm-btn');
+  if (liPasteDmBtn) liPasteDmBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin.replace(/\\/+$/, '') + '/?tab=tracker#paste-conversation' }));
 
   const reauthBtn = document.getElementById('reauth-open-btn');
   if (reauthBtn) reauthBtn.addEventListener('click', () => chrome.tabs.create({ url: state.apiOrigin }));
@@ -3702,7 +3487,7 @@ async function probeFormFields(normUrl) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id || !tab.url || normalizeJobUrl(tab.url) !== normUrl) return;
-    const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: extractLivePageDom });
+    const results = await safeExecuteScript({ target: { tabId: tab.id }, func: extractLivePageDom });
     const data = results?.[0]?.result;
     if (!data || state.currentNormalizedUrl !== normUrl || state.loading) return;
     const hadForm = hasApplicationForm();
@@ -3745,6 +3530,28 @@ async function handleTabContextChange(allowAutoScan = true) {
       } catch {
         // Ignore if browser blocks self-close
       }
+      return;
+    }
+
+    // LinkedIn safe mode: no DOM read, no form probe, no auto-scan on linkedin.com.
+    if (isLinkedInHost(tab.url)) {
+      if (state.autoScanTimer) {
+        clearTimeout(state.autoScanTimer);
+        state.autoScanTimer = null;
+      }
+      formProbeTimers.forEach((tm) => clearTimeout(tm));
+      stopLoading();
+      state.currentRawUrl = tab.url;
+      state.currentNormalizedUrl = normalizeJobUrl(tab.url);
+      state.currentTabTitle = tab.title || t('detectedPage');
+      state.isCurrentUrlJob = false;
+      state.pageJob = null;
+      state.pageFields = [];
+      state.matchEvidence = null;
+      state.instantPreScan = null;
+      state.error = null;
+      state.statusMsg = null;
+      render();
       return;
     }
 

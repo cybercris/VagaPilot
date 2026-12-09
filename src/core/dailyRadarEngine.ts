@@ -20,7 +20,7 @@ import type {
   ResumeProfile,
 } from './types';
 
-export const DAILY_RADAR_VERSION = '4.5.1';
+export const DAILY_RADAR_VERSION = '4.5.2';
 const DEFAULT_STORE_FILE = path.resolve(process.cwd(), 'data', 'daily-recommendations.json');
 
 export function deriveCleanRadarQuery(resume?: ResumeProfile | null, fallback = 'Senior Full-Stack Engineer'): string {

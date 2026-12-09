@@ -38,6 +38,7 @@ import {
 import type { AppLocale } from '../core/i18n';
 import { ROLE_FAMILY_LABELS } from '../core/radarRanking';
 import type { TriagedPost } from '../core/linkedinPostTriage';
+import { describePostSignals } from '../core/postSignals';
 import { LinkedInPostsPanel } from './LinkedInPostsPanel';
 
 interface DailyRadarProps {
@@ -1158,13 +1159,15 @@ export function DailyRadar({
                 title: post.roleTitle || (isPt ? 'Vaga em post do LinkedIn' : 'LinkedIn post job'),
                 company: post.authorName ? `via ${post.authorName}` : 'LinkedIn',
                 location: isPt ? 'A confirmar' : 'TBD',
-                salary: isPt ? 'Não informado' : 'Not specified',
+                salary: post.signals?.salary
+                  ? `${post.signals.salary.declared.raw}${post.signals.salary.contract ? ` ${post.signals.salary.contract}` : ''}`
+                  : isPt ? 'Não informado' : 'Not specified',
                 atsType: 'LinkedIn',
                 language: post.language,
                 url: post.formUrls[0] || post.url || '',
                 summary: post.text.slice(0, 300),
                 fullDescription: post.text,
-                whyItFits: post.reasons.join(' · '),
+                whyItFits: [...post.reasons, ...describePostSignals(post.signals || {}, isPt).map((l) => l.text)].join(' · '),
                 matchedSkills: [],
                 recruiterEmail: post.emails[0],
                 publishedAt: post.postedAt,

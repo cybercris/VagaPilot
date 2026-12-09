@@ -114,6 +114,19 @@ test('buildChromeExtensionFiles generates valid Manifest V3 Side Panel bundle al
   new vm.Script(spJs, { filename: 'sidepanel.js' });
   new vm.Script(bridgeJs, { filename: 'bridge.js' });
 
+  // LinkedIn safe mode: every script injection goes through the guard; no scroll/click scanners remain.
+  assert.equal((spJs.match(/chrome\.scripting\.executeScript\(/g) || []).length, 1);
+  assert.ok(spJs.includes('async function safeExecuteScript(options)'));
+  assert.ok(spJs.includes('renderLinkedInSafeModeCard'));
+  assert.doesNotMatch(spJs, /scanLinkedInPostsInTab|extractOpenLinkedInThread|posts-scan-btn|dm-detect-btn/);
+  const hostFn = spJs.match(/function isLinkedInHost\(rawUrl\) \{[\s\S]*?\n\}/);
+  assert.ok(hostFn, 'isLinkedInHost must exist');
+  const isLinkedInHost = new Function(`${hostFn![0]}; return isLinkedInHost;`)() as (u: string) => boolean;
+  assert.equal(isLinkedInHost('https://www.linkedin.com/feed/'), true);
+  assert.equal(isLinkedInHost('https://br.linkedin.com/posts/x'), true);
+  assert.equal(isLinkedInHost('https://notlinkedin.com/'), false);
+  assert.equal(isLinkedInHost('https://jobs.ashbyhq.com/acme'), false);
+
   // Regression guard: NEVER await before sidePanel.open() (breaks Chrome MV3 user gesture)
   assert.doesNotMatch(bgJs, /onClicked\.addListener\(async/);
   // OwlApply-style strict isolation: disabled globally by default, opened per-tabId only, blocks localhost/127.0.0.1/WhatsApp

@@ -19,6 +19,7 @@ import {
   detectRoleFamily,
   type RoleFamily,
 } from './radarRanking';
+import { analyzePostSignals, type PostSignals } from './postSignals';
 import type { JobLanguage, ResumeProfile, TrackedJob } from './types';
 
 export type PostBucket = 'email' | 'form' | 'dm' | 'review' | 'not_job';
@@ -56,6 +57,8 @@ export interface TriagedPost {
   reasons: string[];
   /** Draft DM for the "dm" bucket. The user copies and sends it; nothing is sent automatically. */
   dmDraft?: string;
+  /** Declared pay vs. market and community feedback from pasted comments (0 tokens). */
+  signals?: Pick<PostSignals, 'salary' | 'community'>;
   duplicateOfTrackedJobId?: string;
 }
 
@@ -120,7 +123,12 @@ const FORM_HOST_RX =
 
 /** ATS / form links in a post. Google Forms is matched by path; LinkedIn's own links are ignored. */
 export function extractFormUrls(text: string, links: string[] = []): string[] {
-  const candidates = [...links, ...(String(text || '').match(/https?:\/\/[^\s<>"')\]]+/gi) || [])];
+  const source = String(text || '');
+  // Bare ATS hosts from LinkedIn link previews (e.g. "acme.gupy.io" under a lnkd.in short link).
+  const bareHosts = (source.match(/(?<![\w@/.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?=\s|$)/gim) || [])
+    .filter((h) => FORM_HOST_RX.test(h.toLowerCase()) && !/^forms\.gle$/i.test(h))
+    .map((h) => `https://${h.toLowerCase()}/`);
+  const candidates = [...links, ...(source.match(/https?:\/\/[^\s<>"')\]]+/gi) || []), ...bareHosts];
   const out: string[] = [];
   for (const raw of candidates) {
     const cleaned = raw.replace(/[.,;!?)\]]+$/, '');
@@ -285,7 +293,10 @@ export interface TriageOptions {
 
 export function triagePost(raw: RawLinkedInPost, opts: TriageOptions): TriagedPost {
   const nowIso = opts.nowIso || new Date().toISOString();
-  const text = String(raw.text || '').replace(/\s+\n/g, '\n').trim().slice(0, 6000);
+  // Comments (when pasted) are analyzed separately and never drive the bucket (emails, links, role).
+  const analyzed = analyzePostSignals(String(raw.text || '').slice(0, 30000));
+  const text = analyzed.body.replace(/\s+\n/g, '\n').trim().slice(0, 6000);
+  const signals = analyzed.salary || analyzed.community ? { salary: analyzed.salary, community: analyzed.community } : undefined;
   const lower = fold(text);
   const emails = extractPostEmails(text);
   const formUrls = extractFormUrls(text, raw.links || []);
@@ -347,6 +358,7 @@ export function triagePost(raw: RawLinkedInPost, opts: TriageOptions): TriagedPo
     formUrls,
     text,
     reasons,
+    ...(signals ? { signals } : {}),
   };
   if (bucket === 'dm') {
     item.dmDraft = buildDmDraft({

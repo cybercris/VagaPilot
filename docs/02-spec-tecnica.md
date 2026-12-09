@@ -13,6 +13,8 @@
 ## Módulos principais
 - `server.ts` — BFF Express, middlewares de segurança, proxy Gemini, cache de match, rate limit e telemetria.
 - `src/core/` — Lógica de negócio pura e testada (`scoring.ts`, `jobPageExtractor.ts`, `autofillEngine.ts`, `expressQueueEngine.ts`, `dailyRadarEngine.ts`, `liveAgentsEngine.ts`, `atsParser.ts`, `piiSanitizer.ts`, `urlUtils.ts`, `serverSsrf.ts`, `scamDetector.ts`, `gmailService.ts`, `liveJobHarvester.ts`, `linkedinOrganicHunter.ts`, `tokenTracker.ts`, `autopilotRunner.ts`, `chromeExtension*.ts`).
+- `src/core/postSignals.ts` + `src/core/salaryBands.ts` — sinais 0-token de posts colados: salário declarado vs. faixas de mercado (PJ > CLT) e resumo dos comentários (crítica salarial / alerta / elogio). Faixas compartilhadas com o estimador de salário do autofill.
+- **Extensão — modo seguro do LinkedIn (v4.5.2):** nenhum script, rolagem, clique ou autofill em `linkedin.com`; todo `chrome.scripting.executeScript` passa por `safeExecuteScript`. Conteúdo do LinkedIn entra só por copiar e colar.
 - `src/components/` — Workspaces React (`CopilotDrawer`, `ExploreJobs`, `LinkedInEmailApply`, `ResumeStudio`, `JobTracker`, `TokenUsageWidget`, `OnboardingGate`).
 - `scripts/` — Frota multi-agente (`agents-orchestrator.mjs`, `security-agent.mjs`, `dep-guardian-agent.mjs`, `qa-cleanroom-agent.mjs`, `test-coverage-gate.mjs`).
 - `mcp/` — Servidor MCP local (`vagapilot-mcp-server.ts`).

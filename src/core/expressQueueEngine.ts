@@ -170,7 +170,7 @@ export function prepareExpressQueueBatch(params: {
 
   return {
     queueId: `eq-v4-${Date.now()}`,
-    version: '4.5.1',
+    version: '4.5.2',
     createdAt: new Date().toISOString(),
     resumeId: params.resume.id,
     resumeLabel: params.resume.sourcePdfName || params.resume.label,

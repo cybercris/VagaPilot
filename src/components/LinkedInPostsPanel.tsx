@@ -20,6 +20,7 @@ import {
   type PostBucket,
   type TriagedPost,
 } from '../core/linkedinPostTriage';
+import { PostSignalsNote } from './PostSignalsNote';
 import { dismissLinkedInPostApi, fetchLinkedInPostsApi, triageLinkedInPostsApi } from '../core/geminiService';
 
 type TrackedLite = { id?: string; url?: string; notes?: string; title: string; company: string };
@@ -54,7 +55,8 @@ export function LinkedInPostsPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [pasteOpen, setPasteOpen] = useState(false);
+  // Deep link from the extension's LinkedIn safe-mode card opens the paste box directly.
+  const [pasteOpen, setPasteOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === '#linkedin-posts-paste');
   const [pasteText, setPasteText] = useState('');
   const [pasteBusy, setPasteBusy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -164,8 +166,8 @@ export function LinkedInPostsPanel({
         </h2>
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
           {isPt
-            ? 'Vagas publicadas em posts, separadas pelo que pedem: e-mail, formulário ou mensagem. A busca abre na sua aba do LinkedIn; depois clique em "Varrer resultados" no Side Panel. Nada é enviado sem o seu clique.'
-            : 'Jobs shared in posts, sorted by what they ask for: email, form or message. The search opens in your LinkedIn tab; then click "Scan results" in the Side Panel. Nothing is sent without your click.'}
+            ? 'Vagas publicadas em posts, separadas pelo que pedem: e-mail, formulário ou mensagem. Abra a busca no LinkedIn, copie o post (com os comentários, se quiser) e cole aqui. O VagaPilot nunca lê nem mexe no LinkedIn, e nada é enviado sem o seu clique.'
+            : 'Jobs shared in posts, sorted by what they ask for: email, form or message. Open the search on LinkedIn, copy the post (comments included, if you like) and paste it here. VagaPilot never reads or touches LinkedIn, and nothing is sent without your click.'}
         </p>
       </div>
 
@@ -214,7 +216,7 @@ export function LinkedInPostsPanel({
       {pasteOpen && (
         <div className="space-y-2">
           <label htmlFor="linkedin-posts-paste" className="text-[11px] text-zinc-600 dark:text-zinc-300">
-            {isPt ? 'Cole o texto de um ou mais posts (separe com uma linha "---"). Leitura local, sem IA.' : 'Paste one or more posts (separate with a "---" line). Local reading, no AI.'}
+            {isPt ? 'Cole o texto de um ou mais posts (separe com uma linha "---"). Se incluir os comentários, o VagaPilot resume o que as pessoas dizem do salário e da empresa. Leitura local, sem IA.' : 'Paste one or more posts (separate with a "---" line). Include the comments and VagaPilot sums up what people say about pay and the company. Local reading, no AI.'}
           </label>
           <textarea
             id="linkedin-posts-paste"
@@ -283,8 +285,8 @@ export function LinkedInPostsPanel({
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
           {items.length === 0
             ? isPt
-              ? 'Nenhum post ainda. Abra uma das buscas acima (ou seus salvos) e clique em "Varrer resultados" no Side Panel, ou cole posts aqui.'
-              : 'No posts yet. Open one of the searches above (or your saved posts) and click "Scan results" in the Side Panel, or paste posts here.'
+              ? 'Nenhum post ainda. Abra uma das buscas acima (ou seus salvos), copie o texto do post e clique em "Colar posts".'
+              : 'No posts yet. Open one of the searches above (or your saved posts), copy the post text and click "Paste posts".'
             : isPt
               ? 'Nenhum post neste tipo.'
               : 'No posts of this type.'}
@@ -309,6 +311,7 @@ export function LinkedInPostsPanel({
                 )}
               </div>
               <p className="text-[11px] text-zinc-600 dark:text-zinc-400 line-clamp-3 whitespace-pre-line">{p.text}</p>
+              <PostSignalsNote signals={p.signals} isPt={isPt} />
               {p.bucket === 'dm' && p.dmDraft && (
                 <p className="text-[11px] rounded-md bg-sky-500/10 text-sky-800 dark:text-sky-200 px-2 py-1.5">{p.dmDraft}</p>
               )}

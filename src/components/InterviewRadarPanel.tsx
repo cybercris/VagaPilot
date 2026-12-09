@@ -106,7 +106,8 @@ export function InterviewRadarPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [slotEdits, setSlotEdits] = useState<Record<string, string>>({});
-  const [pasteOpen, setPasteOpen] = useState(false);
+  // Deep link from the extension's LinkedIn safe-mode card opens the paste box directly.
+  const [pasteOpen, setPasteOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === '#paste-conversation');
   const [pasteText, setPasteText] = useState('');
   const [pasteBusy, setPasteBusy] = useState(false);
 

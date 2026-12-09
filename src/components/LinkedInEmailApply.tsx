@@ -59,6 +59,8 @@ Atenciosamente,
 Denise Martins — Tech Recruiter @ Getronics`;
 
 import { getUiCopy, type AppLocale } from '../core/i18n';
+import { analyzePostSignals } from '../core/postSignals';
+import { PostSignalsNote } from './PostSignalsNote';
 
 interface LinkedInEmailApplyProps {
   resumes?: ResumeProfile[];
@@ -145,6 +147,7 @@ export function LinkedInEmailApply({
   );
   const [postUrl, setPostUrl] = useState<string>(initialPostUrl || '');
   const [postText, setPostText] = useState<string>(initialPostText || '');
+  const postSignals = useMemo(() => (postText.trim().length >= 30 ? analyzePostSignals(postText) : null), [postText]);
 
   React.useEffect(() => {
     if (initialPostUrl) setPostUrl(initialPostUrl);
@@ -826,6 +829,11 @@ export function LinkedInEmailApply({
                       placeholder="Paste the full LinkedIn recruiter post here (including recruiter email or application link)..."
                       className="w-full p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y leading-relaxed"
                     />
+                    {postSignals && (postSignals.salary || postSignals.community) && (
+                      <div className="mt-2">
+                        <PostSignalsNote signals={postSignals} isPt={isPt} />
+                      </div>
+                    )}
                   </div>
                 )}
 
