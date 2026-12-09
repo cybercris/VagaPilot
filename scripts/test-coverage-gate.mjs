@@ -39,6 +39,7 @@ const TEST_FILES = [
   'src/core/linkedinPostTriage.test.ts',
   'src/core/postSignals.test.ts',
   'src/core/applicationJournal.test.ts',
+  'src/core/trackedJobsImport.test.ts',
   'src/core/resumePdfGenerator.test.ts',
   'src/core/googleWorkspaceService.test.ts',
   'src/core/radarRanking.test.ts',

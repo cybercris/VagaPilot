@@ -38,6 +38,7 @@ import {
   saveSettings,
   saveTrackedJobs,
 } from './core/storage';
+import { mergeTrackedJobs, parseTrackedJobsImport } from './core/trackedJobsImport';
 import {
   createSampleSeniorFullStackResume,
   createStarterTrackedJobs,
@@ -1467,6 +1468,23 @@ export default function App() {
                 if (user) {
                   void upsertCloudTrackedJob(user.uid, updated).catch(() => undefined);
                 }
+              }}
+              onImportJobs={(raw) => {
+                let incoming: TrackedJob[];
+                try {
+                  incoming = parseTrackedJobsImport(raw);
+                } catch {
+                  showToast('Arquivo inválido: use um JSON exportado de candidaturas.');
+                  return;
+                }
+                const result = mergeTrackedJobs(trackedJobs, incoming);
+                setTrackedJobs(result.jobs);
+                if (user) {
+                  for (const job of result.changed) {
+                    void upsertCloudTrackedJob(user.uid, job).catch(() => undefined);
+                  }
+                }
+                showToast(`Importadas: ${result.added} novas, ${result.updated} atualizadas.`);
               }}
               onDeleteJobs={(ids) => {
                 const set = new Set(ids);

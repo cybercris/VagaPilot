@@ -52,6 +52,8 @@ interface JobTrackerProps {
   onAddJob: (job: TrackedJob) => void;
   onUpdateJob: (job: TrackedJob) => void;
   onDeleteJobs: (ids: string[]) => void;
+  /** Merge-import of jobs from a JSON file (never wipes existing jobs). */
+  onImportJobs?: (rawJson: string) => void;
   geminiOptions: GeminiClientOptions;
   gmailAccessToken?: string | null;
   onConnectGoogle?: () => Promise<string | null>;
@@ -79,6 +81,7 @@ export function JobTracker({
   onAddJob,
   onUpdateJob,
   onDeleteJobs,
+  onImportJobs,
   geminiOptions,
   gmailAccessToken,
   onConnectGoogle,
@@ -412,6 +415,24 @@ export function JobTracker({
                 <span>{isPt ? 'Tabela' : 'Table'}</span>
               </button>
             </div>
+
+            {onImportJobs && (
+              <label className="h-8 px-3 rounded-md border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-emerald-500">
+                <span>{isPt ? 'Importar candidaturas' : 'Import applications'}</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="sr-only"
+                  aria-label={isPt ? 'Importar candidaturas (arquivo JSON)' : 'Import applications (JSON file)'}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    void file.text().then((raw) => onImportJobs(raw));
+                  }}
+                />
+              </label>
+            )}
 
             <button
               type="button"
