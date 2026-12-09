@@ -166,6 +166,7 @@ docker run -p 3000:3000 -e GEMINI_API_KEY=your_key vagapilot
   - [`docs/criterios-aceitacao.md`](docs/criterios-aceitacao.md) — Verifiable BDD Acceptance Criteria
 - **LLM Quick Bootstrap (`/init`):** [`.agent/workflows/init.md`](.agent/workflows/init.md) · [`docs/INIT_LLM_CONTEXT.md`](docs/INIT_LLM_CONTEXT.md)
 - **Living Software Design Document (SDD + Mermaid Diagrams + ADRs):** [`docs/SDD_VAGAPILOT.md`](docs/SDD_VAGAPILOT.md)
+- **AI Costs & Model Routing (measured spend, which model per task, token-saving habits):** [`docs/CUSTOS_IA.md`](docs/CUSTOS_IA.md)
 - **Chronological Chat History & Versioned Changelog:** [`docs/HISTORICO_CHAT_VAGAPILOT.md`](docs/HISTORICO_CHAT_VAGAPILOT.md)
 - **Security Spec & Firestore Blueprint:** [`security_spec.md`](security_spec.md) · [`firebase-blueprint.json`](firebase-blueprint.json) · [`firestore.rules`](firestore.rules)
 - **Latest QA Verification Report:** [`public/qa-reports/latest/qa-report.md`](public/qa-reports/latest/qa-report.md)
