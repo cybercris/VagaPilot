@@ -2,7 +2,7 @@
 
 **VagaPilot is a local-first job-application copilot: a React 19 web app, an Express BFF with Gemini, and a Manifest V3 Chrome Side Panel that matches your CV against a job, fills ATS forms with your review, and tracks every application.**
 
-> **Status:** no longer developed as a product (general browser agents now cover most of it); kept as a public engineering case study.
+> **Why it exists:** paid browser agents (Claude in Chrome, Gemini in Chrome) can now search and apply for you, but not everyone pays for Claude Pro or Gemini Pro. VagaPilot is built for **manual job search assisted by a personal Gemini API key, aiming at the free tier**: you search and decide, it matches, drafts and tracks. It is also a fallback when paid-agent quotas run out. No longer actively developed; kept as a public engineering case study.
 
 ![Match score view: deterministic score with critical / important / nice-to-have requirements](public/qa-reports/latest/04-scenario3-match-score.png)
 
