@@ -8,7 +8,7 @@ import {
 } from './liveAgentsEngine';
 
 test('parseResumeLocally structures real CV text with hyperlinks and skills in <15ms offline', () => {
-  const raw = `Cristiano Soares Senior Full-Stack Engineer · React, Next.js, TypeScript, Node.js Recife, PE, Brazil +55 81 98552-9436 crssoares.js@gmail.com
+  const raw = `Cristiano Soares Senior Full-Stack Engineer · React, Next.js, TypeScript, Node.js Recife, PE, Brazil +55 81 98552-9436 candidate.demo@gmail.com
 PROFESSIONAL SUMMARY
 Full-stack engineer with 7 years building banking web apps with React, TypeScript, Next.js, Node.js, AWS, Docker, PostgreSQL, Jest and Playwright.
 LANGUAGES
@@ -20,7 +20,7 @@ https://github.com/cybercris`;
 
   const parsed = parseResumeLocally(raw, 'Cristiano_Soares_ENG.pdf');
   assert.equal(parsed.basics.fullName, 'Cristiano Soares');
-  assert.equal(parsed.basics.email, 'crssoares.js@gmail.com');
+  assert.equal(parsed.basics.email, 'candidate.demo@gmail.com');
   assert.equal(parsed.basics.linkedin, 'https://www.linkedin.com/in/cybercris/');
   assert.equal(parsed.basics.github, 'https://github.com/cybercris');
   assert.ok(parsed.skills.includes('React'));

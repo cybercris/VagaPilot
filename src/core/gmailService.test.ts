@@ -40,7 +40,7 @@ test('buildMimeEmailWithPdf generates multipart/mixed MIME with UTF-8 body and P
   const fakePdfBase64 = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF').toString('base64');
   const mime = buildMimeEmailWithPdf({
     to: 'denise.martins@getronics.com',
-    from: 'Cristiano Soares <crssoares.js@gmail.com>',
+    from: 'Cristiano Soares <candidate.demo@gmail.com>',
     subject: 'Desenvolvedor Front-End Sênior | Getronics | Vaga em aberto',
     body: 'Olá, Denise\n\nTenho 7 anos de experiência e segue meu currículo em anexo.\n\nAtenciosamente, Cristiano Soares',
     pdfFilename: 'Cristiano Soares — Front-End Sênior.pdf',
@@ -48,7 +48,7 @@ test('buildMimeEmailWithPdf generates multipart/mixed MIME with UTF-8 body and P
   });
 
   assert.ok(mime.includes('To: denise.martins@getronics.com\r\n'));
-  assert.ok(mime.includes('From: Cristiano Soares <crssoares.js@gmail.com>\r\n'));
+  assert.ok(mime.includes('From: Cristiano Soares <candidate.demo@gmail.com>\r\n'));
   assert.ok(mime.includes('Content-Type: multipart/mixed; boundary="vagapilot_boundary_'));
   assert.ok(mime.includes('Content-Type: text/plain; charset="UTF-8"'));
   assert.ok(mime.includes('Content-Type: application/pdf; name="Cristiano_Soares_Front-End_S_nior.pdf"'));
@@ -71,7 +71,7 @@ test('sanitizeAttachmentFilename prevents path traversal and quotes in Content-D
 
 test('buildApplicationReceiptEmail creates structured PT-BR Gmail tracking receipt with URL and VP-TRACK-ID', () => {
   const mail = buildApplicationReceiptEmail({
-    candidateEmail: 'crssoares.js@gmail.com',
+    candidateEmail: 'candidate.demo@gmail.com',
     jobTitle: 'Senior Frontend Engineer',
     company: 'Brex',
     url: 'https://www.brex.com/careers/8935856002?gh_jid=8935856002',
@@ -82,7 +82,7 @@ test('buildApplicationReceiptEmail creates structured PT-BR Gmail tracking recei
     fieldsFilled: 14,
     trackId: 'track-brex-1',
   });
-  assert.equal(mail.to, 'crssoares.js@gmail.com');
+  assert.equal(mail.to, 'candidate.demo@gmail.com');
   assert.ok(mail.subject.includes('[VagaPilot Tracking]'));
   assert.ok(mail.subject.includes('Brex'));
   assert.ok(mail.body.includes('https://www.brex.com/careers/8935856002?gh_jid=8935856002'));

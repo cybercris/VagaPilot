@@ -10,7 +10,7 @@ Permitir que um engenheiro de software descubra vagas reais e confiáveis (Brasi
 
 ## Requisitos Não Funcionais
 - **Velocidade & Cache:** prévia local de stack em `0ms`; Deep Audit (`gemini-4-hydrogen` paralelo 3 vias) em cache persistente de 7 dias (`< 50ms` em revisitas, `0` tokens) e timeout explícito de `35s`/chamada em execuções frias.
-- **Segurança & Privacidade:** fail-closed (`APP_ACCESS_TOKEN`) em produção, defesa SSRF léxica + DNS (`validatePublicJobUrlWithDns`), LGPD PII redactor, Firestore `default-deny`, zero segredos no repositório e `CodeQL` + `Security Guardian` verdes (`0 CRITICAL / 0 HIGH`).
+- **Segurança & Privacidade:** fail-closed em produção (Firebase ID token verificado no servidor + `ALLOWED_USER_EMAILS`, ou `APP_ACCESS_TOKEN` para clientes máquina), defesa SSRF léxica + DNS (`validatePublicJobUrlWithDns`), LGPD PII redactor, Firestore `default-deny`, zero segredos no repositório e `CodeQL` + `Security Guardian` verdes (`0 CRITICAL / 0 HIGH`).
 - **Qualidade & Cobertura:** `tsc --noEmit` limpo, cobertura LCOV `>= 75%` nos motores `src/core/`, e Clean-Room Black-Box QA `6/6` (incluindo `CR-OUTCOME-TRUTH` anti-falso-positivo e detector Zero-Dead-End UX) em mudanças de runtime.
 - **Performance Front-end:** chunk principal SPA enxuto (`< 600 kB` / `~145 kB gzip`) via code-splitting de vendors e PWA funcional.
 - **Acessibilidade & UX:** conformidade com [03-design-system.md](./03-design-system.md) (WCAG 2.2 AA, PT-BR/EN automático, zero overflow mobile).
@@ -32,5 +32,5 @@ Permitir que um engenheiro de software descubra vagas reais e confiáveis (Brasi
 ## Cenários Chave
 - **Caminho feliz (Extensão):** abre vaga real na Gupy/Greenhouse → Deep Audit 1-para-1 automático → preenche formulário em verde → usuário revisa e envia.
 - **Proteção contra duplo clique & corrida:** 5 cliques rápidos em *Auditoria Profunda* geram exatamente 1 requisição.
-- **Defesa contra abuso/SSRF:** tentativa de buscar `http://localtest.me/` ou `169.254.169.254` é bloqueada com HTTP `400`; produção sem `APP_ACCESS_TOKEN` retorna `503`.
+- **Defesa contra abuso/SSRF:** tentativa de buscar `http://localtest.me/` ou `169.254.169.254` é bloqueada com HTTP `400`; produção sem `ALLOWED_USER_EMAILS`/`APP_ACCESS_TOKEN` retorna `503`.
 - **Proteção Anti-Scam:** vaga com taxa adiantada / entrevista só por Telegram recebe veredito `Alto Risco` e é barrada.

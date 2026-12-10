@@ -20,6 +20,14 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  buildTrackedJobDocPayload,
+  clampStr,
+  sanitizeDocId,
+  trackedJobFromDoc,
+} from './trackedJobDoc';
+
+export { sanitizeDocId };
 import type {
   InterviewReport,
   ResumeProfile,
@@ -147,26 +155,6 @@ async function testConnection() {
 
 void testConnection();
 
-export function sanitizeDocId(raw: string, prefix: string): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
-  return cleaned.length > 0 ? cleaned : `${prefix}_${Date.now()}`;
-}
-
-function clampStr(val: unknown, maxLen: number, fallback = ''): string {
-  const s = typeof val === 'string' ? val : fallback;
-  return s.length > maxLen ? s.slice(0, maxLen) : s;
-}
-
-function normalizeOptionalUrl(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  if (!trimmed) return undefined;
-  if (/^https?:\/\/.+/i.test(trimmed)) {
-    return trimmed.slice(0, 2048);
-  }
-  return undefined;
-}
-
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -240,51 +228,6 @@ function buildResumeDocPayload(uid: string, resume: ResumeProfile) {
   return { safeId, payload };
 }
 
-function buildTrackedJobDocPayload(uid: string, job: TrackedJob) {
-  const safeId = sanitizeDocId(job.id, 'job');
-  const validAts = ['Ashby', 'Greenhouse', 'Lever', 'LinkedIn', 'Workday', 'Gupy', 'Other'];
-  const validStages = ['Bookmarked', 'Applied', 'Interview', 'Offer', 'Closed'];
-  const validClosed = ['Rejected', 'No response', 'Withdrawn'];
-
-  const payload: Record<string, unknown> = {
-    id: safeId,
-    ownerUid: uid,
-    title: clampStr(job.title, 240, 'Untitled Role') || 'Untitled Role',
-    company: clampStr(job.company, 200, 'Company') || 'Company',
-    location: clampStr(job.location, 200),
-    salary: clampStr(job.salary, 160),
-    atsType: validAts.includes(job.atsType) ? job.atsType : 'Other',
-    language: job.language === 'pt-BR' ? 'pt-BR' : 'en',
-    description: clampStr(job.description, 35000),
-    stage: validStages.includes(job.stage) ? job.stage : 'Bookmarked',
-    createdAt: clampStr(job.createdAt || new Date().toISOString(), 64),
-    notes: clampStr(job.notes, 12000),
-    serverUpdatedAt: serverTimestamp(),
-  };
-
-  const normUrl = normalizeOptionalUrl(job.url);
-  if (normUrl) payload.url = normUrl;
-  if (job.closedSubStatus && validClosed.includes(job.closedSubStatus)) {
-    payload.closedSubStatus = job.closedSubStatus;
-  }
-  if (typeof job.matchScore === 'number' && Number.isFinite(job.matchScore)) {
-    payload.matchScore = Math.max(0, Math.min(100, Math.round(job.matchScore)));
-  }
-  if (job.matchEvidence && typeof job.matchEvidence === 'object') {
-    payload.matchEvidence = job.matchEvidence;
-  }
-  if (job.resumeIdUsed) payload.resumeIdUsed = clampStr(job.resumeIdUsed, 128);
-  if (job.resumeLabelUsed) payload.resumeLabelUsed = clampStr(job.resumeLabelUsed, 160);
-  if (job.appliedAt) payload.appliedAt = clampStr(job.appliedAt, 64);
-  if (job.applyByDate) payload.applyByDate = clampStr(job.applyByDate, 64);
-  if (job.followUpDate) payload.followUpDate = clampStr(job.followUpDate, 64);
-  if (job.simulatorKey === 'ashby' || job.simulatorKey === 'gupy') {
-    payload.simulatorKey = job.simulatorKey;
-  }
-
-  return { safeId, payload };
-}
-
 function buildInterviewReportDocPayload(uid: string, report: InterviewReport) {
   const safeId = sanitizeDocId(report.id, 'int');
   const validTypes = [
@@ -352,7 +295,7 @@ export async function deleteCloudResume(uid: string, resumeId: string): Promise<
 }
 
 export async function upsertCloudTrackedJob(uid: string, job: TrackedJob): Promise<void> {
-  const { safeId, payload } = buildTrackedJobDocPayload(uid, job);
+  const { safeId, payload } = buildTrackedJobDocPayload(uid, job, serverTimestamp());
   const path = `users/${uid}/trackedJobs/${safeId}`;
   try {
     await setDoc(doc(db, 'users', uid, 'trackedJobs', safeId), payload);
@@ -423,7 +366,7 @@ export async function syncLocalBundleToCloud(
     batch.set(doc(db, 'users', uid, 'resumes', safeId), payload);
   }
   for (const j of data.trackedJobs.slice(0, 100)) {
-    const { safeId, payload } = buildTrackedJobDocPayload(uid, j);
+    const { safeId, payload } = buildTrackedJobDocPayload(uid, j, serverTimestamp());
     batch.set(doc(db, 'users', uid, 'trackedJobs', safeId), payload);
   }
   for (const rep of data.interviewHistory.slice(0, 50)) {
@@ -487,32 +430,7 @@ export function subscribeUserTrackedJobs(
     collection(db, 'users', uid, 'trackedJobs'),
     (snap) => {
       const list = snap.docs
-        .map((d) => {
-          const raw = d.data();
-          return {
-            id: raw.id || d.id,
-            title: raw.title,
-            company: raw.company,
-            location: raw.location || '',
-            salary: raw.salary || '',
-            atsType: raw.atsType || 'Other',
-            language: raw.language || 'en',
-            url: raw.url,
-            description: raw.description || '',
-            stage: raw.stage || 'Bookmarked',
-            closedSubStatus: raw.closedSubStatus,
-            matchScore: raw.matchScore,
-            matchEvidence: raw.matchEvidence,
-            resumeIdUsed: raw.resumeIdUsed,
-            resumeLabelUsed: raw.resumeLabelUsed,
-            createdAt: raw.createdAt || new Date().toISOString(),
-            appliedAt: raw.appliedAt,
-            applyByDate: raw.applyByDate,
-            followUpDate: raw.followUpDate,
-            notes: raw.notes || '',
-            simulatorKey: raw.simulatorKey,
-          } as TrackedJob;
-        })
+        .map((d) => trackedJobFromDoc(d.data(), d.id))
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onData(list);
     },

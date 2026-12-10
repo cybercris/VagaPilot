@@ -76,3 +76,36 @@ jobs:
             coverage/lcov.info
             coverage/coverage-summary.json
             public/qa-reports/coverage/coverage-report.md
+
+  docker-smoke:
+    name: Docker image boots and answers /api/health
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build production image
+        run: docker build -t vagapilot:ci .
+
+      - name: Run container and probe /api/health
+        run: |
+          docker run -d --name vagapilot-ci -p 3000:3000 \
+            -e ALLOWED_USER_EMAILS=ci@example.com \
+            vagapilot:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then
+              echo; echo "Health check passed after ${i}s"; break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' vagapilot-ci)" != "true" ]; then
+              echo "Container exited early"; docker logs vagapilot-ci; exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/api/health
+          # Protected routes must fail closed without a Firebase ID token
+          status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/tokens/usage)
+          test "$status" = "401" || { echo "Expected 401 without token, got $status"; docker logs vagapilot-ci; exit 1; }
+
+      - name: Container logs
+        if: always()
+        run: docker logs vagapilot-ci || true

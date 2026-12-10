@@ -1,7 +1,7 @@
 # VagaPilot — Handoff to Claude Code (state at `v4.4.0`, 2026-12-08)
 
 > Migrated from Google Antigravity. Read this file + `AGENTS.md` + `docs/04-prd.md` before touching code.
-> Owner: Cris (`crssoares.js@gmail.com`), Recife/BR, TCC research project. Reply to him in **PT-BR**.
+> Owner: Cris (GitHub `cybercris`), Recife/BR, TCC research project. Reply in **PT-BR**.
 
 ## 1. Current state
 - `main` @ `ceae458` (tag `v4.4.0`), pushed to `github.com/cybercris/VagaPilot`. Working tree clean.

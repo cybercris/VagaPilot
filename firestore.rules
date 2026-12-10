@@ -179,6 +179,9 @@ service cloud.firestore {
           'followUpDate',
           'notes',
           'simulatorKey',
+          'recruiterName',
+          'recruiterAgency',
+          'viaHunter',
           'serverUpdatedAt'
         ])
         && data.id == jobId
@@ -203,6 +206,9 @@ service cloud.firestore {
         && isOptionalString(data, 'followUpDate', 64)
         && isValidString(data.notes, 0, 12000)
         && (!('simulatorKey' in data) || data.simulatorKey in ['ashby', 'gupy'])
+        && isOptionalString(data, 'recruiterName', 160)
+        && isOptionalString(data, 'recruiterAgency', 200)
+        && (!('viaHunter' in data) || data.viaHunter is bool)
         && data.serverUpdatedAt == request.time;
     }
 
@@ -333,6 +339,9 @@ service cloud.firestore {
           'followUpDate',
           'notes',
           'simulatorKey',
+          'recruiterName',
+          'recruiterAgency',
+          'viaHunter',
           'serverUpdatedAt'
         ])
         && isValidTrackedJob(request.resource.data, userId, jobId);

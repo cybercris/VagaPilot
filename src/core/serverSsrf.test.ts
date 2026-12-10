@@ -52,3 +52,52 @@ test('validatePublicJobUrlWithDns blocks DNS rebinding hostnames like localtest.
   const resOk = await validatePublicJobUrlWithDns('https://boards.greenhouse.io/vtex/jobs/1234', fakePublicDns);
   assert.equal(resOk.ok, true);
 });
+
+test('createSsrfRequestGuard aborts browser requests that resolve to private hosts and caches DNS per origin', async () => {
+  const { createSsrfRequestGuard } = await import('./serverSsrf.ts');
+  const lookups: string[] = [];
+  const lookup = async (host: string) => {
+    lookups.push(host);
+    if (host === 'rebind.example.com') return [{ address: '169.254.169.254', family: 4 }];
+    return [{ address: '93.184.216.34', family: 4 }];
+  };
+  const guard = createSsrfRequestGuard(lookup);
+
+  const outcomes: string[] = [];
+  const route = (url: string) => ({
+    request: () => ({ url: () => url }),
+    continue: async () => {
+      outcomes.push(`continue ${url}`);
+    },
+    abort: async () => {
+      outcomes.push(`abort ${url}`);
+    },
+  });
+
+  await guard.handleRoute(route('https://jobs.example.com/apply'));
+  await guard.handleRoute(route('https://jobs.example.com/static/app.js'));
+  await guard.handleRoute(route('http://rebind.example.com/latest/meta-data/'));
+  await guard.handleRoute(route('http://127.0.0.1:3000/api/tokens/usage'));
+  await guard.handleRoute(route('file:///etc/passwd'));
+  await guard.handleRoute(route('data:image/png;base64,AAAA'));
+
+  assert.deepEqual(outcomes, [
+    'continue https://jobs.example.com/apply',
+    'continue https://jobs.example.com/static/app.js',
+    'abort http://rebind.example.com/latest/meta-data/',
+    'abort http://127.0.0.1:3000/api/tokens/usage',
+    'abort file:///etc/passwd',
+    'continue data:image/png;base64,AAAA',
+  ]);
+  assert.deepEqual(lookups, ['jobs.example.com', 'rebind.example.com'], 'one DNS lookup per origin');
+  assert.equal(guard.blocked.length, 3);
+  assert.equal(await guard.isAllowed('https://user:pw@jobs.example.com/'), false);
+});
+
+test('autopilotRunner validates every navigation with DNS-aware SSRF checks and routes all browser requests through the guard', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('./autopilotRunner.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /validatePublicJobUrl\(/, 'lexical-only validatePublicJobUrl must not gate browser navigation');
+  assert.match(src, /validatePublicJobUrlWithDns\(/);
+  assert.match(src, /context\.route\('\*\*\/\*', ssrfGuard\.handleRoute\)/);
+});

@@ -47,11 +47,28 @@ Cenário: Preenchimento inteligente sem auto-submit e com proteção anti-honeyp
 
 ```gherkin
 Cenário: Proteção fail-closed de API em produção
-  Dado que o servidor roda com NODE_ENV=production e sem APP_ACCESS_TOKEN
+  Dado que o servidor roda com NODE_ENV=production sem ALLOWED_USER_EMAILS nem APP_ACCESS_TOKEN
   Quando um cliente chama GET /api/metrics ou POST /api/ai/match
   Então o servidor responde HTTP 503 recusando o acesso
   E GET /api/health continua respondendo HTTP 200
-  E rotas /api/qa/* retornam HTTP 404 JSON
+  E rotas /api/qa/* e /api/autopilot/* retornam HTTP 404 JSON
+
+Cenário: SPA autenticada pelo Firebase ID token em produção
+  Dado que o servidor roda com NODE_ENV=production e ALLOWED_USER_EMAILS=owner@example.com
+  Quando a SPA logada como owner@example.com chama /api/*
+  Então a requisição leva "Authorization: Bearer <Firebase ID token>" e o servidor responde normalmente
+  E sem token o servidor responde HTTP 401; token de outra conta responde HTTP 403
+  E token com assinatura, audiência, emissor ou validade inválidos responde HTTP 401
+
+Cenário: Rate limit não é burlado por X-Forwarded-For forjado
+  Dado que o servidor roda sem TRUST_PROXY
+  Quando um cliente envia mais de 60 req/min variando o cabeçalho X-Forwarded-For
+  Então o servidor responde HTTP 429 (o IP real do socket é usado)
+
+Cenário: Host/Origin restritos a loopback + ALLOWED_HOSTS
+  Dado que ALLOWED_HOSTS=vagapilot-abc.a.run.app
+  Quando uma requisição chega com Host ou Origin "attacker.a.run.app"
+  Então o servidor responde HTTP 403
 
 Cenário: Bloqueio de SSRF por IP literal e por alias DNS
   Dado um payload contendo "http://127.0.0.1/admin", "http://169.254.169.254/" ou "http://localtest.me/"
