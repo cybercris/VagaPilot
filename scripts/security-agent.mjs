@@ -201,15 +201,20 @@ if (!serverCode.includes('sec-fetch-site') && !serverCode.includes('Sec-Fetch-Si
 }
 
 // 2d. Check Playwright Autopilot SSRF validation before page.goto()
-if (autopilotCode && !autopilotCode.includes('validatePublicJobUrl')) {
+if (
+  autopilotCode &&
+  (!autopilotCode.includes('validatePublicJobUrlWithDns') ||
+    !autopilotCode.includes('ssrfGuard.handleRoute') ||
+    /validatePublicJobUrl\(/.test(autopilotCode))
+) {
   addFinding({
     severity: 'HIGH',
     id: 'SEC-SSRF-01',
     category: 'SSRF / Local File Access via Headless Browser (CWE-918)',
     title: 'Playwright Autopilot navigates to job.url without SSRF validation',
     file: 'src/core/autopilotRunner.ts',
-    detail: 'autopilotRunner.ts calls page.goto(targetUrl) without verifying targetUrl via validatePublicJobUrl(), allowing file:// or internal network screenshots.',
-    remediation: 'Validate targetUrl with validatePublicJobUrl() before page.goto() and block non-public navigation targets.',
+    detail: 'autopilotRunner.ts must gate navigation with DNS-aware validatePublicJobUrlWithDns() and route every browser request through createSsrfRequestGuard(); lexical checks alone allow DNS aliases to loopback/metadata.',
+    remediation: 'Use validatePublicJobUrlWithDns() before page.goto()/redirects/popups and context.route(\'**/*\', ssrfGuard.handleRoute).',
   });
 }
 
@@ -227,15 +232,44 @@ if (!serverCode.includes('UNTRUSTED_JOB_POSTING') && !serverCode.includes('UNTRU
 }
 
 // 2f. Check Production API Auth Guard (CWE-306), DNS SSRF Guard (CWE-918), Extension Allowlist & Non-Root Docker
-if (!serverCode.includes('APP_ACCESS_TOKEN') || !serverCode.includes('timingSafeEqual')) {
+const accessGuardCode = readSafe('src/core/apiAccessGuard.ts');
+if (
+  !serverCode.includes('authorizeApiRequest') ||
+  !accessGuardCode.includes('verifyFirebaseIdToken') ||
+  !accessGuardCode.includes('timingSafeEqual')
+) {
   addFinding({
     severity: 'HIGH',
     id: 'SEC-AUTH-01',
     category: 'Missing Production API Authentication (CWE-306)',
-    title: 'Server lacks fail-closed APP_ACCESS_TOKEN guard for production/non-loopback deployments',
+    title: 'Server lacks fail-closed API auth (verified Firebase ID token / APP_ACCESS_TOKEN) for production/non-loopback deployments',
     file: 'server.ts',
     detail: 'When deployed on 0.0.0.0/Cloud Run, /api/* endpoints must require a constant-time verified token.',
-    remediation: 'Enforce APP_ACCESS_TOKEN via timingSafeEqual on /api/* (except /api/health) and disable /api/qa/* in NODE_ENV=production.',
+    remediation: 'Verify Firebase ID tokens server-side (JWKS) and/or APP_ACCESS_TOKEN via timingSafeEqual on /api/* (except /api/health); disable /api/qa/* in NODE_ENV=production.',
+  });
+}
+
+if (/app\.set\(\s*'trust proxy'/.test(serverCode) && !serverCode.includes('resolveTrustProxy(')) {
+  addFinding({
+    severity: 'MEDIUM',
+    id: 'SEC-PROXY-01',
+    category: 'Rate-Limit Bypass via Forged X-Forwarded-For (CWE-348)',
+    title: "Express 'trust proxy' enabled without an explicit TRUST_PROXY opt-in",
+    file: 'server.ts',
+    detail: 'Trusting X-Forwarded-For when no proxy is in front lets clients rotate fake IPs and bypass the per-IP rate limiter.',
+    remediation: "Only set 'trust proxy' from an explicit TRUST_PROXY env (resolveTrustProxy).",
+  });
+}
+
+if (/\.endsWith\(\s*'\.run\.app'\s*\)/.test(serverCode)) {
+  addFinding({
+    severity: 'MEDIUM',
+    id: 'SEC-HOST-01',
+    category: 'Overly Broad Host/Origin Allowlist (CWE-346)',
+    title: 'Host/Origin guard accepts any *.run.app domain',
+    file: 'server.ts',
+    detail: 'Any attacker-controlled Cloud Run service shares the run.app suffix and would pass the Origin/Host checks.',
+    remediation: 'Accept loopback plus exact ALLOWED_HOSTS entries only.',
   });
 }
 
@@ -288,11 +322,13 @@ recordCheck(
       'SEC-HDR-02',
       'SEC-LLM-01',
       'SEC-AUTH-01',
+      'SEC-PROXY-01',
+      'SEC-HOST-01',
       'SEC-CORS-01',
       'SEC-DOCKER-01',
     ].includes(f.id)
   ),
-  'Checked loopback bind, prod API auth (APP_ACCESS_TOKEN), CSRF/DNS-rebinding, DNS SSRF, headers, LLM01, ext CORS & non-root Docker'
+  'Checked loopback bind, prod API auth (Firebase ID token / APP_ACCESS_TOKEN), explicit trust proxy, exact Host allowlist, CSRF/DNS-rebinding, DNS SSRF, headers, LLM01, ext CORS & non-root Docker'
 );
 
 // ============================================================================
@@ -517,7 +553,8 @@ const mdLines = [
   '# VagaPilot Security Audit Report',
   '',
   `- **Generated At:** ${report.generatedAt}`,
-  `- **Security Score:** **${securityScore}/100** (${passed ? 'PASS — 0 CRITICAL / 0 HIGH' : 'ACTION REQUIRED'})`,
+  `- **Automated checklist score:** **${securityScore}/100** (${passed ? 'PASS — 0 CRITICAL / 0 HIGH' : 'ACTION REQUIRED'})`,
+  '- _Self-made static checklist (pattern checks + npm audit). It is not a penetration test or an independent security audit._',
   `- **Findings:** CRITICAL=${countsBySeverity.CRITICAL} · HIGH=${countsBySeverity.HIGH} · MEDIUM=${countsBySeverity.MEDIUM} · LOW=${countsBySeverity.LOW}`,
   `- **npm audit:** ${auditSummary}`,
   '',

@@ -45,6 +45,9 @@ const TEST_FILES = [
   'src/core/radarRanking.test.ts',
   'src/core/llm/claudeProvider.test.ts',
   'src/core/llm/webSearchRouting.test.ts',
+  'src/core/trackedJobDoc.test.ts',
+  'src/core/apiAccessGuard.test.ts',
+  'src/core/serverBundle.test.ts',
   'firestore.rules.test.ts',
 ];
 
@@ -150,12 +153,36 @@ function parseLcov(content) {
 }
 
 const summary = parseLcov(fs.readFileSync(LCOV_PATH, 'utf8'));
+
+// Honest scope: V8 coverage only knows files that some test actually loaded. List every
+// production source file under src/ so the report shows what the percentage does NOT cover.
+function listSourceFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listSourceFiles(full));
+    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.(test|d)\.ts$/.test(entry.name)) {
+      out.push(path.relative(ROOT, full).replace(/\\/g, '/'));
+    }
+  }
+  return out;
+}
+const allSourceFiles = listSourceFiles(path.join(ROOT, 'src')).sort();
+const loadedFiles = new Set(summary.files.map((f) => f.file));
+const notLoaded = allSourceFiles.filter((f) => !loadedFiles.has(f));
+summary.scope = {
+  description: 'Line coverage of the modules loaded by the unit tests (not of every file in src/).',
+  srcFilesTotal: allSourceFiles.length,
+  srcFilesLoadedByTests: allSourceFiles.length - notLoaded.length,
+  srcFilesNotLoaded: notLoaded,
+};
 fs.writeFileSync(SUMMARY_JSON_PATH, JSON.stringify(summary, null, 2), 'utf8');
 
 const mdLines = [
   `## VagaPilot Test Coverage Gate (${summary.passed ? 'PASS' : 'FAIL'})`,
   '',
-  `- **Line Coverage:** **${summary.totals.linePct}%** (${summary.totals.linesHit}/${summary.totals.linesFound}) — threshold: \`>= ${MIN_LINE_PCT}%\``,
+  `- **Scope:** coverage of tested modules — ${summary.scope.srcFilesLoadedByTests} of ${summary.scope.srcFilesTotal} files under \`src/\` are loaded by tests (React components and browser/SDK glue are not unit-tested).`,
+  `- **Line Coverage (tested modules):** **${summary.totals.linePct}%** (${summary.totals.linesHit}/${summary.totals.linesFound}) — threshold: \`>= ${MIN_LINE_PCT}%\``,
   `- **Branch Coverage:** **${summary.totals.branchPct}%** (${summary.totals.branchesHit}/${summary.totals.branchesFound})`,
   `- **Function Coverage:** **${summary.totals.funcPct}%** (${summary.totals.funcsHit}/${summary.totals.funcsFound})`,
   '',
@@ -164,6 +191,10 @@ const mdLines = [
   ...summary.files.map(
     (f) => `| \`${f.file}\` | ${f.linePct}% (${f.linesHit}/${f.linesFound}) | ${f.branchPct}% | ${f.funcPct}% |`
   ),
+  '',
+  `### Files under src/ not loaded by any test (${notLoaded.length})`,
+  '',
+  ...notLoaded.map((f) => `- \`${f}\``),
   '',
 ];
 
@@ -175,7 +206,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 }
 
 console.log(
-  `\n[Coverage Gate] Lines: ${summary.totals.linePct}% (${summary.totals.linesHit}/${summary.totals.linesFound}) | Branches: ${summary.totals.branchPct}% | Functions: ${summary.totals.funcPct}% | Threshold: >= ${MIN_LINE_PCT}% => ${summary.passed ? 'PASS' : 'FAIL'}`
+  `\n[Coverage Gate] Scope: ${summary.scope.srcFilesLoadedByTests}/${summary.scope.srcFilesTotal} src files loaded by tests | Lines (tested modules): ${summary.totals.linePct}% (${summary.totals.linesHit}/${summary.totals.linesFound}) | Branches: ${summary.totals.branchPct}% | Functions: ${summary.totals.funcPct}% | Threshold: >= ${MIN_LINE_PCT}% => ${summary.passed ? 'PASS' : 'FAIL'}`
 );
 
 if (!summary.passed) {

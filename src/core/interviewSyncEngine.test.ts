@@ -128,7 +128,7 @@ test('classifyInterviewEmail rejects VagaPilot receipts, rejections, newsletters
     {
       gmailMessageId: 'msg-receipt',
       receivedAt: '2026-12-07T20:00:00Z',
-      fromEmail: 'crssoares.js@gmail.com',
+      fromEmail: 'candidate.demo@gmail.com',
       subject: '[VagaPilot Tracking] Você se aplicou: Senior Front-End @ Nubank',
       bodyText: 'Registro automático de candidatura concluída pelo VagaPilot. VP-TRACK-ID: track-1',
     },

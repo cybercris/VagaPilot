@@ -25,7 +25,7 @@ const SAMPLE_CV: ResumeProfile = {
   basics: {
     fullName: 'Cristiano Soares',
     headline: 'Senior Frontend & Full-Stack Engineer',
-    email: 'crssoares.js@gmail.com',
+    email: 'candidate.demo@gmail.com',
     phone: '+55 81 99999-0000',
     location: 'Recife, Brazil',
     linkedin: 'https://linkedin.com/in/cristianosoares',

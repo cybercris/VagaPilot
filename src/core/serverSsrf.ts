@@ -111,3 +111,55 @@ export async function validatePublicJobUrlWithDns(
 
   return lexical;
 }
+
+/** Minimal subset of a Playwright `Route`, so the guard is unit-testable without a browser. */
+export interface SsrfGuardRoute {
+  request(): { url(): string };
+  continue(): Promise<void>;
+  abort(errorCode?: string): Promise<void>;
+}
+
+const NON_NETWORK_SCHEMES = new Set(['data:', 'blob:', 'about:']);
+
+/**
+ * Request-level SSRF guard for headless browsers (Playwright `context.route('**\/*', guard.handleRoute)`).
+ * Every navigation, redirect hop, sub-resource, XHR and popup request is checked against
+ * `validatePublicJobUrlWithDns`, so a public page cannot pivot the browser into loopback,
+ * RFC1918 or cloud-metadata addresses. DNS verdicts are cached per origin for the run.
+ */
+export function createSsrfRequestGuard(lookupFn: DnsLookupFn = defaultLookup) {
+  const verdicts = new Map<string, Promise<boolean>>();
+  const blocked: string[] = [];
+
+  const isAllowed = async (rawUrl: string): Promise<boolean> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    if (NON_NETWORK_SCHEMES.has(parsed.protocol)) return true;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const key = `${parsed.protocol}//${parsed.host}`;
+    let verdict = verdicts.get(key);
+    if (!verdict) {
+      verdict = validatePublicJobUrlWithDns(`${key}/`, lookupFn).then((r) => r.ok);
+      verdicts.set(key, verdict);
+    }
+    if (!(await verdict)) return false;
+    // Credentials in the URL are rejected even when the host itself is public.
+    return !(parsed.username || parsed.password);
+  };
+
+  const handleRoute = async (route: SsrfGuardRoute): Promise<void> => {
+    const url = route.request().url();
+    if (await isAllowed(url)) {
+      await route.continue();
+      return;
+    }
+    if (blocked.length < 50) blocked.push(url.slice(0, 300));
+    await route.abort('blockedbyclient');
+  };
+
+  return { isAllowed, handleRoute, blocked };
+}

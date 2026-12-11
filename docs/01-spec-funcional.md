@@ -26,7 +26,7 @@
 | Perfil / Modo | Match & Autofill | Salvar no Tracker | Gmail / Drive OAuth | Autopilot & Rotas `/api/*` | Rotas `/api/qa/*` |
 | --- | --- | --- | --- | --- | --- |
 | **Usuário Local (`127.0.0.1`, dev)** | sim | localStorage + Firestore (se logado) | sim (com confirmação explícita) | sim | sim (`?dev=1`) |
-| **Usuário Autenticado (Produção / Docker)** | sim (com `APP_ACCESS_TOKEN`) | Firestore isolado por `ownerUid` | sim (com confirmação explícita) | sim (com `APP_ACCESS_TOKEN`) | desabilitado (`404`) |
+| **Usuário Autenticado (Produção / Docker)** | sim (login Google; ID token Firebase verificado no servidor, conta em `ALLOWED_USER_EMAILS`) | Firestore isolado por `ownerUid` | sim (com confirmação explícita) | sim (ID token ou `APP_ACCESS_TOKEN` de cliente máquina) | desabilitado (`404`) |
 | **Visitante Não Autenticado (Produção)** | não (`401`/`503`) | não (`default-deny` Firestore) | não | bloqueado (`401`/`503`) | desabilitado (`404`) |
 
 ## Fluxos principais
@@ -50,7 +50,7 @@
 ## Exceções
 - **Página de vaga com login/bloqueio de bot:** retorna HTTP `422` orientando colar a descrição manualmente.
 - **Timeout/503 na API Gemini:** `AbortSignal.timeout(35s)` por chamada + retry com backoff, cadeia de failover em 4 modelos (`gemini-4-hydrogen` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`) e parser determinístico local (`parseResumeLocally` em `<15ms`) com mensagens amigáveis em PT-BR e zero dead-end UX.
-- **Produção sem `APP_ACCESS_TOKEN`:** servidor falha fechado (`503`) em todas as rotas `/api/*` exceto `/api/health`.
+- **Produção sem `ALLOWED_USER_EMAILS` nem `APP_ACCESS_TOKEN`:** servidor falha fechado (`503`) em todas as rotas `/api/*` exceto `/api/health`. O Piloto Automático Playwright (`/api/autopilot/*`) existe só em desenvolvimento local.
 - **Rate limit atingido:** retorna HTTP `429` informando o teto por minuto.
 
 ## Critérios de aceitação

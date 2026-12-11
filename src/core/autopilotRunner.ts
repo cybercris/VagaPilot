@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { chromium } from 'playwright-core';
 import { evaluateJobTrust } from './scamDetector';
-import { buildChromeExtensionFiles, validatePublicJobUrl } from './urlUtils';
+import { createSsrfRequestGuard, validatePublicJobUrlWithDns } from './serverSsrf';
+import { buildChromeExtensionFiles } from './urlUtils';
 import type {
   AutopilotJobResult,
   AutopilotRunState,
@@ -213,10 +213,16 @@ async function executeAutopilotBatch(
   const baseUrl = opts.baseUrl || `http://127.0.0.1:${process.env.PORT || 3000}`;
   const pdfBytes = ext.buildMinimalResumePdfBytes(opts.resume);
 
+  // playwright-core is a devDependency: load it lazily so the production server bundle
+  // (installed with `npm ci --omit=dev`) never needs it at startup.
+  const { chromium } = await import('playwright-core');
   const browser = await chromium.launch({
     channel: 'chrome',
     headless: true,
   });
+  // SSRF Defense (CWE-918): every request the headless browser makes (navigations, redirect hops,
+  // sub-resources, XHR, popups) is DNS-checked against loopback/RFC1918/metadata ranges.
+  const ssrfGuard = createSsrfRequestGuard();
 
   try {
     for (let i = 0; i < opts.jobs.length; i += 1) {
@@ -281,6 +287,7 @@ async function executeAutopilotBatch(
         userAgent:
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       });
+      await context.route('**/*', ssrfGuard.handleRoute);
       const page = await context.newPage();
 
       try {
@@ -293,7 +300,7 @@ async function executeAutopilotBatch(
         }
 
         // SSRF Defense (CWE-918): strictly reject file://, localhost, RFC1918, and cloud metadata IPs before navigation
-        const urlGuard = validatePublicJobUrl(targetUrl);
+        const urlGuard = await validatePublicJobUrlWithDns(targetUrl);
         if (!urlGuard.ok) {
           rec.status = 'skipped_low_trust';
           rec.message = `URL bloqueada pela proteção SSRF: ${urlGuard.error || 'endereço não público'}.`;
@@ -307,7 +314,7 @@ async function executeAutopilotBatch(
         await page.waitForTimeout(2200);
 
         // Re-validate final URL after any HTTP redirect
-        const postRedirectGuard = validatePublicJobUrl(page.url());
+        const postRedirectGuard = await validatePublicJobUrlWithDns(page.url());
         if (!postRedirectGuard.ok) {
           rec.status = 'skipped_low_trust';
           rec.message = 'Redirecionamento bloqueado pela proteção SSRF (host privado/não público).';
@@ -427,7 +434,7 @@ async function executeAutopilotBatch(
 
               const href = await loc.getAttribute('href').catch(() => null);
               if (href && /^https?:\/\//i.test(href)) {
-                const extGuard = validatePublicJobUrl(href);
+                const extGuard = await validatePublicJobUrlWithDns(href);
                 if (extGuard.ok) {
                   await activePage.goto(extGuard.url, { waitUntil: 'domcontentloaded', timeout: 22000 });
                   await activePage.waitForTimeout(2400);
@@ -440,7 +447,7 @@ async function executeAutopilotBatch(
               const popup = await popupPromise;
               if (popup) {
                 await popup.waitForLoadState('domcontentloaded', { timeout: 18000 }).catch(() => undefined);
-                const popGuard = validatePublicJobUrl(popup.url());
+                const popGuard = await validatePublicJobUrlWithDns(popup.url());
                 if (popGuard.ok) {
                   activePage = popup;
                   await activePage.waitForTimeout(2200);

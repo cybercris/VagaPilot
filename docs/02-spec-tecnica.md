@@ -47,7 +47,7 @@
 
 ## Autenticação e autorização
 - **Web/Cloud:** Firebase Auth (Google Sign-In) + Firestore Rules estritas por `ownerUid`.
-- **API em Produção / Non-Loopback:** `APP_ACCESS_TOKEN` verificado via `crypto.timingSafeEqual` (`Authorization: Bearer` ou `X-App-Access-Token`); fail-closed (`503`) se ausente em `NODE_ENV=production` ou `HOST != loopback`.
+- **API em Produção / Non-Loopback (`src/core/apiAccessGuard.ts`):** a SPA envia o **Firebase ID token** do usuário logado (`src/core/apiAuthFetch.ts`, `Authorization: Bearer`); o servidor verifica RS256 contra o JWKS público do Google (`aud`/`iss` = projeto Firebase, `exp`/`iat`, `email_verified`) e exige conta em `ALLOWED_USER_EMAILS` (`*` = qualquer conta verificada). `APP_ACCESS_TOKEN` (`timingSafeEqual`) continua opcional para clientes máquina (CLI/MCP/extensão) e nunca vai para o bundle. Fail-closed (`503`) se nenhum dos dois estiver configurado em `NODE_ENV=production` ou `HOST != loopback`.
 - **OAuth Google Workspace (`gmail.send`, `drive.file`):** tokens client-side apenas em memória + modal de confirmação antes de cada escrita.
 
 ## Padrões de Engenharia
@@ -58,6 +58,6 @@
 
 ## Performance e segurança
 - **Headers defensivos:** `x-powered-by` desabilitado, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `COOP: same-origin-allow-popups`.
-- **Defesa de rede:** bind padrão `127.0.0.1`, allowlist de `Host` (DNS rebinding), guarda CSRF (`Sec-Fetch-Site` + `Origin`), pin de extensão via `ALLOWED_EXTENSION_IDS`, `trust proxy` em produção e rate limit deslizante em `/api/ai`, `/api/jobs` e `/api/autopilot`.
+- **Defesa de rede:** bind padrão `127.0.0.1`, allowlist de `Host` (DNS rebinding), guarda CSRF (`Sec-Fetch-Site` + `Origin`), pin de extensão via `ALLOWED_EXTENSION_IDS`, `trust proxy` só com `TRUST_PROXY` explícito (senão `X-Forwarded-For` forjado burlaria o limite por IP), Host/Origin limitados a loopback + `ALLOWED_HOSTS` exatos (sem curinga `*.run.app`), HSTS em produção e rate limit deslizante em `/api/ai`, `/api/jobs` e `/api/autopilot`.
 - **SSRF:** validação léxica + resolução DNS real (`validatePublicJobUrlWithDns`) em URLs iniciais e em cada redirect.
 - **CI/CD & Cadeia de Suprimentos:** Branch `main` protegida por Ruleset exigindo `Parallel Multi-Agent Gate`, `Test Coverage Gate (LCOV >= 75%)`, `CodeQL` (`security-extended` + `security-and-quality`) e Dependabot semanal.

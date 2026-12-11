@@ -17,7 +17,7 @@ const SAMPLE_CV: ResumeProfile = {
   basics: {
     fullName: 'Cristiano Soares',
     headline: 'Senior Full-Stack Engineer · React, Next.js, TypeScript, Node.js',
-    email: 'crssoares.js@gmail.com',
+    email: 'candidate.demo@gmail.com',
     phone: '+55 81 98552-9436',
     location: 'Recife, PE, Brazil',
     linkedin: 'https://www.linkedin.com/in/cybercris/',

@@ -1,9 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import fs from 'node:fs';
 import path from 'path';
 import { execFile } from 'node:child_process';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
@@ -36,10 +37,15 @@ import {
   updateTokenBudget,
 } from './src/core/tokenTracker.ts';
 import {
-  getAutopilotStatus,
-  startAutopilotBatch,
-  stopAutopilotRun,
-} from './src/core/autopilotRunner.ts';
+  authorizeApiRequest,
+  buildApiAccessConfig,
+  createFirebaseJwksProvider,
+  hostnameFromHostHeader,
+  isAllowedHostname,
+  parseCsvList,
+  resolveTrustProxy,
+} from './src/core/apiAccessGuard.ts';
+import firebaseAppletConfig from './firebase-applet-config.json';
 import {
   computeFindingId,
   loadLiveFindingsStore,
@@ -547,28 +553,29 @@ function sanitizeIfRequested<T>(body: T): T {
   return body;
 }
 
-function constantTimeTokenMatch(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
 async function createServer() {
   const app = express();
   const isProd = process.env.NODE_ENV === 'production';
   const configuredHost = (process.env.HOST || '127.0.0.1').trim();
   const isLoopbackHost =
     configuredHost === '127.0.0.1' || configuredHost === 'localhost' || configuredHost === '::1';
-  const appAccessToken = (process.env.APP_ACCESS_TOKEN || '').trim();
+  const apiAccess = buildApiAccessConfig(process.env, {
+    isProd,
+    isLoopbackHost,
+    defaultProjectId: firebaseAppletConfig.projectId,
+    getKey: createFirebaseJwksProvider(),
+  });
   const allowedExtensionIds = (process.env.ALLOWED_EXTENSION_IDS || '')
     .split(',')
     .map((id) => id.trim().toLowerCase())
     .filter(Boolean);
 
   app.disable('x-powered-by');
-  if (isProd || process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
-    app.set('trust proxy', 1);
+  // Only trust X-Forwarded-For when explicitly told the app sits behind a proxy (e.g. TRUST_PROXY=1
+  // on Cloud Run); otherwise a client could forge the header and dodge the per-IP rate limiter.
+  const trustProxy = resolveTrustProxy(process.env);
+  if (trustProxy !== false) {
+    app.set('trust proxy', trustProxy);
   }
 
   // Global Defense-in-Depth HTTP Security Headers (OWASP A05)
@@ -579,26 +586,18 @@ async function createServer() {
     res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=()');
     // Keeps Firebase Google Sign-In popup functional while isolating cross-origin browsing contexts
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (isProd) {
+      // Browsers only honour HSTS over HTTPS (e.g. Cloud Run); harmless on plain-HTTP localhost.
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
 
   // DNS Rebinding Protection (Host header allowlist)
-  const extraAllowedHosts = (process.env.ALLOWED_HOSTS || '')
-    .split(',')
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean);
+  const extraAllowedHosts = parseCsvList(process.env.ALLOWED_HOSTS);
   app.use((req, res, next) => {
-    const rawHost = String(req.headers.host || '').trim().toLowerCase();
-    const hostname = rawHost.startsWith('[')
-      ? rawHost.slice(0, rawHost.indexOf(']') + 1)
-      : rawHost.split(':')[0];
-    const isAllowedHost =
-      !hostname ||
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '[::1]' ||
-      hostname.endsWith('.run.app') ||
-      extraAllowedHosts.includes(hostname);
+    const hostname = hostnameFromHostHeader(String(req.headers.host || ''));
+    const isAllowedHost = !hostname || isAllowedHostname(hostname, extraAllowedHosts);
     if (!isAllowedHost) {
       res.status(403).json({ error: 'Forbidden Host header (DNS rebinding protection).' });
       return;
@@ -607,6 +606,22 @@ async function createServer() {
   });
 
   app.use(express.json({ limit: '4mb' }));
+
+  // Coarse per-IP limit on every /api route (incl. the auth check itself, which verifies JWTs),
+  // so credential guessing and token-verification floods are throttled before any work is done.
+  // The finer 60 req/min AI limiter below still applies to expensive routes.
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60_000,
+      limit: Number(process.env.API_RATE_LIMIT_PER_MIN) || 300,
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+      skip: (req) => req.path === '/health',
+      validate: { xForwardedForHeader: false },
+      message: { error: 'Muitas requisições. Aguarde alguns segundos e tente novamente.' },
+    })
+  );
 
   // Allow VagaPilot Chrome Side Panel extension (chrome-extension://) via configurable allowlist
   // AND enforce Cross-Site CSRF guard + Production/Token API Auth Guard on /api/*.
@@ -639,60 +654,57 @@ async function createServer() {
       return;
     }
 
-    // API Authentication Guard (CWE-306):
-    // - Always keep /api/health accessible for container/load-balancer healthchecks.
-    // - If APP_ACCESS_TOKEN is set, enforce it on every /api/* route via Bearer or X-App-Access-Token.
-    // - In production or non-loopback deployments without APP_ACCESS_TOKEN, fail closed (503).
-    if (req.path !== '/health') {
-      const requireAuth = Boolean(appAccessToken) || isProd || !isLoopbackHost;
-      if (requireAuth) {
-        if (!appAccessToken) {
-          res.status(503).json({
-            error:
-              'API access disabled: configure APP_ACCESS_TOKEN before exposing VagaPilot in production or non-loopback mode.',
-          });
-          return;
-        }
-        const authHeader = String(req.headers.authorization || '').trim();
-        const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
-          ? authHeader.slice(7).trim()
-          : '';
-        const headerToken = String(req.headers['x-app-access-token'] || '').trim();
-        const supplied = bearerToken || headerToken;
-        if (!supplied || !constantTimeTokenMatch(supplied, appAccessToken)) {
-          res.status(401).json({ error: 'Unauthorized: valid APP_ACCESS_TOKEN required.' });
-          return;
-        }
-      }
+    // API Authentication Guard (CWE-306), see src/core/apiAccessGuard.ts:
+    // - /api/health stays open for container/load-balancer healthchecks.
+    // - Production / non-loopback: Firebase ID token (verified against Google's JWKS) of an
+    //   ALLOWED_USER_EMAILS account, or the optional machine-client APP_ACCESS_TOKEN.
+    // - Nothing configured outside loopback dev: fail closed (503).
+    if (req.path === '/health') {
+      next();
+      return;
     }
+    authorizeApiRequest(
+      {
+        authorization: req.headers.authorization,
+        'x-app-access-token': req.headers['x-app-access-token'],
+      },
+      apiAccess
+    )
+      .then((decision) => {
+        if (!decision.ok) {
+          res.status(decision.status).json({ error: decision.error });
+          return;
+        }
+        enforceCsrfThenNext();
+      })
+      .catch(() => {
+        res.status(503).json({ error: 'Não foi possível validar sua sessão agora. Tente novamente em instantes.' });
+      });
 
-    // Block cross-site CSRF POST/PUT/DELETE requests from untrusted browser websites
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !isAllowedExtensionOrigin) {
-      if (secFetchSite === 'cross-site') {
-        res.status(403).json({ error: 'Cross-site API mutation blocked (CSRF protection).' });
-        return;
-      }
-      if (typeof origin === 'string' && origin.length > 0) {
-        try {
-          const parsedOrigin = new URL(origin);
-          const originHost = parsedOrigin.hostname.toLowerCase();
-          const allowedOrigin =
-            originHost === 'localhost' ||
-            originHost === '127.0.0.1' ||
-            originHost === '[::1]' ||
-            originHost.endsWith('.run.app') ||
-            extraAllowedHosts.includes(originHost);
-          if (!allowedOrigin) {
-            res.status(403).json({ error: 'Untrusted Origin blocked (CSRF protection).' });
+    function enforceCsrfThenNext() {
+      // Block cross-site CSRF POST/PUT/DELETE requests from untrusted browser websites
+      if (req.method !== 'GET' && req.method !== 'HEAD' && !isAllowedExtensionOrigin) {
+        if (secFetchSite === 'cross-site') {
+          res.status(403).json({ error: 'Cross-site API mutation blocked (CSRF protection).' });
+          return;
+        }
+        if (typeof origin === 'string' && origin.length > 0) {
+          try {
+            const parsedOrigin = new URL(origin);
+            const originHost = parsedOrigin.hostname.toLowerCase();
+            const allowedOrigin = isAllowedHostname(originHost, extraAllowedHosts);
+            if (!allowedOrigin) {
+              res.status(403).json({ error: 'Untrusted Origin blocked (CSRF protection).' });
+              return;
+            }
+          } catch {
+            res.status(403).json({ error: 'Malformed Origin header blocked.' });
             return;
           }
-        } catch {
-          res.status(403).json({ error: 'Malformed Origin header blocked.' });
-          return;
         }
       }
+      next();
     }
-    next();
   });
 
   // Zero-PII Structured Telemetry & Sliding-Window Rate Limiter for /api/ai/*
@@ -932,38 +944,46 @@ async function createServer() {
   });
 
   // Personal Autopilot Batch Runner (Dry-Run & User-Armed Auto-Submit with CAPTCHA handoff)
-  app.post('/api/autopilot/run', (req, res) => {
-    try {
-      const { jobs, resume, settings, mode, maxPerDay } = req.body ?? {};
-      if (!resume || !Array.isArray(jobs) || jobs.length === 0) {
-        res.status(400).json({ error: 'Resume and at least one verified job are required.' });
-        return;
+  // Local-only: it drives a real Chrome via playwright-core (a devDependency), so it is never
+  // registered in production; unmatched /api/autopilot/* then falls through to the JSON 404.
+  if (!isProd) {
+    const loadAutopilot = () => import('./src/core/autopilotRunner.ts');
+    app.post('/api/autopilot/run', async (req, res) => {
+      try {
+        const { startAutopilotBatch } = await loadAutopilot();
+        const { jobs, resume, settings, mode, maxPerDay } = req.body ?? {};
+        if (!resume || !Array.isArray(jobs) || jobs.length === 0) {
+          res.status(400).json({ error: 'Resume and at least one verified job are required.' });
+          return;
+        }
+        const port = Number(process.env.PORT) || 3000;
+        const runState = startAutopilotBatch({
+          jobs,
+          resume,
+          settings: settings || {},
+          mode: mode === 'auto_submit' ? 'auto_submit' : 'dry_run',
+          maxPerDay: Number(maxPerDay) || 10,
+          baseUrl: `http://127.0.0.1:${port}`,
+        });
+        res.json(runState);
+      } catch (err) {
+        res.status(409).json({
+          error: err instanceof Error ? err.message : 'Could not start autopilot run.',
+        });
       }
-      const port = Number(process.env.PORT) || 3000;
-      const runState = startAutopilotBatch({
-        jobs,
-        resume,
-        settings: settings || {},
-        mode: mode === 'auto_submit' ? 'auto_submit' : 'dry_run',
-        maxPerDay: Number(maxPerDay) || 10,
-        baseUrl: `http://127.0.0.1:${port}`,
-      });
-      res.json(runState);
-    } catch (err) {
-      res.status(409).json({
-        error: err instanceof Error ? err.message : 'Could not start autopilot run.',
-      });
-    }
-  });
+    });
 
-  app.get('/api/autopilot/status', (_req, res) => {
-    res.json(getAutopilotStatus());
-  });
+    app.get('/api/autopilot/status', async (_req, res) => {
+      const { getAutopilotStatus } = await loadAutopilot();
+      res.json(getAutopilotStatus());
+    });
 
-  app.post('/api/autopilot/stop', (_req, res) => {
-    const stopped = stopAutopilotRun();
-    res.json({ stopped, status: getAutopilotStatus() });
-  });
+    app.post('/api/autopilot/stop', async (_req, res) => {
+      const { getAutopilotStatus, stopAutopilotRun } = await loadAutopilot();
+      const stopped = stopAutopilotRun();
+      res.json({ stopped, status: getAutopilotStatus() });
+    });
+  }
 
   // v4.0 Express Queue (Pre-Compute + Smart Routing + 1-Click Chrome Side Panel Handoff)
   app.post('/api/express-queue/prepare', (req, res) => {
