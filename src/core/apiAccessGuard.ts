@@ -231,23 +231,25 @@ export async function authorizeApiRequest(
     return { ok: true, principal: { kind: 'app-token' } };
   }
 
-  if (config.allowedUserEmails.length > 0 && bearer && bearer.split('.').length === 3) {
-    let identity: FirebaseIdentity;
-    try {
-      identity = await verifyFirebaseIdToken(bearer, {
-        projectId: config.firebaseProjectId,
-        getKey: config.getKey,
-        nowSec,
-      });
-    } catch {
-      return { ok: false, status: 401, error: 'Sessão expirada ou inválida. Entre novamente com sua conta Google.' };
-    }
-    const allowAny = config.allowedUserEmails.includes('*');
-    if (!identity.emailVerified || (!allowAny && !config.allowedUserEmails.includes(identity.email))) {
-      return { ok: false, status: 403, error: 'Esta conta Google não tem acesso a esta instalação do VagaPilot.' };
-    }
-    return { ok: true, principal: { kind: 'firebase', uid: identity.uid, email: identity.email } };
+  if (config.allowedUserEmails.length === 0) {
+    return { ok: false, status: 401, error: 'Credencial inválida. Entre novamente com sua conta Google.' };
   }
 
-  return { ok: false, status: 401, error: 'Credencial inválida. Entre novamente com sua conta Google.' };
+  // No user-controlled pre-check decides whether verification runs: every remaining credential
+  // goes through full signature + claims verification (malformed input simply fails it).
+  let identity: FirebaseIdentity;
+  try {
+    identity = await verifyFirebaseIdToken(bearer, {
+      projectId: config.firebaseProjectId,
+      getKey: config.getKey,
+      nowSec,
+    });
+  } catch {
+    return { ok: false, status: 401, error: 'Sessão expirada ou inválida. Entre novamente com sua conta Google.' };
+  }
+  const allowAny = config.allowedUserEmails.includes('*');
+  if (!identity.emailVerified || (!allowAny && !config.allowedUserEmails.includes(identity.email))) {
+    return { ok: false, status: 403, error: 'Esta conta Google não tem acesso a esta instalação do VagaPilot.' };
+  }
+  return { ok: true, principal: { kind: 'firebase', uid: identity.uid, email: identity.email } };
 }

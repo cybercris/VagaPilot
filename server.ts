@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import fs from 'node:fs';
 import path from 'path';
 import { execFile } from 'node:child_process';
@@ -605,6 +606,22 @@ async function createServer() {
   });
 
   app.use(express.json({ limit: '4mb' }));
+
+  // Coarse per-IP limit on every /api route (incl. the auth check itself, which verifies JWTs),
+  // so credential guessing and token-verification floods are throttled before any work is done.
+  // The finer 60 req/min AI limiter below still applies to expensive routes.
+  app.use(
+    '/api',
+    rateLimit({
+      windowMs: 60_000,
+      limit: Number(process.env.API_RATE_LIMIT_PER_MIN) || 300,
+      standardHeaders: 'draft-7',
+      legacyHeaders: false,
+      skip: (req) => req.path === '/health',
+      validate: { xForwardedForHeader: false },
+      message: { error: 'Muitas requisições. Aguarde alguns segundos e tente novamente.' },
+    })
+  );
 
   // Allow VagaPilot Chrome Side Panel extension (chrome-extension://) via configurable allowlist
   // AND enforce Cross-Site CSRF guard + Production/Token API Auth Guard on /api/*.
