@@ -29,10 +29,12 @@ import { harvestLiveVerifiedJobs } from './src/core/liveJobHarvester.ts';
 import { huntOrganicLinkedInJobs } from './src/core/linkedinOrganicHunter.ts';
 import { evaluateJobTrust } from './src/core/scamDetector.ts';
 import {
+  assertWithinTokenBudget,
   getTokenUsageSnapshot,
   recordGeminiUsage,
   recordLlmUsage,
   resolveActionFromRoute,
+  TokenBudgetExceededError,
   tokenContext,
   updateTokenBudget,
 } from './src/core/tokenTracker.ts';
@@ -411,8 +413,10 @@ async function generateWithRetry(
   const defaultThinking =
     params.model === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
 
+  assertWithinTokenBudget();
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const startedAt = Date.now();
     const mergedParams: GenerateContentParameters = {
       ...params,
       config: {
@@ -426,6 +430,7 @@ async function generateWithRetry(
       recordGeminiUsage({
         model: String(mergedParams.model || MODEL_NAME),
         usageMetadata: resp.usageMetadata,
+        latencyMs: Date.now() - startedAt,
       });
       RESPONSE_MODEL.set(resp, String(mergedParams.model || MODEL_NAME));
       return resp;
@@ -469,6 +474,7 @@ async function generateWithRetry(
                 fallbackModel === FAST_MATCH_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
             };
           }
+          const fallbackStartedAt = Date.now();
           try {
             const fallbackResp = await ai.models.generateContent({
               ...mergedParams,
@@ -478,6 +484,8 @@ async function generateWithRetry(
             recordGeminiUsage({
               model: fallbackModel,
               usageMetadata: fallbackResp.usageMetadata,
+              latencyMs: Date.now() - fallbackStartedAt,
+              fallbackFrom: String(mergedParams.model || MODEL_NAME),
             });
             RESPONSE_MODEL.set(fallbackResp, fallbackModel);
             return fallbackResp;
@@ -494,6 +502,7 @@ async function generateWithRetry(
 }
 
 function extractReadableError(err: unknown): string {
+  if (err instanceof TokenBudgetExceededError) return err.message;
   const raw = err instanceof Error ? err.message : 'Unexpected server error while calling Gemini API.';
   let msg = raw;
   try {
@@ -518,6 +527,10 @@ function extractReadableError(err: unknown): string {
 
 function handleError(res: express.Response, err: unknown) {
   const message = extractReadableError(err);
+  if (err instanceof TokenBudgetExceededError) {
+    res.status(429).json({ error: message });
+    return;
+  }
   const raw = err instanceof Error ? err.message : String(err);
   const status =
     raw.includes('GEMINI_API_KEY') ||

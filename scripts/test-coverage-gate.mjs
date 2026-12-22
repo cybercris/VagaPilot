@@ -29,6 +29,8 @@ const TEST_FILES = [
   'src/core/scamDetector.test.ts',
   'src/core/liveJobHarvester.test.ts',
   'src/core/tokenTracker.test.ts',
+  'src/core/tokenBudget.test.ts',
+  'mcp/runTool.test.ts',
   'src/core/liveAgentsEngine.test.ts',
   'src/core/expressQueueEngine.test.ts',
   'src/core/dailyRadarEngine.test.ts',

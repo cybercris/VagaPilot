@@ -7,7 +7,6 @@
  * MCP-compatible coding agent.
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -17,6 +16,7 @@ import {
   validatePublicJobUrl,
 } from '../src/core/urlUtils.ts';
 import { createSampleSeniorFullStackResume } from '../src/core/sampleData.ts';
+import { runNodeTool, unitTestArgs } from './runTool.ts';
 
 const WORKSPACE_ROOT = process.cwd();
 
@@ -41,7 +41,7 @@ const TOOLS = [
   {
     name: 'vagapilot_run_qa_suite',
     description:
-      'Run the full Playwright end-to-end QA agent against the running VagaPilot app, capture screenshots across all workspaces into qa-artifacts/, verify zero console errors and layout integrity, and return qa-artifacts/report.json.',
+      'Run the full Playwright end-to-end QA agent against the running VagaPilot app, capture screenshots across all workspaces into qa-artifacts/, verify zero console errors and layout integrity, and return the report. Long output is cut; the full report is in qa-artifacts/report.json.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -122,7 +122,7 @@ const TOOLS = [
   {
     name: 'vagapilot_security_audit',
     description:
-      'Run the VagaPilot Autonomous Security Agent (secrets leak scan, SAST, Express CSRF/DNS-rebinding/headers/SSRF audit, OWASP LLM01 prompt injection boundary check, Chrome MV3 extension hardening, Firestore/LGPD invariant tests, and npm supply-chain audit) and output structured findings + score.',
+      'Run the VagaPilot Autonomous Security Agent (secrets leak scan, SAST, Express CSRF/DNS-rebinding/headers/SSRF audit, OWASP LLM01 prompt injection boundary check, Chrome MV3 extension hardening, Firestore/LGPD invariant tests, and npm supply-chain audit) and output structured findings + score. Long output is cut; the full report is in public/qa-reports/security/report.json.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -137,7 +137,7 @@ const TOOLS = [
   {
     name: 'vagapilot_run_agent_fleet',
     description:
-      'Run the complete Parallel Multi-Agent Quality Gate (Security Guardian + Dependency Guardian + TypeScript + Unit Tests + Clean-Room Black-Box QA double-click/adversarial probes) and return the unified Fleet Scorecard.',
+      'Run the complete Parallel Multi-Agent Quality Gate (Security Guardian + Dependency Guardian + TypeScript + Unit Tests + Clean-Room Black-Box QA double-click/adversarial probes) and return the unified Fleet Scorecard. Long output is cut; the full report is in public/qa-reports/fleet/report.json.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -180,33 +180,28 @@ function sendError(id: string | number | null | undefined, code: number, message
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
+const APP_NOT_RUNNING =
+  'if the output shows ECONNREFUSED, the app is not running: start it with "npm run dev" and call this tool again. Otherwise fix the first failure listed below.';
+
+/** One place for every tool that runs a script: timeout, short output, and a next step on failure. */
+function runScript(args: string[], timeoutMs: number, nextStep: string, env: Record<string, string> = {}) {
+  const { ok, text } = runNodeTool({
+    args,
+    cwd: WORKSPACE_ROOT,
+    timeoutMs,
+    nextStep,
+    env: { ...process.env, ...env },
+  });
+  return { ...(ok ? {} : { isError: true }), content: [{ type: 'text', text }] };
+}
+
 function handleToolCall(name: string, args: Record<string, unknown>) {
   if (name === 'vagapilot_run_unit_tests') {
-    try {
-      const output = execFileSync('npm', ['test'], {
-        cwd: WORKSPACE_ROOT,
-        encoding: 'utf8',
-        maxBuffer: 5 * 1024 * 1024,
-      });
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ passed: true, output }, null, 2) }],
-      };
-    } catch (err) {
-      const e = err as { stdout?: string; stderr?: string; message?: string };
-      return {
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify(
-              { passed: false, stdout: e.stdout || '', stderr: e.stderr || e.message || '' },
-              null,
-              2
-            ),
-          },
-        ],
-      };
-    }
+    return runScript(
+      unitTestArgs(fs.readFileSync(path.join(WORKSPACE_ROOT, 'package.json'), 'utf8')),
+      5 * 60_000,
+      'read the first failing test below and fix its cause. If tsx was not found, run "npm ci" first.'
+    );
   }
 
   if (name === 'vagapilot_run_qa_suite') {
@@ -214,28 +209,9 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
       typeof args.baseUrl === 'string' && args.baseUrl.trim()
         ? args.baseUrl.trim()
         : 'http://localhost:3000';
-    try {
-      const output = execFileSync('node', ['scripts/qa-agent.mjs'], {
-        cwd: WORKSPACE_ROOT,
-        encoding: 'utf8',
-        env: { ...process.env, QA_BASE_URL: baseUrl },
-        maxBuffer: 10 * 1024 * 1024,
-      });
-      return {
-        content: [{ type: 'text', text: output }],
-      };
-    } catch (err) {
-      const e = err as { stdout?: string; stderr?: string; message?: string };
-      return {
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text: e.stdout || e.stderr || e.message || 'QA suite failed',
-          },
-        ],
-      };
-    }
+    return runScript(['scripts/qa-agent.mjs'], 10 * 60_000, `${APP_NOT_RUNNING} The full report is in qa-artifacts/report.json.`, {
+      QA_BASE_URL: baseUrl,
+    });
   }
 
   if (name === 'vagapilot_validate_job_url') {
@@ -304,50 +280,13 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
         : args.runFreshJourney
           ? ['scripts/sim-user-critic.mjs']
           : ['scripts/sim-user-critic.mjs', '--critique'];
-    try {
-      const output = execFileSync('node', cliFlags, {
-        cwd: WORKSPACE_ROOT,
-        encoding: 'utf8',
-        env: { ...process.env, SIM_BASE_URL: baseUrl },
-        maxBuffer: 16 * 1024 * 1024,
-      });
-      return { content: [{ type: 'text', text: output }] };
-    } catch (err) {
-      const e = err as { stdout?: string; stderr?: string; message?: string };
-      return {
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text: e.stdout || e.stderr || e.message || 'Real-User Simulator failed',
-          },
-        ],
-      };
-    }
+    return runScript(cliFlags, 10 * 60_000, APP_NOT_RUNNING, { SIM_BASE_URL: baseUrl });
   }
 
   if (name === 'vagapilot_security_audit') {
     const cliFlags = ['scripts/security-agent.mjs'];
     if (args.strict) cliFlags.push('--strict');
-    try {
-      const output = execFileSync('node', cliFlags, {
-        cwd: WORKSPACE_ROOT,
-        encoding: 'utf8',
-        maxBuffer: 12 * 1024 * 1024,
-      });
-      return { content: [{ type: 'text', text: output }] };
-    } catch (err) {
-      const e = err as { stdout?: string; stderr?: string; message?: string };
-      return {
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text: e.stdout || e.stderr || e.message || 'Security audit failed',
-          },
-        ],
-      };
-    }
+    return runScript(cliFlags, 5 * 60_000, 'fix the CRITICAL and HIGH findings first, then run this tool again.');
   }
 
   if (name === 'vagapilot_run_agent_fleet') {
@@ -355,26 +294,7 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
       typeof args.baseUrl === 'string' && args.baseUrl.trim()
         ? args.baseUrl.trim()
         : 'http://127.0.0.1:3000';
-    try {
-      const output = execFileSync('node', ['scripts/agents-orchestrator.mjs'], {
-        cwd: WORKSPACE_ROOT,
-        encoding: 'utf8',
-        env: { ...process.env, QA_BASE_URL: baseUrl },
-        maxBuffer: 16 * 1024 * 1024,
-      });
-      return { content: [{ type: 'text', text: output }] };
-    } catch (err) {
-      const e = err as { stdout?: string; stderr?: string; message?: string };
-      return {
-        isError: true,
-        content: [
-          {
-            type: 'text',
-            text: e.stdout || e.stderr || e.message || 'Multi-Agent Fleet Gate failed',
-          },
-        ],
-      };
-    }
+    return runScript(['scripts/agents-orchestrator.mjs'], 10 * 60_000, APP_NOT_RUNNING, { QA_BASE_URL: baseUrl });
   }
 
   if (name === 'vagapilot_get_live_findings') {

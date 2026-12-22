@@ -166,6 +166,9 @@ const RESUME = {
   experiences: [{ role: 'Senior Frontend Engineer', bullets: ['Built React apps'] }],
 } as unknown as ResumeProfile;
 
+// Relative on purpose: the hunter drops posts older than maxDaysOld, so a fixed date expires.
+const YESTERDAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+
 const LEADS_JSON = '```json\n' + JSON.stringify({
   leads: [
     {
@@ -175,7 +178,7 @@ const LEADS_JSON = '```json\n' + JSON.stringify({
       postUrl: 'https://www.linkedin.com/posts/acme_hiring-1',
       applyUrl: 'https://jobs.ashbyhq.com/acme/1',
       description: 'React + TypeScript',
-      publishedAt: '2026-12-08',
+      publishedAt: YESTERDAY,
       language: 'en',
     },
     {
@@ -184,7 +187,7 @@ const LEADS_JSON = '```json\n' + JSON.stringify({
       location: 'Remote',
       postUrl: 'https://www.linkedin.com/posts/ghost_invented-2',
       description: 'React',
-      publishedAt: '2026-12-08',
+      publishedAt: YESTERDAY,
       language: 'en',
     },
   ],
