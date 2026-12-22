@@ -19,6 +19,9 @@ export interface TokenUsageEvent {
   thoughtsTokens: number;
   totalTokens: number;
   estimatedCostUsd: number;
+  latencyMs?: number;
+  /** Requested model, when a fallback model answered instead. */
+  fallbackFrom?: string;
 }
 
 export interface ActionTokenSummary {
@@ -310,6 +313,8 @@ export function recordGeminiUsage(params: {
   fallbackAction?: TokenCallContext;
   /** Exact cost when the provider reports it (Claude); otherwise estimated from Gemini rates. */
   costUsd?: number;
+  latencyMs?: number;
+  fallbackFrom?: string;
 }): TokenUsageEvent | null {
   const u = params.usageMetadata;
   if (!u) return null;
@@ -342,6 +347,8 @@ export function recordGeminiUsage(params: {
     thoughtsTokens,
     totalTokens,
     estimatedCostUsd: cost,
+    ...(typeof params.latencyMs === 'number' ? { latencyMs: Math.round(params.latencyMs) } : {}),
+    ...(params.fallbackFrom ? { fallbackFrom: params.fallbackFrom } : {}),
   };
 
   const store = loadStore();
@@ -534,4 +541,30 @@ export function getTokenUsageSnapshot(): TokenUsageSnapshot {
     estimates: ACTION_TOKEN_ESTIMATES,
     recentEvents: store.recentEvents,
   };
+}
+
+export class TokenBudgetExceededError extends Error {
+  readonly period: 'daily' | 'weekly' | 'monthly';
+
+  constructor(period: 'daily' | 'weekly' | 'monthly', label: string, limit: number) {
+    super(
+      `Cota ${label} de ${limit.toLocaleString('pt-BR')} tokens atingida. Aumente o limite no painel de tokens ou espere o próximo período.`
+    );
+    this.name = 'TokenBudgetExceededError';
+    this.period = period;
+  }
+}
+
+/** Call before a Gemini request: the limits set in the token panel stop the call, not only the chart. */
+export function assertWithinTokenBudget(): void {
+  const { today, week, month, budget } = getTokenUsageSnapshot();
+  if (today.totalTokens >= budget.dailyTokenLimit) {
+    throw new TokenBudgetExceededError('daily', 'diária', budget.dailyTokenLimit);
+  }
+  if (week.totalTokens >= budget.weeklyTokenLimit) {
+    throw new TokenBudgetExceededError('weekly', 'semanal', budget.weeklyTokenLimit);
+  }
+  if (month.totalTokens >= budget.monthlyTokenLimit) {
+    throw new TokenBudgetExceededError('monthly', 'mensal', budget.monthlyTokenLimit);
+  }
 }

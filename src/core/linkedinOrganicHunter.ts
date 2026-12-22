@@ -9,7 +9,7 @@ import {
   stripHtml,
   type HarvestJobsResult,
 } from './liveJobHarvester';
-import { recordGeminiUsage } from './tokenTracker';
+import { assertWithinTokenBudget, recordGeminiUsage } from './tokenTracker';
 import { isUrlFromSources } from './llm/claudeProvider';
 import { linkedInActivityDate, type RawLinkedInPost } from './linkedinPostTriage';
 import type {
@@ -361,6 +361,7 @@ RULES:
 
   const runGemini = async (): Promise<RawOrganicLead[]> => {
     if (!params.ai) throw new Error('Gemini indisponível (sem chave).');
+    assertWithinTokenBudget();
     // Note: Gemini googleSearch tool cannot be combined with responseMimeType: 'application/json'; parse JSON fence safely.
     const resp = await params.ai.models.generateContent({
       model: params.model,

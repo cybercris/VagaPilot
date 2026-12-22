@@ -2,6 +2,12 @@
 
 All notable VagaPilot releases. Releases are tagged in Git (`vX.Y.Z`).
 
+## Unreleased — agent harness and cost limits (2026-12-22)
+
+- **MCP tools cannot hang:** every tool that runs a script has a timeout, returns a short output (start and end) and says what to do next when it fails. The unit test tool runs through Node instead of `npm`, which could not start on Windows.
+- **Token limits are enforced:** when the daily, weekly or monthly limit set in the token panel is reached, Gemini calls stop with HTTP 429. Match keeps working with the deterministic local fallback. Before, the limits were only displayed.
+- **Usage events** record `latencyMs` and `fallbackFrom` for Gemini calls made through the server.
+
 ## Unreleased — portfolio review hardening (2026-12-10)
 
 Fixes from two external code reviews of the public repository:
